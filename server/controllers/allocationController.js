@@ -2,7 +2,9 @@ import db from '../config/db.js';
 import { validationResult } from 'express-validator';
 import fs from 'fs';
 import csv from 'csv-parser';
-import xlsx from 'xlsx';
+import * as xlsx from 'xlsx';
+import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+xlsx.set_fs(fs);
 
 // @route   GET /api/allocations
 // Get all allocations, optionally filtered by session_id, class_id, section_id
@@ -873,7 +875,7 @@ export const bulkUpload = async (req, res, next) => {
         }
         
         // Cleanup temp file
-        fs.unlink(req.file.path, () => {});
+        archiveUploadedFile(req, 'allocations');
 
         const summary = [
             `✅ ${successCount} subjects assigned successfully`,
@@ -889,7 +891,7 @@ export const bulkUpload = async (req, res, next) => {
             errors: errors.length > 0 ? errors : undefined
         });
     } catch (error) {
-        if (req.file) fs.unlink(req.file.path, () => {});
+        archiveUploadedFile(req, 'allocations_error');
         next(error);
     }
 };

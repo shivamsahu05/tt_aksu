@@ -32,6 +32,7 @@ const Classes = () => {
     const [totalPages, setTotalPages] = useState(1);
     const [showModal, setShowModal] = useState(false);
     const [showMergeGroups, setShowMergeGroups] = useState(false);
+    const [showExportDropdown, setShowExportDropdown] = useState(false);
     const [editItem, setEditItem] = useState(null);
     const [selectedIds, setSelectedIds] = useState([]);
 
@@ -39,6 +40,7 @@ const Classes = () => {
     const [showBulkUpload, setShowBulkUpload] = useState(false);
     const [bulkFile, setBulkFile] = useState(null);
     const [isUploading, setIsUploading] = useState(false);
+    const [uploadMode, setUploadMode] = useState('mixed');
     const [bulkErrors, setBulkErrors] = useState(null);
     const [bulkSummary, setBulkSummary] = useState(null);
 
@@ -345,6 +347,7 @@ const Classes = () => {
 
         const formData = new FormData();
         formData.append('file', bulkFile);
+        formData.append('uploadMode', uploadMode);
 
         try {
             setIsUploading(true);
@@ -409,6 +412,80 @@ const Classes = () => {
         { label: 'Academic Session' },
         { label: 'Actions', className: 'text-end pe-4' }
     ];
+
+    const handleExport = async (isTemplate) => {
+        try {
+            const res = await api.get('/classes', {
+                params: {
+                    limit: 10000,
+                    search: searchTerm,
+                    department_id: deptFilter,
+                    session_id: sessionFilter,
+                }
+            });
+            
+            if (res.data.success) {
+                const allClasses = res.data.data;
+                
+                allClasses.sort((a, b) => {
+                    const deptA = (a.department_name || '').toLowerCase();
+                    const deptB = (b.department_name || '').toLowerCase();
+                    if (deptA < deptB) return -1;
+                    if (deptA > deptB) return 1;
+                    
+                    const progA = (a.program_name || '').toLowerCase();
+                    const progB = (b.program_name || '').toLowerCase();
+                    if (progA < progB) return -1;
+                    if (progA > progB) return 1;
+                    return 0;
+                });
+
+                const preparedData = allClasses.map(cls => {
+                    let secNames = [];
+                    let secStrengths = [];
+                    let secModes = [];
+                    if (cls.section_details) {
+                        cls.section_details.split(',').forEach(s => {
+                            const parts = s.trim().split(':'); // Name:Strength:Mode
+                            if (parts.length >= 1) secNames.push(parts[0]);
+                            if (parts.length >= 2) secStrengths.push(parts[1]);
+                            if (parts.length >= 3) secModes.push(parts[2]);
+                        });
+                    }
+
+                    return {
+                        program_name: cls.program_name,
+                        department_code: cls.department_code || cls.department_name,
+                        session_name: cls.session_name,
+                        semester: cls.semester,
+                        building_name: cls.building_name || '',
+                        section_names: isTemplate ? '' : secNames.join(', '),
+                        student_strengths: isTemplate ? '' : secStrengths.join(', '),
+                        modes: isTemplate ? (secModes.length > 0 ? secModes[0] : 'Offline') : secModes.join(', '),
+                    };
+                });
+
+                exportToExcel({
+                    filename: isTemplate ? 'Classes_Template_NewYear' : 'Classes_Sections_Data',
+                    sheetName: 'Classes',
+                    columns: [
+                        { header: 'Program Name', key: 'program_name' },
+                        { header: 'Department Code', key: 'department_code' },
+                        { header: 'Session Name', key: 'session_name' },
+                        { header: 'Semester', key: 'semester' },
+                        { header: 'Building', key: 'building_name' },
+                        { header: 'Section Names', key: 'section_names' },
+                        { header: 'Student Strengths', key: 'student_strengths' },
+                        { header: 'Modes (Offline/Online)', key: 'modes' },
+                    ],
+                    data: preparedData,
+                    excludeTitleAndNotes: true,
+                });
+            }
+        } catch (error) {
+            console.error('Failed to fetch data for export', error);
+        }
+    };
 
     return (
         <div>
@@ -502,31 +579,45 @@ const Classes = () => {
                     <span className="d-none d-sm-inline">Bulk Upload Classes</span>
                     <span className="d-sm-none">Bulk Upload</span>
                 </button>
-                <button
-                    onClick={() => exportToExcel({
-                        filename: 'Classes_Sections',
-                        sheetName: 'Classes',
-                        columns: [
-                            { header: 'Program Name', key: 'program_name' },
-                            { header: 'Department', key: 'department_name' },
-                            { header: 'Session', key: 'session_name' },
-                            { header: 'Semester', key: 'semester' },
-                            { header: 'Total Sections', key: 'total_sections' },
-                            { header: 'Total Students', key: 'total_strength' },
-                        ],
-                        data: classes,
-                        notes: [
-                            '✅ Included: Program Name, Department, Session, Semester, Sections Count, Total Students',
-                            '❌ Excluded: Section-level room assignments, Elective details, Merge group info',
-                            'ℹ️ Use session & dept filters to narrow export to specific data.',
-                        ],
-                    })}
-                    className="btn btn-outline-success rounded-pill shadow-sm flex-shrink-0"
-                >
-                    <i className="bi bi-file-earmark-excel me-1"></i>
-                    <span className="d-none d-sm-inline"> Export Excel</span>
-                    <span className="d-sm-none"> Export</span>
-                </button>
+                <div className="dropdown d-inline-block flex-shrink-0" style={{ position: 'relative' }}>
+                    <button 
+                        className="btn btn-outline-success rounded-pill shadow-sm dropdown-toggle" 
+                        type="button" 
+                        onClick={() => setShowExportDropdown(!showExportDropdown)}
+                        onBlur={() => setTimeout(() => setShowExportDropdown(false), 200)}
+                    >
+                        <i className="bi bi-file-earmark-excel me-1"></i>
+                        <span className="d-none d-sm-inline"> Export Excel</span>
+                        <span className="d-sm-none"> Export</span>
+                    </button>
+                    {showExportDropdown && (
+                        <ul className="dropdown-menu dropdown-menu-end shadow show" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 1050 }}>
+                            <li>
+                                <button className="dropdown-item py-2" onClick={() => handleExport(false)}>
+                                    <div className="d-flex align-items-center">
+                                        <i className="bi bi-download me-2 text-success fs-5"></i>
+                                        <div>
+                                            <strong>Full Data Export</strong>
+                                            <div className="small text-muted" style={{whiteSpace: 'normal', maxWidth: '250px'}}>Download complete data with sections and strengths.</div>
+                                        </div>
+                                    </div>
+                                </button>
+                            </li>
+                            <li><hr className="dropdown-divider" /></li>
+                            <li>
+                                <button className="dropdown-item py-2" onClick={() => handleExport(true)}>
+                                    <div className="d-flex align-items-center">
+                                        <i className="bi bi-file-earmark-spreadsheet me-2 text-primary fs-5"></i>
+                                        <div>
+                                            <strong>Export Template (New Year)</strong>
+                                            <div className="small text-muted" style={{whiteSpace: 'normal', maxWidth: '250px'}}>Download format with blank sections to fill for the next session.</div>
+                                        </div>
+                                    </div>
+                                </button>
+                            </li>
+                        </ul>
+                    )}
+                </div>
             </div>
 
             <div className="card border-0 shadow-sm rounded-4">
@@ -604,7 +695,7 @@ const Classes = () => {
                                         <i className="bi bi-people-fill me-1"></i>
                                         Strength: {cls.total_strength || 0}
                                     </span>
-                                    {cls.section_details && cls.section_details.split(',').some(s => s.split(':')[1] === 'Online') && (
+                                    {cls.section_details && cls.section_details.split(',').some(s => s.split(':')[2] === 'Online') && (
                                         <span className="badge bg-info text-dark border px-2 mb-1"><i className="bi bi-laptop me-1"></i>Online</span>
                                     )}
                                 </div>
@@ -832,6 +923,30 @@ const Classes = () => {
                 </div>
 
                 <div className="mb-4">
+                    <label className="form-label fw-bold text-dark">Upload Mode <span className="text-danger">*</span></label>
+                    <div className="d-flex flex-column gap-2 bg-light p-3 rounded border">
+                        <div className="form-check">
+                            <input className="form-check-input" type="radio" name="uploadMode" id="modeMixed" value="mixed" checked={uploadMode === 'mixed'} onChange={(e) => setUploadMode(e.target.value)} />
+                            <label className="form-check-label" htmlFor="modeMixed">
+                                <strong>Mixed (Default)</strong> — Update existing classes, Insert new ones
+                            </label>
+                        </div>
+                        <div className="form-check">
+                            <input className="form-check-input" type="radio" name="uploadMode" id="modeInsert" value="insert" checked={uploadMode === 'insert'} onChange={(e) => setUploadMode(e.target.value)} />
+                            <label className="form-check-label" htmlFor="modeInsert">
+                                <strong>Insert Only</strong> — Only add new classes (Throws error if class already exists)
+                            </label>
+                        </div>
+                        <div className="form-check">
+                            <input className="form-check-input" type="radio" name="uploadMode" id="modeUpdate" value="update" checked={uploadMode === 'update'} onChange={(e) => setUploadMode(e.target.value)} />
+                            <label className="form-check-label" htmlFor="modeUpdate">
+                                <strong>Update Only</strong> — Only update existing class strengths (Throws error if class is new)
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="mb-4">
                     <label className="form-label fw-bold text-dark">Upload Excel/CSV File <span className="text-danger">*</span></label>
                     <input
                         type="file"
@@ -847,6 +962,7 @@ const Classes = () => {
                         <i className="bi bi-info-circle-fill me-2"></i>
                         Upload complete.
                         Added: <span className="fw-bold">{bulkSummary.inserted}</span>,
+                        Updated: <span className="fw-bold">{bulkSummary.updated}</span>,
                         Skipped: <span className="fw-bold">{bulkSummary.skipped}</span>,
                         Errors: <span className="fw-bold">{bulkSummary.errors}</span>
                     </div>

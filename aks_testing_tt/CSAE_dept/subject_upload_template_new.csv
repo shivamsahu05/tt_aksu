@@ -1,0 +1,329 @@
+﻿Sr,Subject Name,Short Name,Subject Code,Department Code,Course,Type,Total Credits,L,T,P,Semester,Is Elective
+1,Discrete Mathematics,DM,02CA121,CSAE,BCA (H) AI/ML,Theory,3,3,0,0,1,No
+2,Environmental Education,EE,0EVS03,CSAE,BCA (H) AI/ML,Theory,3,3,0,0,1,No
+3,Sustainable Development Goals,SDG,0SDG01,CSAE,BCA (H) AI/ML,Theory,2,2,0,0,1,No
+4,"Computer Fundamentals, Organization and Architecture",CFOA,01CA112,CSAE,BCA (H) AI/ML,Theory,4,4,1,0,1,No
+5,Python Programming,PP,02CA121ML,CSAE,BCA (H) AI/ML,Theory,3,3,0,0,1,No
+6,Project Work/Apprentice/Community Engagement,PWACE,N/A,CSAE,BCA (H) AI/ML,Lab,2,0,0,2,1,No
+7,"Computer Fundamentals, Organization and Architecture Lab",CFOAL,01CA112-L,CSAE,BCA (H) AI/ML,Lab,1,0,0,1,1,No
+8,Python Programming Lab,PPL,02CA121ML-L,CSAE,BCA (H) AI/ML,Lab,1,0,0,1,1,No
+9,Discrete Mathematics,DM,02CA121,CSAE,BCA (H),Theory,3,3,0,0,1,No
+10,Environmental Education,EE,0EVS03,CSAE,BCA (H),Theory,3,3,0,0,1,No
+11,Sustainable Development Goals,SDG,0SDG01,CSAE,BCA (H),Theory,2,2,0,0,1,No
+12,"Computer Fundamentals, Organization and Architecture",CFOA,01CA112,CSAE,BCA (H),Theory,4,4,1,0,1,No
+13,Programming in C Language,PCL,02CA121,CSAE,BCA (H),Theory,3,3,0,0,1,No
+14,Project Work/Apprentice/Community Engagement,PWACE,N/A,CSAE,BCA (H),Lab,2,0,0,2,1,No
+15,"Computer Fundamentals, Organization and Architecture Lab",CFOAL,01CA112-L,CSAE,BCA (H),Lab,1,0,0,1,1,No
+16,Programming in C Language Lab,PCLL,02CA121-L,CSAE,BCA (H),Lab,1,0,0,1,1,No
+17,Discrete Mathematics,DM,TMCA01,CSAE,MCA,Theory,3,3,1,0,1,No
+18,Introduction to Artificial Intelligence & Data Science using Python,IAIDSP,TMCA02,CSAE,MCA,Theory,3,3,0,0,1,No
+19,Operating System,OS,TMCA03,CSAE,MCA,Theory,3,3,0,0,1,No
+20,Computer Network,CN,TMCA04,CSAE,MCA,Theory,3,3,0,0,1,No
+21,Programming in C,PC,TMCA05,CSAE,MCA,Theory,3,3,0,0,1,No
+22,Web Technologies,WT,TMCA06A,CSAE,MCA,Theory,3,3,0,0,1,Yes
+23,Data Visualization & Analysis using Power BI,DVAPB,TMCA06B,CSAE,MCA,Theory,3,3,0,0,1,Yes
+24,Indian Constitution,IC,AUMCA01,CSAE,MCA,Theory,2,2,0,0,1,No
+25,Introduction to Artificial Intelligence & Data Science using Python Lab,IAIDSPL,TMCA02-L,CSAE,MCA,Lab,1,0,0,1,1,No
+26,Programming in C Lab,PCL,TMCA05-L,CSAE,MCA,Lab,1,0,0,1,1,No
+27,Web Technologies Lab,WTL,TMCA06A-L,CSAE,MCA,Lab,1,0,0,1,1,Yes
+28,Data Visualization & Analysis using Power BI Lab,DVAPBL,TMCA06B-L,CSAE,MCA,Lab,1,0,0,1,1,Yes
+29,Mathematics-I,M1,BSC102,CSAE,BTech CSE,Theory,3,3,1,0,1,No
+30,Chemistry-I,CI,BSC103,CSAE,BTech CSE,Theory,3,3,0,0,1,No
+31,Basics of Computers and AI,BCAI,ESC107,CSAE,BTech CSE,Theory,4,4,0,0,1,No
+32,Communication Skills (English),CSE,HSMC101,CSAE,BTech CSE,Theory,3,3,0,0,1,No
+33,Manufacturing Practice Workshop,MPW,ESC105-L,CSAE,BTech CSE,Lab,2,0,0,2,1,No
+34,Sports & Yoga,SY,HSMC09,CSAE,BTech CSE,Theory,NC,2,0,0,1,No
+35,Chemistry-I Lab,CIL,BSC103-L,CSAE,BTech CSE,Lab,1,0,0,1,1,No
+36,Basics of Computers and AI Lab,BCAIL,ESC107-L,CSAE,BTech CSE,Lab,1,0,0,1,1,No
+37,Communication Skills,CS,HSC101,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,1,No
+38,Physics,PHYS,BS101,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,1,No
+39,Mathematics-I,M1,BS102,CSAE,BTech CSE (AI/ML),Theory,3,3,1,0,1,No
+40,Programming in C,PC,ES101,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,1,No
+41,Mathematical Concepts for AI and Data Science,MCADS,ES102,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,1,No
+42,Data Visualization,DV,PCML101,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,1,No
+43,Indian Constitution,IC,AU203,CSAE,BTech CSE (AI/ML),Theory,2,2,0,0,1,No
+44,Physics Lab,PL,BS101L,CSAE,BTech CSE (AI/ML),Lab,1,0,0,1,1,No
+45,Programming in C Lab,PCL,ES101L,CSAE,BTech CSE (AI/ML),Lab,1,0,0,1,1,No
+46,Data Visualization Lab,DVL,PCML101L,CSAE,BTech CSE (AI/ML),Lab,1,0,0,1,1,No
+47,Communication Skills,CS,HS101,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,1,No
+48,Physics,PHYS,BS101,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,1,No
+49,Mathematics-I,M1,BS102,CSAE,BTech CSE (AI/DS),Theory,3,3,1,0,1,No
+50,Chemistry,CHEM,BS103,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,1,No
+51,Problem Solving and Programming,PSP,ES101,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,1,No
+52,Mathematical Concepts for AI and Data Science,MCADS,ES102,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,1,No
+53,Indian Constitution,IC,AU203,CSAE,BTech CSE (AI/DS),Theory,2,2,0,0,1,No
+54,Physics Lab,PL,BS101-L,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,1,No
+55,Chemistry Lab,CL,BS103-L,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,1,No
+56,Problem Solving and Programming Lab,PSPL,ES101-L,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,1,No
+57,Communication Skills,CS,HS101,CSAE,BTech CSE (CYB),Theory,3,3,0,0,1,No
+58,Physics,PHYS,BS101,CSAE,BTech CSE (CYB),Theory,3,3,0,0,1,No
+59,Mathematics-I,M1,BS102,CSAE,BTech CSE (CYB),Theory,3,3,1,0,1,No
+60,Chemistry,CHEM,BS103,CSAE,BTech CSE (CYB),Theory,3,3,0,0,1,No
+61,Computer Fundamentals and Applications,CFA,ES101,CSAE,BTech CSE (CYB),Theory,3,3,0,0,1,No
+62,Foundations of Information Security & Web Technologies,FISWT,PCCYS101,CSAE,BTech CSE (CYB),Theory,3,3,0,0,1,No
+63,Physics Lab,PL,BS101-L,CSAE,BTech CSE (CYB),Lab,1,0,0,1,1,No
+64,Chemistry Lab,CL,BS103-L,CSAE,BTech CSE (CYB),Lab,1,0,0,1,1,No
+65,Computer Fundamentals and Applications Lab,CFAL,ES101-L,CSAE,BTech CSE (CYB),Lab,1,0,0,1,1,No
+66,Foundations of Information Security & Web Technologies Lab,FISWTL,PCCYS101-L,CSAE,BTech CSE (CYB),Lab,1,0,0,1,1,No
+67,Mathematical Foundations for Machine Learning,MFML,20AIML111,CSAE,MTech CSE (AI/ML),Theory,4,4,0,0,1,No
+68,Advanced Data Structures & Algorithms,ADSA,20AIML112,CSAE,MTech CSE (AI/ML),Theory,3,3,0,0,1,No
+69,Artificial and Computational Intelligence,ACI,20AIML113,CSAE,MTech CSE (AI/ML),Theory,3,3,0,0,1,No
+70,Distributed Operating System,DOS,20AIML114,CSAE,MTech CSE (AI/ML),Theory,4,4,0,0,1,No
+71,Research Methodology and IPR,RMI,20AIML115,CSAE,MTech CSE (AI/ML),Theory,2,2,0,0,1,No
+72,English for Research Paper Writing,ERPW,20AIML116,CSAE,MTech CSE (AI/ML),Theory,2,2,0,0,1,No
+73,Advanced Data Structures & Algorithms Lab,ADSAL,20AIML112-L,CSAE,MTech CSE (AI/ML),Lab,1,0,0,1,1,No
+74,Research Methodology and IPR Lab,RMIL,20AIML115-L,CSAE,MTech CSE (AI/ML),Lab,1,0,0,1,1,No
+75,Applied Mathematics-I,AMI,14MS101,CSAE,DIP (CSE),Theory,4,4,0,0,1,No
+76,Applied Physics,AP,14PH111,CSAE,DIP (CSE),Theory,4,3,1,0,1,No
+77,Applied Mechanics,AM,14ME104,CSAE,DIP (CSE),Theory,4,3,1,0,1,No
+78,Computer Fundamental & Pc Package,CFPP,14CA107,CSAE,DIP (CSE),Theory,3,3,0,0,1,No
+79,SSD-Functional English-I,SFE1,14SD109,CSAE,DIP (CSE),Theory,3,3,0,0,1,No
+80,Applied Mechanics Lab,AML,14ME154,CSAE,DIP (CSE),Lab,1,0,0,1,1,No
+81,Applied Physics Lab,APL,14PH156,CSAE,DIP (CSE),Lab,1,0,0,1,1,No
+82,Computer Fundamental & Pc Package Lab,CFPPL,14CA155,CSAE,DIP (CSE),Lab,1,0,0,1,1,No
+83,Discrete Mathematics,DM,02CA121,CSAE,BCA (H) CYB,Theory,3,3,0,0,1,No
+84,Environmental Education,EE,0EVS03,CSAE,BCA (H) CYB,Theory,3,3,0,0,1,No
+85,Sustainable Development Goals,SDG,0SDG01,CSAE,BCA (H) CYB,Theory,2,2,0,0,1,No
+86,"Computer Fundamentals, Organization and Architecture",CFOA,01CA112,CSAE,BCA (H) CYB,Theory,4,4,1,0,1,No
+87,Introduction to Information Security & Web Baselines,IISWB,02CA121CYS,CSAE,BCA (H) CYB,Theory,3,3,0,0,1,No
+88,Project Work / Apprentice / Community Engagement,PWACE,,CSAE,BCA (H) CYB,Lab,2,0,0,2,1,No
+89,"Computer Fundamentals, Organization and Architecture Lab",CFOAL,01CA112-L,CSAE,BCA (H) CYB,Lab,1,0,0,1,1,No
+90,Introduction to Information Security & Web Baselines Lab,IISWBL,02CA121CYS-L,CSAE,BCA (H) CYB,Lab,1,0,0,1,1,No
+91,Programming in C,PC,16CSE301,CSAE,DIP (CSE),Theory,4,4,0,0,3,No
+92,Discrete Structure,DS,16CSE302,CSAE,DIP (CSE),Theory,4,4,0,0,3,No
+93,Operating System,OS,16CSE303,CSAE,DIP (CSE),Theory,4,4,0,0,3,No
+94,Hardware Installation and Maintenance,HIM,16CSE304,CSAE,DIP (CSE),Theory,4,4,0,0,3,No
+95,Internet and Cyber Security,ICS,16CSE305,CSAE,DIP (CSE),Theory,4,4,0,0,3,No
+96,Programming in C Lab,PCL,16CSE351,CSAE,DIP (CSE),Lab,1,0,0,2,3,No
+97,Hardware Installation & Maintenance Lab,HIML,16CSE352,CSAE,DIP (CSE),Lab,1,0,0,2,3,No
+98,Analog Electronic Circuits,AEC,ESC-301,CSAE,BTech CSE,Theory,4,3,0,0,3,No
+99,Data Structure and Algorithms,DSA,PCCCS-301,CSAE,BTech CSE,Theory,4,3,0,0,3,No
+100,Digital Electronics,DE,ESC-302,CSAE,BTech CSE,Theory,4,3,1,0,3,No
+101,IT Workshop (Sci Lab/MATLAB),ITW,PCCCS-302,CSAE,BTech CSE,Theory,2,2,0,0,3,No
+102,Mathematics-III (Differential Calculus),M3DC,BSC-301,CSAE,BTech CSE,Theory,3,2,1,0,3,No
+103,Universal Human Values,UHV,HSMC-301,CSAE,BTech CSE,Theory,3,3,0,0,3,No
+104,Data Structure and Algorithms Lab,DSAL,PCCCS-301,CSAE,BTech CSE,Lab,1,0,0,1,3,No
+105,IT Workshop (Sci Lab/MATLAB) LAB,ITW,PCCCS-302,CSAE,BTech CSE,Lab,1,0,0,1,3,No
+106,Analog Electronic Circuits,AEC,ESC-301,CSAE,BTech CSE,Lab,1,0,0,1,3,No
+107,Algorithm Analysis and Design,AAD,PC301,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,3,No
+108,Database Systems,DBS,PC302,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,3,No
+109,Computer Networks,CN,PC303,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,3,No
+110,Modern Computer Architecture,MCA,PC304,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,3,No
+111,Cloud Application Developer,CAD,PCML301,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,3,No
+112,Universal Human Values-II: Understanding Harmony and Ethical Human Conduct,UHV-II,HSMC(H-102),CSAE,BTech CSE (AI/ML),Theory,2,2,0,0,3,No
+113,Internet of Things (IoT),IOT,OE001,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,3,Yes
+114,Robotics,ROBO,OE002,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,3,Yes
+115,Algorithm Analysis and Design,AAD,PC301,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,3,No
+116,Database Systems ,DBS,PC302,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,3,No
+117,Computer Networks,CN,PC303,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,3,No
+118,Introduction to Machine Learning,IML,PC304AI,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,3,No
+119,Artificial Intelligence,AI,PC305,CSAE,BTech CSE (AI/DS),Theory,3,3,1,0,3,No
+120,Universal Human Values-II: Understanding Harmony and Ethical Human Conduct,UHV-II,HSMC(H-102),CSAE,BTech CSE (AI/DS),Theory,3,2,1,0,3,No
+121,Internet of Things (IoT),IOT,OE001,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,3,Yes
+122,Robotics,ROBO,OE002,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,3,Yes
+123,Database Systems Lab,DBSL,PC302,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,3,No
+124,Computer Networks Lab,CNL,PC303,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,3,No
+125,Introduction to Machine Learning Lab,IML,PC304AI,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,3,No
+126,Design and Analysis of Algorithms,DAA,PC301,CSAE,BTech CSE (CYB),Theory,3,3,0,0,3,No
+127,Database Systems,DBS,PC302,CSAE,BTech CSE (CYB),Theory,3,3,0,0,3,No
+128,Computer Networks,CN,PC303,CSAE,BTech CSE (CYB),Theory,3,3,0,0,3,No
+129,Cyber Security and Cyber Law,CSCL,PC304CYS,CSAE,BTech CSE (CYB),Theory,3,3,0,0,3,No
+130,Artificial Intelligence,AI,PC305,CSAE,BTech CSE (CYB),Theory,3,3,1,0,3,No
+131,Internet of Things (IoT),IOT,OE001,CSAE,BTech CSE (CYB),Theory,3,3,0,0,3,Yes
+132,Robotics,ROBO,OE002,CSAE,BTech CSE (CYB),Theory,3,3,0,0,3,Yes
+133,Universal Human Values-II: Understanding Harmony and Ethical Human Conduct,UHV-II,HSMC(H-102),CSAE,BTech CSE (CYB),Theory,3,2,1,0,3,No
+134,Data Science and Analytics,DSA,20AIML311,CSAE,MTech CSE (AI/ML),Theory,3,3,0,0,3,No
+135,Natural Language Processing,NLP,20AIML312A,CSAE,MTech CSE (AI/ML),Theory,3,3,0,0,3,Yes
+136,AR-VR,ARVR,20AIML312B,CSAE,MTech CSE (AI/ML),Theory,3,3,0,0,3,Yes
+137,Generative AI,GAI,20AIML313A,CSAE,MTech CSE (AI/ML),Theory,3,3,0,0,3,Yes
+138,Edge AI,EAI,20AIML313B,CSAE,MTech CSE (AI/ML),Theory,3,3,0,0,3,Yes
+139,Healthcare AI,HAI,20AIML313C,CSAE,MTech CSE (AI/ML),Theory,3,3,0,0,3,Yes
+140,Review of Literature (Research Based),RLMSC(B,20AIML301L,CSAE,MTech CSE (AI/ML),Lab,1,0,0,1,3,No
+141,Dissertation-I / Industrial Project,DIIP,20AIML302L,CSAE,MTech CSE (AI/ML),Lab,1,0,0,1,3,No
+142,Data Science and Analytics,DSA,20AIML303L,CSAE,MTech CSE (AI/ML),Lab,1,0,0,2,3,No
+143,Data Analytics and Visualization Through Spreadsheet,DAVS,O3CA301,CSAE,BSc - IT (H),Theory,2,2,0,0,3,No
+144,Introduction of Cloud Computing,ICC,0CA303,CSAE,BSc - IT (H),Theory,2,2,0,0,3,No
+145,Electronic Circuit,EC,N/A,CSAE,BSc - IT (H),Theory,3,3,0,0,3,No
+146,Object Oriented Programming with C++,OOPC,01CA312,CSAE,BSc - IT (H),Theory,3,3,1,0,3,No
+147,Data Structure,DS,02CA322,CSAE,BSc - IT (H),Theory,3,3,0,0,3,No
+148,Object Oriented Programming with C++ with Lab,OOPCL,01CA312,CSAE,BSc - IT (H),Lab,2,0,0,2,3,No
+149,Data Structure with Lab,DSL,02CA322,CSAE,BSc - IT (H),Lab,1,0,0,1,3,No
+150,Internet of Things,IOT,03CA333,CSAE,BSc - IT (H),Theory,4,4,0,0,3,Yes
+151,Optimization Techniques,OT,03CA332,CSAE,BSc - IT (H),Theory,4,4,0,0,3,Yes
+152,Data Analytics and Visualization Through Spreadsheet,DAVS,0CA301,CSAE,BCA (H),Theory,2,2,0,0,3,No
+153,Desktop Publishing,DTP,0CA302,CSAE,BCA (H),Theory,2,2,0,0,3,No
+154,Electronic Circuit,EC,N/A,CSAE,BCA (H),Theory,3,3,0,0,3,No
+155,Computer Maintenance and Troubleshooting,CMT,01CA311,CSAE,BCA (H),Theory,4,4,1,0,3,No
+156,Internet of Things,IOT,02CA321,CSAE,BCA (H),Theory,3,3,0,0,3,No
+157,Data Communication and Computer Network,DCCN,03CA331,CSAE,BCA (H),Theory,4,4,0,0,3,Yes
+158,Optimization Techniques,OT,03CA332,CSAE,BCA (H),Theory,4,4,0,0,3,Yes
+159,Computer Maintenance and Troubleshooting Lab,CMTL,01CA311-L,CSAE,BCA (H),Lab,1,0,0,1,3,No
+160,Internet of Things Lab,IOTL,02CA321-L,CSAE,BCA (H),Lab,1,0,0,1,3,No
+161,Data Analytics and Visualization Through Spreadsheet,DAVS,0CA301,CSAE,BCA (H) AI/ML,Theory,2,2,0,0,3,No
+162,Desktop Publishing,DTP,0CA302,CSAE,BCA (H) AI/ML,Theory,2,2,0,0,3,No
+163,Electronic Circuit,EC,N/A,CSAE,BCA (H) AI/ML,Theory,3,3,0,0,3,No
+164,Predictive Analytics Modeler,PAM,01CA311ML,CSAE,BCA (H) AI/ML,Theory,4,4,1,0,3,No
+165,Internet of Things,IOT,02CA321,CSAE,BCA (H) AI/ML,Theory,3,3,0,0,3,No
+166,Data Communication and Computer Network,DCCN,03CA331,CSAE,BCA (H) AI/ML,Theory,4,4,0,0,3,Yes
+167,Optimization Techniques,OT,03CA332,CSAE,BCA (H) AI/ML,Theory,4,4,0,0,3,Yes
+168,Predictive Analytics Modeler Lab,PAML,01CA311ML-L,CSAE,BCA (H) AI/ML,Lab,1,0,0,1,3,No
+169,Internet of Things Lab,IOTL,02CA321-L,CSAE,BCA (H) AI/ML,Lab,1,0,0,1,3,No
+170,Programming in Java,PJ,TMCA13,CSAE,MCA,Theory,3,3,0,0,3,No
+171,Deep Learning,DL,TMCA14A,CSAE,MCA,Theory,3,3,0,0,3,Yes
+172,Mobile Application Development,MAD,TMCA14B,CSAE,MCA,Theory,3,3,0,0,3,Yes
+173,Research Methodology,RM,TMCA14C,CSAE,MCA,Theory,3,3,0,0,3,Yes
+174,Generative AI Tools & Applications,GATA,TMCA15A,CSAE,MCA,Theory,3,3,0,0,3,Yes
+175,Internet of Things,IOT,TMCA15B,CSAE,MCA,Theory,3,3,0,0,3,Yes
+176,TOC & Compiler Design,TCD,TMCA16,CSAE,MCA,Theory,3,3,1,0,3,No
+177,Software Engineering,SE,TMCA17A,CSAE,MCA,Theory,3,3,0,0,3,Yes
+178,AI Tools & Platforms,ATP,TMCA17B,CSAE,MCA,Theory,3,3,0,0,3,Yes
+179,Cryptography & Network Security,CNS,TMCA18,CSAE,MCA,Theory,3,3,0,0,3,No
+180,Minor Project-LAB,MPL,TMCA08,CSAE,MCA,Lab,1,0,0,1,3,No
+181,Communication Skills,CS,AUMCA03,CSAE,MCA,Theory,2,2,0,0,3,No
+182,Programming in Java Lab,PJL,TMCA13-L,CSAE,MCA,Lab,1,0,0,1,3,No
+183,Elective-IV Lab A: Deep Learning Lab,EILADLL,TMCA14A-L,CSAE,MCA,Lab,1,0,0,1,3,Yes
+184,Elective-IV Lab B: Mobile Application Development Lab,EILBMADL,TMCA14B-L,CSAE,MCA,Lab,1,0,0,1,3,Yes
+185,Elective-IV Lab C: Research Methodology Lab,EILCRML,TMCA14C-L,CSAE,MCA,Lab,1,0,0,1,3,Yes
+186,JAVA Programming,JP,16CSE501,CSAE,DIP (CSE),Theory,4,4,0,0,5,No
+187,Database Management System,DBMS,16CSE502,CSAE,DIP (CSE),Theory,4,4,0,0,5,No
+188,Computer System Organization,CSO,16CSE503,CSAE,DIP (CSE),Theory,4,4,0,0,5,No
+189,Computer Network,CN,16CSE504,CSAE,DIP (CSE),Theory,4,4,0,0,5,No
+190,Entrepreneurship Development,ED,16CSE505,CSAE,DIP (CSE),Theory,2,2,0,0,5,No
+191,Semester Break Training Report Submission,SBTRS,16CSE551,CSAE,DIP (CSE),Lab,2,0,0,2,5,No
+192,JAVA Programming Lab,JPL,16CSE552,CSAE,DIP (CSE),Lab,1,0,0,2,5,No
+193,DBMS Lab,DBMSL,16CSE553,CSAE,DIP (CSE),Lab,1,0,0,2,5,No
+194,Signals & Systems,SS,ESC-501,CSAE,BTech CSE,Theory,3,3,0,0,5,No
+195,Introduction to Database Systems,IDBS,PCCCS-505,CSAE,BTech CSE,Theory,4,4,1,0,5,No
+196,Machine Learning,ML,PCCCS-603,CSAE,BTech CSE,Theory,4,3,1,0,5,No
+197,Operating Systems,OS,PCCCS-403,CSAE,BTech CSE,Theory,3,3,1,0,5,No
+198,Web Engineering,WE,PECCSElective-I-A,CSAE,BTech CSE,Theory,4,3,0,0,5,Yes
+199,Project Management,PM,PECCSElective-I-B,CSAE,BTech CSE,Theory,3,3,0,0,5,Yes
+200,Introduction to Database Systems Lab,IDBSL,PCCCS-505,CSAE,BTech CSE,Lab,1,0,0,1,5,No
+201,Operating Systems Lab,OSL,PCCCS-403,CSAE,BTech CSE,Lab,1,0,0,1,5,No
+202,Web Engineering Lab,WEL,PECCSElective-I-A,CSAE,BTech CSE,Lab,1,0,0,1,5,Yes
+203,Data and Visual Analytics in AI,DVAA,PC501,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,5,No
+204,Predictive Analytics Modeler,PAM,PCML501,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,5,No
+205,Advanced Machine Learning,AML,PC504,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,5,No
+206,Optimization Techniques in Machine Learning,OTML,PC502,CSAE,BTech CSE (AI/ML),Theory,3,3,1,0,5,No
+207,Minor Project,MP,EEC501,CSAE,BTech CSE (AI/ML),Lab,1,0,0,1,5,No
+208,Indian Constitution,IC,AU301,CSAE,BTech CSE (AI/ML),Theory,3,3,0,0,5,No
+209,Data and Visual Analytics in AI,DVAA,PC501,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,5,No
+210,Natural Language Processing,NLP,PC503,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,5,No
+211,Advanced Machine Learning,AML,PC504,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,5,No
+212,Optimization Techniques in Machine Learning,OTML,PC502,CSAE,BTech CSE (AI/DS),Theory,3,3,1,0,5,No
+213,Minor Project,MP,EEC501,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,5,No
+214,Indian Constitution,IC,AU301,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,5,No
+215,Data and Visual Analytics in AI,DVAA,PC501,CSAE,BTech CSE (CYB),Theory,3,3,0,0,5,No
+216,Identity and Access Management,IAM,PC502,CSAE,BTech CSE (CYB),Theory,3,3,0,0,5,No
+217,Introduction to IT Security Auditing,IISA,PC503,CSAE,BTech CSE (CYB),Theory,3,3,0,0,5,No
+218,Ethical Hacking,EH,PC504,CSAE,BTech CSE (CYB),Theory,3,3,1,0,5,No
+219,Minor Project,MP,EEC501,CSAE,BTech CSE (CYB),Lab,1,0,0,1,5,No
+220,Indian Constitution,IC,AU301,CSAE,BTech CSE (CYB),Theory,3,3,0,0,5,No
+221,Web Application Development,WAD,0CA505,CSAE,BSc - IT (H),Theory,3,3,1,0,5,No
+222,Web Application Development Lab,WAD,0CA505,CSAE,BSc - IT (H),Lab,2,0,0,2,5,No
+223,Computer Network and Information Security,CNIS,01CA512,CSAE,BSc - IT (H),Theory,4,4,0,0,5,No
+224,Introduction to Cyber Security,ICS,05CA521,CSAE,BSc - IT (H),Theory,3,3,1,0,5,Yes
+225,Design and Analysis of Algorithms,DAA,05CA522,CSAE,BSc - IT (H),Theory,3,3,1,0,5,Yes
+226,Introduction to Cyber Security Lab,ICS,05CA521,CSAE,BSc - IT (H),Lab,2,0,0,2,5,Yes
+227,Design and Analysis of Algorithms Lab,DAA,05CA522,CSAE,BSc - IT (H),Lab,2,0,0,2,5,Yes
+228,Accounting and Tally,AT,03CA172,CSAE,BSc - IT (H),Theory,2,2,0,0,5,No
+229,Digital Electronics,DE,N/A,CSAE,BSc - IT (H),Theory,3,3,0,0,5,No
+230,Data Warehousing and Mining,DWM,N/A,CSAE,BSc - IT (H),Theory,2,2,0,0,5,No
+231,Basics of Data Science,BDS,N/A,CSAE,BSc - IT (H),Theory,3,3,0,0,5,No
+232,Summer Internship,SI,N/A,CSAE,BSc - IT (H),Lab,2,0,0,2,5,No
+233,Cloud Computing,CC,N/A,CSAE,BCA (H),Theory,2,2,0,0,5,No
+234,Cyber Security,CS,N/A,CSAE,BCA (H),Theory,3,3,0,0,5,No
+235,Indian Constitution,IC,N/A,CSAE,BCA (H),Theory,2,2,0,0,5,No
+236,Digital Marketing,DMK,N/A,CSAE,BCA (H),Theory,3,3,0,0,5,No
+237,Evaluation of Summer Internship,ESISC,N/A,CSAE,BCA (H),Lab,2,0,0,2,5,No
+238,Python Programming,PP,N/A,CSAE,BCA (H),Theory,4,4,1,0,5,No
+239,Computer Graphics,CG,N/A,CSAE,BCA (H),Theory,3,3,1,0,5,No
+240,Multimedia and Animation,MA,N/A,CSAE,BCA (H),Theory,4,4,1,0,5,Yes
+241,Design and Analysis of Algorithms,DAA,N/A,CSAE,BCA (H),Theory,4,4,1,0,5,Yes
+242,Python Programming Lab,PPL,N/A,CSAE,BCA (H),Lab,1,0,0,1,5,No
+243,Multimedia and Animation Lab,MAL,N/A,CSAE,BCA (H),Lab,1,0,0,1,5,Yes
+244,Design and Analysis of Algorithms Lab,DAAL,N/A,CSAE,BCA (H),Lab,1,0,0,1,5,Yes
+245,Cloud Computing,CC,N/A,CSAE,BCA (H) AI/ML,Theory,2,2,0,0,5,No
+246,Cyber Security,CS,N/A,CSAE,BCA (H) AI/ML,Theory,3,3,0,0,5,No
+247,Indian Constitution,IC,N/A,CSAE,BCA (H) AI/ML,Theory,2,2,0,0,5,No
+248,Digital Marketing,DMK,N/A,CSAE,BCA (H) AI/ML,Theory,3,3,0,0,5,No
+249,Evaluation of Summer Internship,ESISC,N/A,CSAE,BCA (H) AI/ML,Lab,2,0,0,2,5,No
+250,Artificial Intelligence,AI,01CA511ML,CSAE,BCA (H) AI/ML,Theory,4,4,1,0,5,No
+251,Computer Graphics,CG,N/A,CSAE,BCA (H) AI/ML,Theory,3,3,1,0,5,No
+252,Multimedia and Animation,MA,N/A,CSAE,BCA (H) AI/ML,Theory,5,4,1,0,5,Yes
+253,Design and Analysis of Algorithms,DAA,N/A,CSAE,BCA (H) AI/ML,Theory,5,4,1,0,5,Yes
+254,Artificial Intelligence Lab,AIL,N/A,CSAE,BCA (H) AI/ML,Lab,1,0,0,1,5,No
+255,Multimedia and Animation Lab,MAL,N/A,CSAE,BCA (H) AI/ML,Lab,1,0,0,1,5,Yes
+256,Design and Analysis of Algorithms Lab,DAAL,N/A,CSAE,BCA (H) AI/ML,Lab,1,0,0,1,5,Yes
+257,Compiler Design,CD,PCCCS-602,CSAE,BTech CSE,Theory,3,3,1,0,7,No
+258,Computational Intelligence,CI,PECElective-III-A,CSAE,BTech CSE,Theory,3,3,0,0,7,Yes
+259,Wireless & Mobile Computing,WMC,PECElective-III-B,CSAE,BTech CSE,Theory,3,3,0,0,7,Yes
+260,Java Programming,JP,PECElective-IV-A,CSAE,BTech CSE,Theory,3,3,0,0,7,Yes
+261,Dot Net Programming with VB.Net & ASP.Net,DNP,PECElective-IV-B,CSAE,BTech CSE,Theory,3,3,0,0,7,Yes
+262,Data Mining and Warehousing,DMW,OECOpenElective-I-A,CSAE,BTech CSE,Theory,3,3,0,0,7,Yes
+263,Current Trends and Technologies,CTT,OECOpenElective-I-B,CSAE,BTech CSE,Theory,3,3,0,0,7,Yes
+264,AI using Python,AIP,OEC-I,CSAE,BTech CSE,Theory,3,3,0,0,7,No
+265,Project II: Major Project-I,PIMPI,PROJCS-701,CSAE,BTech CSE,Lab,1,0,0,1,7,No
+266,Soft Computing,SC,PC701,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,7,No
+267,AI for Everyone,AIFE,PC702,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,7,No
+268,Statistical Thinking for Data Science,STDS,PE001,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,7,Yes
+269,Machine Learning for Data Science,MLDS,PE002,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,7,Yes
+270,Data Science & Visualization,DSV,PE004,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,7,Yes
+271,Big Data Analytics,BDA,PE005,CSAE,BTech CSE (AI/DS),Theory,3,3,0,0,7,Yes
+272,Capstone Project (Part-I),CP1,EEC701,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,7,No
+273,Java Programming,JP,PC701,CSAE,BTech CSE (CYB),Theory,3,3,0,0,7,No
+274,Computational Intelligence,CI,PEC05,CSAE,BTech CSE (CYB),Theory,3,3,0,0,7,Yes
+275,Wireless & Mobile Computing,WMC,PEC06,CSAE,BTech CSE (CYB),Theory,3,3,0,0,7,Yes
+276,Security Intelligence,SI,PEC07,CSAE,BTech CSE (CYB),Theory,3,3,0,0,7,Yes
+277,Dot Net Programming with VB.Net & ASP.Net,DNP,PEC08,CSAE,BTech CSE (CYB),Theory,3,3,0,0,7,Yes
+278,Security Assessment and Risk Analysis,SARA,OEC01,CSAE,BTech CSE (CYB),Theory,3,3,0,0,7,Yes
+279,Current Trends and Technologies,CTT,OEC02,CSAE,BTech CSE (CYB),Theory,3,3,0,0,7,Yes
+280,Biology,BIOL,BSC-701,CSAE,BTech CSE (CYB),Theory,2,2,1,0,7,No
+281,Capstone Project (Part I),CP1,EEC701,CSAE,BTech CSE (CYB),Theory,3,3,0,0,7,No
+282,Linux Administrations,LA,N/A,CSAE,BCA (H) AI/ML,Theory,3,3,0,0,7,No
+283,Current Trends & Technology,CTT,N/A,CSAE,BCA (H) AI/ML,Theory,3,3,0,0,7,No
+284,Research Methodology,RMS,N/A,CSAE,BCA (H) AI/ML,Theory,3,3,0,0,7,No
+285,Theory of Computation,TOC,N/A,CSAE,BCA (H) AI/ML,Theory,3,3,1,0,7,No
+286,Linux Administrations Lab,LAL,N/A,CSAE,BCA (H) AI/ML,Lab,1,0,0,1,7,No
+287,Research Methodology Lab,RMSL,N/A,CSAE,BCA (H) AI/ML,Lab,1,0,0,1,7,No
+288,Linux Administration,LA,N/A,CSAE,BCA (H),Theory,4,4,1,0,7,No
+289,Current Trends & Technology,CTT,N/A,CSAE,BCA (H),Theory,4,4,0,0,7,No
+290,Research Methodology/Swayam,RMS,N/A,CSAE,BCA (H),Theory,3,3,0,0,7,No
+291,Theory of Computation,TOC,N/A,CSAE,BCA (H),Theory,3,3,1,0,7,No
+292,Linux Administration Lab,LAL,N/A,CSAE,BCA (H),Lab,1,0,0,1,7,No
+293,Research Methodology/Swayam Lab,RMSL,N/A,CSAE,BCA (H),Lab,1,0,1,1,7,No
+294,AI using Python Lab,AIPL,OEC-I,CSAE,BTech CSE,Lab,1,0,0,1,7,No
+295,Compiler Design Lab,CDL,PCCCS-602,CSAE,BTech CSE,Lab,1,0,0,1,7,No
+296,Java Programming,JP,PECElective-IV-A,CSAE,BTech CSE,Lab,1,0,0,1,7,Yes
+297,Dot Net Programming with VB.Net & ASP.Net,DNP,PECElective-IV-B,CSAE,BTech CSE,Lab,1,0,0,1,7,Yes
+298,Algorithm Analysis and Design Lab,AADL,PC301,CSAE,BTech CSE (AI/ML),Lab,1,0,0,1,3,No
+299,Database Systems Lab,DBSL,PC302,CSAE,BTech CSE (AI/ML),Lab,1,0,0,1,3,No
+300,Computer Networks Lab,CNL,PC303,CSAE,BTech CSE (AI/ML),Lab,1,0,0,1,3,No
+301,Data and Visual Analytics in AI Lab,DVAAL,PC501,CSAE,BTech CSE (AI/ML),Lab,1,0,0,1,5,No
+302,Advanced Machine Learning Lab,AMLL,PC504,CSAE,BTech CSE (AI/ML),Lab,1,0,0,1,5,No
+303,Algorithm Analysis and Design Lab,AADL,PC301,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,3,No
+304,Data and Visual Analytics in AI Lab,DVAAL,PC501,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,5,No
+305,Natural Language Processing Lab,NLPL,PC503,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,5,No
+306,Advanced Machine Learning Lab,AMLL,PC504,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,5,No
+307,Soft Computing Lab,SCL,PC701,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,7,No
+308,Statistical Thinking for Data Science Lab,STDSL,PE001,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,7,Yes
+309,Machine Learning for Data Science Lab,MLDSL,PE002,CSAE,BTech CSE (AI/DS),Lab,1,0,0,1,7,Yes
+310,Design and Analysis of Algorithms,DAA,PC301,CSAE,BTech CSE (CYB),Lab,1,0,0,1,3,No
+311,Database Systems,DBS,PC302,CSAE,BTech CSE (CYB),Lab,1,0,0,1,3,No
+312,Computer Networks,CN,PC303,CSAE,BTech CSE (CYB),Lab,1,0,0,1,3,No
+313,Cyber Security and Cyber Law,CSCL,PC304CYS,CSAE,BTech CSE (CYB),Lab,1,0,0,1,3,No
+314,Data and Visual Analytics in AI,DVAA,PC501,CSAE,BTech CSE (CYB),Lab,1,0,0,1,5,No
+315,Identity and Access Management,IAM,PC502,CSAE,BTech CSE (CYB),Lab,1,0,0,1,5,No
+316,Introduction to IT Security Auditing,IISA,PC503,CSAE,BTech CSE (CYB),Lab,1,0,0,1,5,No
+317,Java Programming,JP,PC701,CSAE,BTech CSE (CYB),Lab,1,0,0,1,7,No
+318,Security Intelligence,SI,PEC07,CSAE,BTech CSE (CYB),Lab,1,0,0,1,7,Yes
+319,Dot Net Programming with VB.Net & ASP.Net,DNP,PEC08,CSAE,BTech CSE (CYB),Lab,1,0,0,1,7,Yes
+320,Data Analytics and Visualization through Spreadsheet,DAVS,0CA301,CSAE,BCA (H) CYB,Theory,2,2,0,0,3,No
+321,Desktop Publishing,DTP,0CA302,CSAE,BCA (H) CYB,Theory,2,2,0,0,3,No
+322,Electronic Circuit,EC,,CSAE,BCA (H) CYB,Theory,3,3,0,0,3,No
+323,Gathering & Vulnerability Scanning Baselines,GVSB,01CA311ML,CSAE,BCA (H) CYB,Theory,4,4,1,0,3,No
+324,Internet of Things,IOT,02CA321,CSAE,BCA (H) CYB,Theory,3,3,0,0,3,No
+325,Data Communication and Computer Network,DCCN,03CA331,CSAE,BCA (H) CYB,Theory,4,4,0,0,3,Yes
+326,Optimization Techniques,OT,03CA332,CSAE,BCA (H) CYB,Theory,4,4,0,0,3,Yes
+327,Gathering & Vulnerability Scanning Baselines Lab,GVSBL,01CA311ML-L,CSAE,BCA (H) CYB,Lab,1,0,0,1,3,No
+328,Internet of Things Lab,IOTL,02CA321-L,CSAE,BCA (H) CYB,Lab,1,0,0,1,3,No

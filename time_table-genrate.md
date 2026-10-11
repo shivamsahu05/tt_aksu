@@ -15,6 +15,7 @@ When a user clicks "Generate Timetable", the request hits `generateTimetable()`.
 - **Authorization & Scope:** Checks if the user is a `SUPER_ADMIN` (full generation) or `DEPARTMENT_ADMIN` (department-scoped generation).
 - **Audit Logging:** Logs the start of the generation process.
 - **Delegation:** Calls `TimetableEngine.generate(session_id, options)`.
+- **Automated Archival:** Once generation completes successfully, automatically triggers a backend function to compile a clean Excel backup of the entire timetable and archives it directly into `public/uploads/history/timetables/`.
 
 ---
 

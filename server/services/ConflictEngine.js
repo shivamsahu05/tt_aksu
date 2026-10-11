@@ -2,6 +2,7 @@ class ConflictEngine {
     constructor(context) {
         // Context contains all loaded data for the session being generated/edited
         // This avoids N+1 queries by relying on in-memory data structures.
+        this.baseTimetable = context.timetable || []; // Base active slots from context (other scopes/locked)
         this.timetable = context.timetable || []; // Array of active slots
         this.teachers = context.teachers || new Map(); // Map of teacher_id -> Teacher object
         this.rooms = context.rooms || new Map(); // Map of room_id -> Room object
@@ -33,15 +34,20 @@ class ConflictEngine {
     validateAssignment(proposal, ignoreTimetableId = null) {
         const { session_id, section_id, subject_id, teacher_id, room_id, day_id, time_slot_id, lab_group_id } = proposal;
 
+        // Combine base entries from other scopes with current active working set
+        const combinedTimetable = (this.timetable === this.baseTimetable)
+            ? this.timetable
+            : [...this.baseTimetable, ...this.timetable];
+
         // Filter active timetable entries that are not the one being edited
         let activeEntries;
         if (typeof ignoreTimetableId === 'object' && ignoreTimetableId !== null) {
-            activeEntries = this.timetable.filter(t => t.status === 'active' && t !== ignoreTimetableId);
+            activeEntries = combinedTimetable.filter(t => t.status === 'active' && t !== ignoreTimetableId);
         } else {
             const ignoreIds = Array.isArray(ignoreTimetableId)
                 ? ignoreTimetableId.map(Number)
                 : (ignoreTimetableId !== null && ignoreTimetableId !== undefined ? [Number(ignoreTimetableId)] : []);
-            activeEntries = this.timetable.filter(t => t.status === 'active' && !ignoreIds.includes(t.id));
+            activeEntries = combinedTimetable.filter(t => t.status === 'active' && !ignoreIds.includes(t.id));
         }
 
         // 1. Teacher Conflict (Double Booking)

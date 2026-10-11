@@ -41,6 +41,7 @@ const menuItems = {
                 { to: '/admin/replacements', icon: 'bi-people-fill', label: 'Substitutions' },
                 { to: '/admin/internal-tests', icon: 'bi-journal-check', label: 'Internal Tests' },
                 { to: '/admin/library-allotments', icon: 'bi-book-half', label: 'Library Schedule' },
+                { to: '/admin/holidays', icon: 'bi-calendar-event-fill', label: 'Holidays' },
                 { to: '/admin/messages', icon: 'bi-chat-dots-fill', label: 'Messages' },
             ]
         },
@@ -88,6 +89,7 @@ const menuItems = {
                 { to: '/department/replacements', icon: 'bi-people-fill', label: 'Substitutions' },
                 { to: '/department/internal-tests', icon: 'bi-journal-check', label: 'Internal Tests' },
                 { to: '/department/library-allotments', icon: 'bi-book-half', label: 'Library Schedule' },
+                { to: '/department/holidays', icon: 'bi-calendar-event-fill', label: 'Holidays' },
                 { to: '/department/users', icon: 'bi-shield-lock-fill', label: 'Manage Users' },
                 { to: '/department/messages', icon: 'bi-chat-dots-fill', label: 'Messages' },
             ]

@@ -52,7 +52,7 @@ const makeStyle = ({ bgColor = 'FFFFFF', fontColor = '000000', bold = false, ita
 });
 
 // ─── Main Export Function ───────────────────────────────────────────────────────
-export const exportToExcel = async ({ filename, sheetName = 'Data', columns, data, notes = [] }) => {
+export const exportToExcel = async ({ filename, sheetName = 'Data', columns, data, notes = [], excludeTitleAndNotes = false }) => {
     // Lazy import SweetAlert2
     const Swal = (await import('sweetalert2')).default;
 
@@ -109,29 +109,30 @@ export const exportToExcel = async ({ filename, sheetName = 'Data', columns, dat
     const totalCols = columns.length;
 
     // Row 1: Title / Export info
-    const titleCellRef = XLSX.utils.encode_cell({ r: 0, c: 0 });
-    ws[titleCellRef] = {
-        v: `${filename} — Exported on ${new Date().toLocaleString('en-IN', { dateStyle: 'long', timeStyle: 'short' })}`,
-        t: 's',
-        s: makeStyle({ bgColor: COLORS.titleBg, fontColor: COLORS.titleFg, bold: true, size: 11, halign: 'left' }),
-    };
-    // Merge title across all columns
-    if (!ws['!merges']) ws['!merges'] = [];
-    ws['!merges'].push({ s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } });
-
-    // Row 2: Notes (if any)
-    let dataStartRow = 2; // 0-indexed; row 0=title, row 1=notes, row 2=headers by default
-    if (notes.length > 0) {
-        const noteCellRef = XLSX.utils.encode_cell({ r: 1, c: 0 });
-        ws[noteCellRef] = {
-            v: notes.join('  |  '),
+    let dataStartRow = 0;
+    
+    if (!excludeTitleAndNotes) {
+        const titleCellRef = XLSX.utils.encode_cell({ r: 0, c: 0 });
+        ws[titleCellRef] = {
+            v: `${filename} — Exported on ${new Date().toLocaleString('en-IN', { dateStyle: 'long', timeStyle: 'short' })}`,
             t: 's',
-            s: makeStyle({ bgColor: COLORS.notesBg, fontColor: COLORS.notesFg, italic: true, size: 9, wrapText: false, halign: 'left' }),
+            s: makeStyle({ bgColor: COLORS.titleBg, fontColor: COLORS.titleFg, bold: true, size: 11, halign: 'left' }),
         };
-        ws['!merges'].push({ s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } });
-        dataStartRow = 2;
-    } else {
-        dataStartRow = 1;
+        if (!ws['!merges']) ws['!merges'] = [];
+        ws['!merges'].push({ s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } });
+
+        if (notes.length > 0) {
+            const noteCellRef = XLSX.utils.encode_cell({ r: 1, c: 0 });
+            ws[noteCellRef] = {
+                v: notes.join('  |  '),
+                t: 's',
+                s: makeStyle({ bgColor: COLORS.notesBg, fontColor: COLORS.notesFg, italic: true, size: 9, wrapText: false, halign: 'left' }),
+            };
+            ws['!merges'].push({ s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } });
+            dataStartRow = 2;
+        } else {
+            dataStartRow = 1;
+        }
     }
 
     // Headers row
@@ -181,10 +182,16 @@ export const exportToExcel = async ({ filename, sheetName = 'Data', columns, dat
     ws['!cols'] = colWidths;
 
     // Row heights
+    const baseRowHeights = excludeTitleAndNotes 
+        ? [{ hpt: 20 }] // Only headers
+        : [
+            { hpt: 22 },  // Title row
+            ...(notes.length > 0 ? [{ hpt: 16 }] : []),  // Notes row
+            { hpt: 20 },  // Header row
+        ];
+
     ws['!rows'] = [
-        { hpt: 22 },  // Title row
-        ...(notes.length > 0 ? [{ hpt: 16 }] : []),  // Notes row
-        { hpt: 20 },  // Header row
+        ...baseRowHeights,
         ...data.map(() => ({ hpt: 18 })),  // Data rows
     ];
 

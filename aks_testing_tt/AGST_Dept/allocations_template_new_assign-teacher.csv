@@ -1,0 +1,242 @@
+Class,Semester,Section,Subject Code,Subject Name,Credits,Allocation Type,Teacher Name,Teacher Employee ID
+ABM,1,A,TWCS,Technical Writing and communication skill,1,lab,,
+ABM,1,A,AFMMI,Agricultural and Food Marketing Management- I,2,theory,Virendra Vishwakrma,TEMP_045
+ABM,1,A,AFMMI,Agricultural and Food Marketing Management- I,1,lab,Virendra Vishwakrma,TEMP_045
+ABM,1,A,AAE,Applied Agribusiness Economics,2,lab,Yogesh Tiwari,TEMP_047
+ABM,1,A,RMAM,Research Methodology for Agribusiness management,2,theory,Yogesh Tiwari,TEMP_047
+ABM,1,A,RMAM,Research Methodology for Agribusiness management,1,lab,Arjita Singh,TEMP_009
+ABM,1,A,CAAB,Computer Application for Agri Business,2,theory,Arjita Singh,TEMP_009
+ABM,1,A,CAAB,Computer Application for Agri Business,1,lab,,
+ABM,1,A,LIS,Library and information services,1,theory,Deepnrayan Mishra,TEMP_016
+ABM,1,A,MAC,Managerial Accounting and Control,2,theory,Ashutosh Singh,TEMP_010
+ABM,1,A,PMOB,Principles of Management and Organizational Behaviour,2,theory,Ashutosh Singh,TEMP_010
+ABM,1,A,PMOB,Principles of Management and Organizational Behaviour,1,lab,Amit Singh Tiwari,TEMP_004
+Agron,1,A,CSSA,Cropping system and sustainable agriculture,2,lab,Souvik Ghosh,TEMP_038
+Agron,1,A,SWAP,"Soil, Water and Air Pollution",2,theory,Souvik Ghosh,TEMP_038
+Agron,1,A,SWAP,"Soil, Water and Air Pollution",1,lab,,
+Agron,1,A,TWCS,Technical Writing and communication skill,2,theory,Virendra Vishwakrma,TEMP_045
+Agron,1,A,TWCS,Technical Writing and communication skill,1,lab,Navneet Raj Rathore,TEMP_025
+Agron,1,A,SMAS,Statistical methods in applied Science,1,theory,D.P Chaturvedi,TEMP_015
+Agron,1,A,AMCP,Agronomy of major cereals and pulses,2,theory,Sugyata Shivhare,TEMP_039
+Agron,1,A,SBB,Soil Biology and Biochemistry,2,theory,Sugyata Shivhare,TEMP_039
+Agron,1,A,SBB,Soil Biology and Biochemistry,1,lab,,
+Agron,1,A,LIS,Library and information services,2,lab,Sanajy Lilhare,TEMP_033
+Agron,1,A,PPSFNM,Principles and Practices of soil fertility and nutrient management,2,theory,V.D Dwivedi,TEMP_043
+Agron,1,A,MCCP,Modern concept in crop production,1,theory,V.D Dwivedi,TEMP_043
+Agron,1,A,MCCP,Modern concept in crop production,1,lab,V.D Dwivedi,TEMP_043
+BSc (Hons) Ag,1,A,FLS,Farming based livelihood systems,2,theory,V.D Dwivedi,TEMP_043
+BSc (Hons) Ag,1,A,FLS,Farming based livelihood systems,1,lab,Lal Bahadur Singh,TEMP_021
+BSc (Hons) Ag,1,A,SECI,Skill Enhancement course - I (Beneficial insect farming),2,lab,Anshul Asre,TEMP_007
+BSc (Hons) Ag,1,A,FH,Fundamentals of Horticulture,2,theory,Anshul Asre,TEMP_007
+BSc (Hons) Ag,1,A,FH,Fundamentals of Horticulture,1,lab,,
+BSc (Hons) Ag,1,A,FSS,Fundamentals of Soil Science,2,theory,,
+BSc (Hons) Ag,1,A,FSS,Fundamentals of Soil Science,1,lab,Navneet Raj Rathore,TEMP_025
+BSc (Hons) Ag,1,A,IM,Introductory Mathematics,1,theory,Vipin Kumar,TEMP_044
+BSc (Hons) Ag,1,A,RSEP,Rural Sociology and Educational Psychology,2,theory,,
+BSc (Hons) Ag,1,A,FA,Fundamentals of Agronomy,2,theory,,
+BSc (Hons) Ag,1,A,FA,Fundamentals of Agronomy,1,lab,Garima Singh,TEMP_018
+BSc (Hons) Ag,1,A,SECI2,Skill Enhancement course - II (Poultry Production Technology),2,lab,Atul Kumar Singh,TEMP_011
+BSc (Hons) Ag,1,A,AH,Agriculture Heritage,2,theory,Surendra Singh Rajwat,TEMP_042
+BSc (Hons) Ag,1,A,CS,Communication Skills,1,theory,Surendra Singh Rajwat,TEMP_042
+BSc (Hons) Ag,1,A,CS,Communication Skills,1,lab,,
+BSc (Hons) Ag,1,A,NSS,National Service Scheme (NSS-I),1,lab,V.D Dwivedi,TEMP_043
+BSc (Hons) Ag,1,B,FLS,Farming based livelihood systems,2,theory,V.D Dwivedi,TEMP_043
+BSc (Hons) Ag,1,B,FLS,Farming based livelihood systems,1,lab,Lal Bahadur Singh,TEMP_021
+BSc (Hons) Ag,1,B,SECI,Skill Enhancement course - I (Beneficial insect farming),2,lab,Anshul Asre,TEMP_007
+BSc (Hons) Ag,1,B,FH,Fundamentals of Horticulture,2,theory,Anshul Asre,TEMP_007
+BSc (Hons) Ag,1,B,FH,Fundamentals of Horticulture,1,lab,,
+BSc (Hons) Ag,1,B,FSS,Fundamentals of Soil Science,2,theory,,
+BSc (Hons) Ag,1,B,FSS,Fundamentals of Soil Science,1,lab,Navneet Raj Rathore,TEMP_025
+BSc (Hons) Ag,1,B,IM,Introductory Mathematics,1,theory,Vipin Kumar,TEMP_044
+BSc (Hons) Ag,1,B,RSEP,Rural Sociology and Educational Psychology,2,theory,,
+BSc (Hons) Ag,1,B,FA,Fundamentals of Agronomy,2,theory,,
+BSc (Hons) Ag,1,B,FA,Fundamentals of Agronomy,1,lab,Garima Singh,TEMP_018
+BSc (Hons) Ag,1,B,SECI2,Skill Enhancement course - II (Poultry Production Technology),2,lab,Atul Kumar Singh,TEMP_011
+BSc (Hons) Ag,1,B,AH,Agriculture Heritage,2,theory,Surendra Singh Rajwat,TEMP_042
+BSc (Hons) Ag,1,B,CS,Communication Skills,1,theory,Surendra Singh Rajwat,TEMP_042
+BSc (Hons) Ag,1,B,CS,Communication Skills,1,lab,,
+BSc (Hons) Ag,1,B,NSS,National Service Scheme (NSS-I),1,lab,V.D Dwivedi,TEMP_043
+BSc (Hons) Ag,1,C,FLS,Farming based livelihood systems,2,theory,V.D Dwivedi,TEMP_043
+BSc (Hons) Ag,1,C,FLS,Farming based livelihood systems,1,lab,Lal Bahadur Singh,TEMP_021
+BSc (Hons) Ag,1,C,SECI,Skill Enhancement course - I (Beneficial insect farming),2,lab,Anshul Asre,TEMP_007
+BSc (Hons) Ag,1,C,FH,Fundamentals of Horticulture,2,theory,Anshul Asre,TEMP_007
+BSc (Hons) Ag,1,C,FH,Fundamentals of Horticulture,1,lab,,
+BSc (Hons) Ag,1,C,FSS,Fundamentals of Soil Science,2,theory,,
+BSc (Hons) Ag,1,C,FSS,Fundamentals of Soil Science,1,lab,Navneet Raj Rathore,TEMP_025
+BSc (Hons) Ag,1,C,IM,Introductory Mathematics,1,theory,Vipin Kumar,TEMP_044
+BSc (Hons) Ag,1,C,RSEP,Rural Sociology and Educational Psychology,2,theory,,
+BSc (Hons) Ag,1,C,FA,Fundamentals of Agronomy,2,theory,,
+BSc (Hons) Ag,1,C,FA,Fundamentals of Agronomy,1,lab,Garima Singh,TEMP_018
+BSc (Hons) Ag,1,C,SECI2,Skill Enhancement course - II (Poultry Production Technology),2,lab,Atul Kumar Singh,TEMP_011
+BSc (Hons) Ag,1,C,AH,Agriculture Heritage,2,theory,Surendra Singh Rajwat,TEMP_042
+BSc (Hons) Ag,1,C,CS,Communication Skills,1,theory,Surendra Singh Rajwat,TEMP_042
+BSc (Hons) Ag,1,C,CS,Communication Skills,1,lab,,
+BSc (Hons) Ag,1,C,NSS,National Service Scheme (NSS-I),1,lab,V.D Dwivedi,TEMP_043
+BSc (Hons) Ag,1,D,FLS,Farming based livelihood systems,2,theory,Anupam Singh,TEMP_008
+BSc (Hons) Ag,1,D,FLS,Farming based livelihood systems,1,lab,R.C Tripathi,TEMP_028
+BSc (Hons) Ag,1,D,SECI,Skill Enhancement course - I (Beneficial insect farming),2,lab,R.C Tripathi,TEMP_028
+BSc (Hons) Ag,1,D,FH,Fundamentals of Horticulture,2,theory,Surendra Singh Rajwat,TEMP_042
+BSc (Hons) Ag,1,D,FH,Fundamentals of Horticulture,1,lab,Madhulika Singh,TEMP_022
+BSc (Hons) Ag,1,D,FSS,Fundamentals of Soil Science,2,theory,Madhulika Singh,TEMP_022
+BSc (Hons) Ag,1,D,FSS,Fundamentals of Soil Science,1,lab,Lal Bahadur Singh,TEMP_021
+BSc (Hons) Ag,1,D,IM,Introductory Mathematics,1,theory,Lal Bahadur Singh,TEMP_021
+BSc (Hons) Ag,1,D,RSEP,Rural Sociology and Educational Psychology,2,theory,Imamuddin Shah,TEMP_020
+BSc (Hons) Ag,1,D,FA,Fundamentals of Agronomy,2,theory,Anupam Singh,TEMP_008
+BSc (Hons) Ag,1,D,FA,Fundamentals of Agronomy,1,lab,,
+BSc (Hons) Ag,1,D,SECI2,Skill Enhancement course - II (Poultry Production Technology),2,lab,,
+BSc (Hons) Ag,1,D,AH,Agriculture Heritage,2,theory,Vipin Kumar,TEMP_044
+BSc (Hons) Ag,1,D,CS,Communication Skills,1,theory,,
+BSc (Hons) Ag,1,D,CS,Communication Skills,1,lab,,
+BSc (Hons) Ag,1,D,NSS,National Service Scheme (NSS-I),1,lab,Navneet Raj Rathore,TEMP_025
+BSc (Hons) Horti,1,A,FLS,Farming based livelihood systems,1,theory,Rafiya Ameen,TEMP_029
+BSc (Hons) Horti,1,A,FLS,Farming based livelihood systems,1,lab,,
+BSc (Hons) Horti,1,A,FoH,FoH,1,lab,,
+BSc (Hons) Horti,1,A,IF,Introduction to Forestry,2,theory,Shivram Prajapati,TEMP_037
+BSc (Hons) Horti,1,A,IF,Introduction to Forestry,1,lab,Vipin Kumar,TEMP_044
+BSc (Hons) Horti,1,A,Ho-CMS,Ho-CMS,2,lab,Vipin Kumar,TEMP_044
+BSc (Hons) Horti,1,A,SMIS,Sprinkler and Micro irrigation systems,2,theory,Anoop Shukla,TEMP_006
+BSc (Hons) Horti,1,A,SMIS,Sprinkler and Micro irrigation systems,1,lab,Rajbeer Singh Gaur,TEMP_030
+BSc (Hons) Horti,1,A,APIC,Apiculture,2,theory,,
+BSc (Hons) Horti,1,A,APIC,Apiculture,1,lab,,
+BSc (Hons) Horti,1,A,PPNMFPC,Plant Propagation and Nursery Management of Fruit and Plantation crops,1,theory,Navneet Raj Rathore,TEMP_025
+BSc (Hons) Horti,1,A,CPFC,Commercial production of Flower crops,2,theory,Ayodhya Prasad Pandey,TEMP_012
+BSc (Hons) Horti,1,A,NSS,National Service Scheme (NSS-I),2,theory,Ayodhya Prasad Pandey,TEMP_012
+BSc (Hons) Horti,1,A,NSS,National Service Scheme (NSS-I),1,lab,Brindaban Singh,TEMP_014
+Ext,1,A,EIA,Evaluation and Impact Assessment,2,theory,,
+Ext,1,A,TWCS,Technical Writing and communication skill,2,theory,,
+Ext,1,A,TWCS,Technical Writing and communication skill,1,lab,Rajbeer Singh Gaur,TEMP_030
+Ext,1,A,SMAS,Statistical methods in applied Science,2,lab,Rajbeer Singh Gaur,TEMP_030
+Ext,1,A,ABC,Applied Behaviour Change,2,theory,Bineeta Singh,TEMP_013
+Ext,1,A,LIS,Library and information services,1,theory,Imamuddin Shah,TEMP_020
+Ext,1,A,LIS,Library and information services,1,lab,,
+Ext,1,A,MEO,Managing Extension Organisations,1,lab,,
+Ext,1,A,OBD,Organisational Behaviour and Development,2,theory,Navneet Raj Rathore,TEMP_025
+Ext,1,A,OBD,Organisational Behaviour and Development,1,lab,Mohni Parmar,TEMP_023
+Ext,1,A,EL,Extension Landscape,2,lab,Mohni Parmar,TEMP_023
+GPB,1,A,SPC,Seed Production and Certification,2,theory,,
+GPB,1,A,TWCS,Technical Writing and communication skill,1,theory,,
+GPB,1,A,TWCS,Technical Writing and communication skill,1,lab,Anupam Singh,TEMP_008
+GPB,1,A,SMAS,Statistical methods in applied Science,1,lab,Gaurav Gupta,TEMP_019
+GPB,1,A,CBI,Crop Breeding I ( Kharif Crop),2,theory,Gaurav Gupta,TEMP_019
+GPB,1,A,CBI,Crop Breeding I ( Kharif Crop),1,lab,Gaurav Gupta,TEMP_019
+GPB,1,A,PPB,Principles of Plant Breeding,2,lab,Anshul Asre,TEMP_007
+GPB,1,A,LIS,Library and information services,2,theory,Ashutosh Singh,TEMP_010
+GPB,1,A,LIS,Library and information services,1,lab,Virendra Vishwakrma,TEMP_045
+GPB,1,A,FQG,Fundamentals of Quantitative Genetics,2,theory,Yogesh Tiwari,TEMP_047
+GPB,1,A,FQG,Fundamentals of Quantitative Genetics,1,lab,Yogesh Tiwari,TEMP_047
+GPB,1,A,PoG,PoG,1,theory,Rafiya Ameen,TEMP_029
+Hort (VS),1,A,SVC,Systematics of Vegetable Crops,1,lab,Rafiya Ameen,TEMP_029
+Hort (VS),1,A,TWCS,Technical Writing and communication skill,2,theory,Rafiya Ameen,TEMP_029
+Hort (VS),1,A,TWCS,Technical Writing and communication skill,1,lab,Shankhdhar,TEMP_035
+Hort (VS),1,A,SMAS,Statistical methods in applied Science,2,lab,Shankhdhar,TEMP_035
+Hort (VS),1,A,PCSVC,Production of Cool Season Vegetable Crops,2,theory,Mohni Parmar,TEMP_023
+Hort (VS),1,A,PCSVC,Production of Cool Season Vegetable Crops,1,lab,D.P Chaturvedi,TEMP_015
+Hort (VS),1,A,LIS,Library and information services,2,theory,D.P Chaturvedi,TEMP_015
+Hort (VS),1,A,LIS,Library and information services,1,lab,Deepnrayan Mishra,TEMP_016
+Hort (VS),1,A,TM,Turfgrass Management,1,theory,Deepnrayan Mishra,TEMP_016
+Hort (VS),1,A,PCFC,Protected Cultivation of Flower Crops,2,theory,Doomar Singh,TEMP_017
+Hort (VS),1,A,GDVC,Growth and Development of Vegetable Crops,2,theory,Ayodhya Prasad Pandey,TEMP_012
+Hort (VS),1,A,GDVC,Growth and Development of Vegetable Crops,1,lab,Surabhi Singh,TEMP_041
+Hort (VS),1,A,OVP,Organic Vegetable Production,2,lab,Surabhi Singh,TEMP_041
+ABM,3,A,ITAP,International trade for Agricultural Product,2,lab,Amit Singh Tiwari,TEMP_004
+ABM,3,A,AEM,Agri. Extension Management,2,theory,Anoop Shukla,TEMP_006
+ABM,3,A,PMAE,Project Management and Agribusiness Entrepreneurship,1,theory,Amit Dwivedi,TEMP_003
+ABM,3,A,PMAE,Project Management and Agribusiness Entrepreneurship,1,lab,Amit Dwivedi,TEMP_003
+ABM,3,A,ARRERDP,"Agriculture Research, Research Ethics and Rural Development Programmes",1,lab,,
+Agron,3,A,ARRERDP,"Agriculture Research, Research Ethics and Rural Development Programmes",2,theory,Shankhdhar,TEMP_035
+Agron,3,A,ARRERDP,"Agriculture Research, Research Ethics and Rural Development Programmes",1,lab,Shankhdhar,TEMP_035
+BSc (Hons) Ag,3,A,YPM,Yoga Practices and Meditation,2,theory,Imamuddin Shah,TEMP_020
+BSc (Hons) Ag,3,A,YPM,Yoga Practices and Meditation,1,lab,R.C Tripathi,TEMP_028
+BSc (Hons) Ag,3,A,PTFPC,Production Technology of Fruit and Plantation Crops,2,lab,R.C Tripathi,TEMP_028
+BSc (Hons) Ag,3,A,PPNF,Principles and practices of Natural Farming,2,theory,Ashutosh Singh,TEMP_010
+BSc (Hons) Ag,3,A,PPNF,Principles and practices of Natural Farming,1,lab,Ashutosh Singh,TEMP_010
+BSc (Hons) Ag,3,A,EDBC,Entrepreneurship Development and Business Communication,2,theory,Doomar Singh,TEMP_017
+BSc (Hons) Ag,3,A,EDBC,Entrepreneurship Development and Business Communication,1,lab,Bineeta Singh,TEMP_013
+BSc (Hons) Ag,3,A,FN,Fundamentals of Nematology,1,theory,Surabhi Singh,TEMP_041
+BSc (Hons) Ag,3,A,PG,Principles of Genetics,2,theory,Surabhi Singh,TEMP_041
+BSc (Hons) Ag,3,A,PE,Physical Education,2,theory,Amit Singh Tiwari,TEMP_004
+BSc (Hons) Ag,3,A,PE,Physical Education,1,lab,Anoop Shukla,TEMP_006
+BSc (Hons) Ag,3,A,CPTII,Crop Production Technology-I ( Kharif crops) I,2,lab,Amit Dwivedi,TEMP_003
+BSc (Hons) Ag,3,A,FEE,Fundamentals of Extension Education,2,theory,Amit Dwivedi,TEMP_003
+BSc (Hons) Ag,3,A,FA2,First Aid,1,theory,,
+BSc (Hons) Ag,3,A,FA2,First Aid,1,lab,Shankhdhar,TEMP_035
+BSc (Hons) Ag,3,A,SECV,Skill Enhancement course - V (Post- harvest Processing Technology),1,lab,Motilal,TEMP_024
+BSc (Hons) Ag,3,B,YPM,Yoga Practices and Meditation,2,theory,Atul Kumar Singh,TEMP_011
+BSc (Hons) Ag,3,B,YPM,Yoga Practices and Meditation,1,lab,Atul Kumar Singh,TEMP_011
+BSc (Hons) Ag,3,B,PTFPC,Production Technology of Fruit and Plantation Crops,2,lab,Mohni Parmar,TEMP_023
+BSc (Hons) Ag,3,B,PPNF,Principles and practices of Natural Farming,2,theory,Rajbeer Singh Gaur,TEMP_030
+BSc (Hons) Ag,3,B,PPNF,Principles and practices of Natural Farming,1,lab,Rajbeer Singh Gaur,TEMP_030
+BSc (Hons) Ag,3,B,EDBC,Entrepreneurship Development and Business Communication,2,theory,Abhishek Gautam,TEMP_001
+BSc (Hons) Ag,3,B,EDBC,Entrepreneurship Development and Business Communication,1,lab,Surabhi Singh,TEMP_041
+BSc (Hons) Ag,3,B,FN,Fundamentals of Nematology,1,theory,Surabhi Singh,TEMP_041
+BSc (Hons) Ag,3,B,PG,Principles of Genetics,2,theory,Amit Dwivedi,TEMP_003
+BSc (Hons) Ag,3,B,PE,Physical Education,2,theory,Amit Dwivedi,TEMP_003
+BSc (Hons) Ag,3,B,PE,Physical Education,1,lab,Ankit Bhagat,TEMP_005
+BSc (Hons) Ag,3,B,CPTII,Crop Production Technology-I ( Kharif crops) I,2,lab,Anoop Shukla,TEMP_006
+BSc (Hons) Ag,3,B,FEE,Fundamentals of Extension Education,2,theory,Vipin Kumar,TEMP_044
+BSc (Hons) Ag,3,B,FA2,First Aid,1,theory,Rafiya Ameen,TEMP_029
+BSc (Hons) Ag,3,B,FA2,First Aid,1,lab,Rafiya Ameen,TEMP_029
+BSc (Hons) Ag,3,B,SECV,Skill Enhancement course - V (Post- harvest Processing Technology),1,lab,Brindaban Singh,TEMP_014
+BSc (Hons) Horti,3,A,YPM,Yoga Practices and Meditation,2,lab,Bineeta Singh,TEMP_013
+BSc (Hons) Horti,3,A,DMHC,Disease Management of Horticulture crops,2,theory,Rafiya Ameen,TEMP_029
+BSc (Hons) Horti,3,A,Ho-FSS,Ho-FSS,1,theory,Rafiya Ameen,TEMP_029
+BSc (Hons) Horti,3,A,Ho-FSS,Ho-FSS,1,lab,Rafiya Ameen,TEMP_029
+BSc (Hons) Horti,3,A,CFP,Commercial Fruit Production,1,lab,,
+BSc (Hons) Horti,3,A,SPVTSC,"Seed Production of Vegetable, Tuber and Spice crops",2,theory,Ravish Diwevdi,TEMP_032
+BSc (Hons) Horti,3,A,SPVTSC,"Seed Production of Vegetable, Tuber and Spice crops",1,lab,Ravish Diwevdi,TEMP_032
+BSc (Hons) Horti,3,A,PFPC,Precision Farming and Protected Cultivation,2,lab,,
+BSc (Hons) Horti,3,A,PE,Physical Education,2,theory,Navneet Raj Rathore,TEMP_025
+BSc (Hons) Horti,3,A,PE,Physical Education,1,lab,,
+BSc (Hons) Horti,3,A,FA,First Aid,2,theory,Rafiya Ameen,TEMP_029
+BSc (Hons) Horti,3,A,FA,First Aid,1,lab,,
+BSc (Hons) Horti,3,A,SPTVC,Seed Production techniques in Vegetable crops (SEC-III),1,theory,Santosh Kumar,TEMP_034
+Ext,3,A,GM2,Gender Mainstreaming,2,lab,,
+Ext,3,A,EIA,Evaluation and Impact Assessment,2,theory,Arjita Singh,TEMP_009
+Ext,3,A,ARRERDP,"Agriculture Research, Research Ethics and Rural Development Programmes",1,theory,Ayodhya Prasad Pandey,TEMP_012
+Ext,3,A,ARRERDP,"Agriculture Research, Research Ethics and Rural Development Programmes",1,lab,,
+GPB,3,A,BSRCC,Breeding for Stress Resistance and Climate Change,1,theory,R.C Tripathi,TEMP_028
+GPB,3,A,BQST,Breeding for Quality and Special Traits,2,theory,Gaurav Gupta,TEMP_019
+GPB,3,A,ARRERDP,"Agriculture Research, Research Ethics and Rural Development Programmes",2,theory,Arjita Singh,TEMP_009
+GPB,3,A,ARRERDP,"Agriculture Research, Research Ethics and Rural Development Programmes",1,lab,,
+Hort (VS),3,A,ARRERDP,"Agriculture Research, Research Ethics and Rural Development Programmes",2,theory,Doomar Singh,TEMP_017
+Hort (VS),3,A,ARRERDP,"Agriculture Research, Research Ethics and Rural Development Programmes",1,lab,,
+BSc (Hons) Ag,5,A,FCP,Fundamentals of Crop Physiology,2,theory,Rajbeer Singh Gaur,TEMP_030
+BSc (Hons) Ag,5,A,FCP,Fundamentals of Crop Physiology,1,lab,,
+BSc (Hons) Ag,5,A,DFHCM,Diseases of Field & Horticultural Crops & their Management,2,lab,,
+BSc (Hons) Ag,5,A,CII,Crop Improvement (Kharif crops)-II,2,theory,Amit Dwivedi,TEMP_003
+BSc (Hons) Ag,5,A,CII,Crop Improvement (Kharif crops)-II,1,lab,Shankhdhar,TEMP_035
+BSc (Hons) Ag,5,A,PMCSG,Pest management in Crops and Stored Grains,2,theory,Motilal,TEMP_024
+BSc (Hons) Ag,5,A,PMCSG,Pest management in Crops and Stored Grains,1,lab,Atul Kumar Singh,TEMP_011
+BSc (Hons) Ag,5,A,EPB,Essentials of Plant Biochemistry,1,theory,Atul Kumar Singh,TEMP_011
+BSc (Hons) Ag,5,A,WM,Weed Management,2,theory,Mohni Parmar,TEMP_023
+BSc (Hons) Ag,5,A,OCML,"Ornamental Crops, MAPs and Landscaping",2,theory,Rajbeer Singh Gaur,TEMP_030
+BSc (Hons) Ag,5,A,OCML,"Ornamental Crops, MAPs and Landscaping",1,lab,,
+BSc (Hons) Ag,5,A,AMT,Agricultural Marketing and Trade,2,lab,Abhishek Gautam,TEMP_001
+BSc (Hons) Ag,5,A,IAF,Introductory Agro forestry,2,theory,Surabhi Singh,TEMP_041
+BSc (Hons) Ag,5,B,FCP,Fundamentals of Crop Physiology,2,theory,Surabhi Singh,TEMP_041
+BSc (Hons) Ag,5,B,FCP,Fundamentals of Crop Physiology,1,lab,,
+BSc (Hons) Ag,5,B,DFHCM,Diseases of Field & Horticultural Crops & their Management,2,lab,Amit Dwivedi,TEMP_003
+BSc (Hons) Ag,5,B,CII,Crop Improvement (Kharif crops)-II,2,theory,Ankit Bhagat,TEMP_005
+BSc (Hons) Ag,5,B,CII,Crop Improvement (Kharif crops)-II,1,lab,Anoop Shukla,TEMP_006
+BSc (Hons) Ag,5,B,PMCSG,Pest management in Crops and Stored Grains,2,theory,Vipin Kumar,TEMP_044
+BSc (Hons) Ag,5,B,PMCSG,Pest management in Crops and Stored Grains,1,lab,Rafiya Ameen,TEMP_029
+BSc (Hons) Ag,5,B,EPB,Essentials of Plant Biochemistry,1,theory,Rafiya Ameen,TEMP_029
+BSc (Hons) Ag,5,B,WM,Weed Management,2,theory,Brindaban Singh,TEMP_014
+BSc (Hons) Ag,5,B,OCML,"Ornamental Crops, MAPs and Landscaping",2,theory,Bineeta Singh,TEMP_013
+BSc (Hons) Ag,5,B,OCML,"Ornamental Crops, MAPs and Landscaping",1,lab,Rafiya Ameen,TEMP_029
+BSc (Hons) Ag,5,B,AMT,Agricultural Marketing and Trade,2,lab,Rafiya Ameen,TEMP_029
+BSc (Hons) Ag,5,B,IAF,Introductory Agro forestry,2,theory,Virendra Vishwakrma,TEMP_045
+BSc (Hons) Horti,5,A,GDHC,Growth and Development of Horticultural crops,2,theory,Virendra Vishwakrma,TEMP_045
+BSc (Hons) Horti,5,A,ICTH,Information and Communication Technology in Horticulture,2,theory,Yogesh Tiwari,TEMP_047
+BSc (Hons) Horti,5,A,ICTH,Information and Communication Technology in Horticulture,1,lab,Yogesh Tiwari,TEMP_047
+BSc (Hons) Horti,5,A,GM,General Microbiology,2,lab,Arjita Singh,TEMP_009
+BSc (Hons) Horti,5,A,FPB,Fundamentals of Plant Breeding,2,theory,Arjita Singh,TEMP_009
+BSc (Hons) Horti,5,A,ICP,Introductory Crop Physiology,1,theory,Shankhdhar,TEMP_035
+BSc (Hons) Horti,5,A,ICP,Introductory Crop Physiology,1,lab,Rajbeer Singh Gaur,TEMP_030
+BSc (Hons) Horti,5,A,BSED,Basic Statistics and Experimental Designs,1,lab,Atul Kumar Singh,TEMP_011
+BSc (Hons) Horti,5,A,SFNM,Soil Fertility and Nutrient Management,2,theory,Atul Kumar Singh,TEMP_011
+BSc (Hons) Horti,5,A,SFNM,Soil Fertility and Nutrient Management,1,lab,Mohni Parmar,TEMP_023
+,,,,,,,,
+,,,,,,,,
+,,,,,,,,
+,,,,,,,,

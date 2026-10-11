@@ -67,6 +67,7 @@ const DailyTimetable = () => {
     const [timetable, setTimetable] = useState([]);
     const [loading, setLoading] = useState(false);
     const [dayName, setDayName] = useState('');
+    const [holidayInfo, setHolidayInfo] = useState(null);
     const [schema, setSchema] = useState(null);
     const orientationRef = useRef(orientation);
     useEffect(() => { orientationRef.current = orientation; }, [orientation]);
@@ -238,6 +239,9 @@ const DailyTimetable = () => {
     }, [selectedDepartment]);
 
     const handleRegenerateToday = async () => {
+        if (holidayInfo) {
+            return toast.error(`Cannot regenerate: Today (${date}) is declared as an official holiday (${holidayInfo.name}).`);
+        }
         if (!selectedDepartment) {
             return toast.warning('Please select a specific Department first to regenerate timetable.');
         }
@@ -388,6 +392,7 @@ const DailyTimetable = () => {
                 setTimetable(res.data.data);
                 setCurrentPage(1);
                 if (res.data.day_name) setDayName(res.data.day_name);
+                setHolidayInfo(res.data.is_holiday ? res.data.holiday : null);
             }
         } catch (error) {
             toast.error('Failed to load daily timetable');
@@ -957,6 +962,28 @@ const DailyTimetable = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Holiday Alert Banner */}
+            {holidayInfo && (
+                <div className="alert border-0 shadow-sm rounded-4 p-3 mb-4 d-flex align-items-center gap-3" style={{ background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(217, 119, 6, 0.08))', borderLeft: '6px solid #f59e0b' }}>
+                    <div className="d-flex align-items-center justify-content-center rounded-circle bg-warning text-white" style={{ width: '46px', height: '46px', fontSize: '24px', flexShrink: 0 }}>
+                        🏖️
+                    </div>
+                    <div className="flex-grow-1">
+                        <div className="d-flex flex-wrap align-items-center gap-2">
+                            <span className="badge bg-warning text-dark fw-bold px-2 py-1">OFFICIAL HOLIDAY</span>
+                            <span className="fw-bold text-dark fs-6">{holidayInfo.name}</span>
+                            {holidayInfo.department_name && (
+                                <span className="badge bg-light text-secondary border">Dept: {holidayInfo.department_name}</span>
+                            )}
+                        </div>
+                        <div className="small text-muted mt-1">
+                            {holidayInfo.description ? holidayInfo.description : 'University Holiday declared.'}
+                            <span className="ms-2 text-danger fw-semibold">Classes and academic activities are suspended for this day.</span>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Daily Regeneration & Constraints Toolbar */}
             <div className="card mb-4 border-0 shadow-sm bg-light">

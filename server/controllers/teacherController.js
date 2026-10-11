@@ -2,7 +2,9 @@ import db from '../config/db.js';
 import { validationResult } from 'express-validator';
 import fs from 'fs';
 import path from 'path';
-import xlsx from 'xlsx';
+import * as xlsx from 'xlsx';
+import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+xlsx.set_fs(fs);
 
 // @route   GET /api/teachers
 export const getTeachers = async (req, res, next) => {
@@ -430,7 +432,7 @@ export const bulkUploadTeachers = async (req, res, next) => {
 
 
         // Delete file after processing
-        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        archiveUploadedFile(req, 'teachers');
 
         res.json({
             success: true,
@@ -439,7 +441,7 @@ export const bulkUploadTeachers = async (req, res, next) => {
         });
 
     } catch (error) {
-        if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        archiveUploadedFile(req, 'teachers_error');
         next(error);
     }
 };

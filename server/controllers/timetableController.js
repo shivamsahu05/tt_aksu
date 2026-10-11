@@ -1,6 +1,7 @@
 import db from '../config/db.js';
 import TimetableEngine from '../services/TimetableEngine.js';
 import { getTimeSlotsForDepartment } from '../utils/timeSlotHelper.js';
+import { generateAndSaveTimetableExcel } from '../utils/timetableExcelExport.js';
 
 // @route   POST /api/timetable/analyze-pre-generation
 export const analyzePreGeneration = async (req, res, next) => {
@@ -35,8 +36,8 @@ export const analyzePreGeneration = async (req, res, next) => {
         `;
         const classParams = [session_id];
         if (scope === 'department' && target_id) {
-            classQuery += ' AND (c.department_id = ? OR COALESCE(c.building_id, d.building_id) IN (SELECT building_id FROM departments WHERE id = ?))';
-            classParams.push(target_id, target_id);
+            classQuery += ' AND c.department_id = ?';
+            classParams.push(target_id);
         } else if (scope === 'class' && target_id) {
             classQuery += ' AND c.id = ?';
             classParams.push(target_id);
@@ -210,6 +211,9 @@ export const generateTimetable = async (req, res, next) => {
         await db.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`, 
             [req.user.id, 'generation_completed', 'timetable', JSON.stringify({ session_id, count: result.count })]);
 
+        // Automatically generate Excel backup for the timetable
+        generateAndSaveTimetableExcel(session_id, target_id);
+
         res.json({ success: true, message: `Timetable generated successfully. ${result.count} slots assigned.`, count: result.count });
     } catch (error) {
         // Log generation failed
@@ -240,6 +244,26 @@ export const regenerateDailyTimetable = async (req, res, next) => {
             return res.status(403).json({ success: false, message: 'Forbidden' });
         }
 
+        // Check if date is declared as a holiday
+        const [holidayCheck] = await db.query(`
+            SELECT h.*, d.name as department_name 
+            FROM holidays h
+            LEFT JOIN departments d ON h.department_id = d.id
+            WHERE h.holiday_date = ? 
+              AND (h.session_id = ? OR h.session_id IS NULL)
+              AND (h.department_id IS NULL OR h.department_id = ?)
+            LIMIT 1
+        `, [date, session_id, target_id || null]);
+
+        if (holidayCheck.length > 0) {
+            const h = holidayCheck[0];
+            return res.status(400).json({
+                success: false,
+                is_holiday: true,
+                message: `Cannot regenerate timetable: ${date} is declared as an official holiday (${h.name}${h.description ? ' - ' + h.description : ''}).`
+            });
+        }
+
         const jsDate = new Date(date);
         const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
         const dayName = dayNames[jsDate.getDay()];
@@ -261,6 +285,9 @@ export const regenerateDailyTimetable = async (req, res, next) => {
             userId: req.user.id,
             targetDate: date
         });
+
+        // Automatically generate Excel backup for the timetable
+        generateAndSaveTimetableExcel(session_id, target_id);
 
         res.json({ success: true, message: `Today's timetable (${dayName}, ${date}) regenerated successfully. ${result.count} slots assigned.`, count: result.count });
     } catch (error) {
@@ -424,9 +451,8 @@ export const getTimetable = async (req, res, next) => {
             query += ' AND t.room_id = ?';
             params.push(room_id);
         } else if (department_id) {
-            // View timetable for entire department classes, including classes overridden to this department's building
-            query += ' AND (c.department_id = ? OR COALESCE(c.building_id, d.building_id) IN (SELECT building_id FROM departments WHERE id = ?))';
-            params.push(department_id, department_id);
+            query += ' AND c.department_id = ?';
+            params.push(department_id);
         }
 
         query += ' ORDER BY day_join.day_order ASC, s.slot_order ASC';
@@ -697,9 +723,31 @@ export const getDailyTimetable = async (req, res, next) => {
         const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
         const dayName = dayNames[jsDate.getDay()];
 
+        // Check if date is declared as a holiday
+        const targetDeptId = req.departmentId || (department_id ? parseInt(department_id) : null);
+        let holidayQuery = `
+            SELECT h.*, s.name as session_name, d.name as department_name 
+            FROM holidays h
+            JOIN academic_sessions s ON h.session_id = s.id
+            LEFT JOIN departments d ON h.department_id = d.id
+            WHERE h.holiday_date = ? AND (h.session_id = ? OR h.session_id IS NULL)
+        `;
+        const holidayParams = [date, session_id];
+        if (targetDeptId) {
+            holidayQuery += ' AND (h.department_id IS NULL OR h.department_id = ?)';
+            holidayParams.push(targetDeptId);
+        } else {
+            holidayQuery += ' AND h.department_id IS NULL';
+        }
+        holidayQuery += ' LIMIT 1';
+
+        const [holidayRows] = await db.query(holidayQuery, holidayParams);
+        const isHoliday = holidayRows.length > 0;
+        const holidayInfo = isHoliday ? holidayRows[0] : null;
+
         const [dayResult] = await db.query('SELECT id FROM days WHERE name = ? OR name LIKE ? LIMIT 1', [dayName, dayName + '%']);
         if (dayResult.length === 0) {
-            return res.json({ success: true, data: [], message: `No active day found for ${dayName}` });
+            return res.json({ success: true, data: [], is_holiday: isHoliday, holiday: holidayInfo, message: `No active day found for ${dayName}` });
         }
         const day_id = dayResult[0].id;
 
@@ -741,11 +789,11 @@ export const getDailyTimetable = async (req, res, next) => {
         const params = [session_id, day_id];
 
         if (req.departmentId) {
-            query += ' AND (c.department_id = ? OR COALESCE(c.building_id, d.building_id) IN (SELECT building_id FROM departments WHERE id = ?))';
-            params.push(req.departmentId, req.departmentId);
+            query += ' AND c.department_id = ?';
+            params.push(req.departmentId);
         } else if (department_id) {
-            query += ' AND (c.department_id = ? OR COALESCE(c.building_id, d.building_id) IN (SELECT building_id FROM departments WHERE id = ?))';
-            params.push(department_id, department_id);
+            query += ' AND c.department_id = ?';
+            params.push(department_id);
         }
 
         query += ' ORDER BY s.slot_order ASC, c.program_name ASC, c.semester ASC, sec.section_name ASC';
@@ -806,7 +854,13 @@ export const getDailyTimetable = async (req, res, next) => {
             };
         });
 
-        res.json({ success: true, data: enrichedTimetable, day_name: dayName });
+        res.json({ 
+            success: true, 
+            data: enrichedTimetable, 
+            day_name: dayName,
+            is_holiday: isHoliday,
+            holiday: holidayInfo
+        });
     } catch (error) {
         next(error);
     }

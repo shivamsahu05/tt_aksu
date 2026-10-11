@@ -41,6 +41,16 @@ const isRemedialEntry = (e) => {
     return name.includes('remedial') || code === 'REM' || code === 'REMEDIAL';
 };
 
+const isLibraryEntry = (e) => {
+    if (!e) return false;
+    if (e.isLibrary === true) return true;
+    const code = String(e.subject_code || '').toUpperCase().trim();
+    const name = String(e.subject_name || '').toLowerCase().trim();
+    // Only exact matches: code must be 'LIB' or name exactly 'library period' / 'library'
+    // Do NOT match real academic subjects like 'Library and information services' (LIS)
+    return code === 'LIB' || name === 'library period' || name === 'library';
+};
+
 import { useNavigate } from 'react-router-dom';
 import api from '../../utils/api';
 import { toast } from 'react-toastify';
@@ -991,9 +1001,9 @@ const TimetableManager = () => {
                                                                     return (
                                                                         <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>
                                                                             {cellEntries.map((e, idx) => {
-                                                                                const isLibrary = String(e.subject_code || '').toUpperCase() === 'LIB' || (e.subject_name && String(e.subject_name).toLowerCase().includes('library'));
-const isRem = isRemedialEntry(e);
-const isSL = isSelfLearningEntry(e);
+                                                                                const isLibrary = isLibraryEntry(e);
+                                                                                const isRem = isRemedialEntry(e);
+                                                                                const isSL = isSelfLearningEntry(e);
                                                                                 const colorStyle = isLibrary
                                                                                     ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                     : isRem ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
@@ -1092,9 +1102,9 @@ const isSL = isSelfLearningEntry(e);
 
                                                                 const cards = Array.from(subjectMap.entries()).map(([subjectId, entries], cardIdx) => {
                                                                     const e0 = entries[0];
-                                                                    const isLibrary = String(e0.subject_code || '').toUpperCase() === 'LIB' || (e0.subject_name && String(e0.subject_name).toLowerCase().includes('library'));
-const isRem = isRemedialEntry(e0);
-const isSL = isSelfLearningEntry(e0);
+                                                                    const isLibrary = isLibraryEntry(e0);
+                                                                    const isRem = isRemedialEntry(e0);
+                                                                    const isSL = isSelfLearningEntry(e0);
                                                                     const colorStyle = isLibrary
                                                                         ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                         : isRem ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }

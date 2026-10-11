@@ -20,6 +20,7 @@ const routeLabels = {
     '/timetable/analysis': 'Timetable Analysis',
     '/internal-tests': 'Internal Tests & Exams',
     '/library-allotments': 'Library Schedule',
+    '/holidays': 'Academic Holidays',
     '/leaves': 'Leave Approvals',
     '/replacements': 'Substitutions & Replacements',
     '/users': 'Users & Roles',

@@ -1,7 +1,9 @@
 import db from '../config/db.js';
 import { validationResult } from 'express-validator';
 import fs from 'fs';
-import xlsx from 'xlsx';
+import * as xlsx from 'xlsx';
+import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+xlsx.set_fs(fs);
 
 // @route   GET /api/subjects
 export const getSubjects = async (req, res, next) => {
@@ -608,7 +610,7 @@ export const bulkUploadSubjects = async (req, res, next) => {
                 }
 
         // Delete file after processing
-        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        archiveUploadedFile(req, 'subjects');
 
         res.json({
             success: true,
@@ -618,7 +620,7 @@ export const bulkUploadSubjects = async (req, res, next) => {
         });
 
     } catch (error) {
-        if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        archiveUploadedFile(req, 'subjects_error');
         next(error);
     }
 };

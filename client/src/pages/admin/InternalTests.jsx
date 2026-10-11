@@ -356,6 +356,7 @@ const InternalTests = () => {
         block_name: '',
         room_ids: [],
         class_ids: [],
+        class_id: '',
         section_ids: [],
         subject_id: '',
         subject_ids: [],
@@ -507,6 +508,7 @@ const InternalTests = () => {
             block_name: '',
             room_ids: [],
             class_ids: [],
+            class_id: '',
             section_ids: [],
             subject_id: '',
             theory_invigilator_ids: [],
@@ -529,6 +531,7 @@ const InternalTests = () => {
         const fetchAvailableInvigilators = async () => {
             if (formData.test_date && formData.start_time && formData.end_time && (formData.department_id || deptId) && selectedSession) {
                 try {
+                    const primaryClassId = (formData.class_ids && formData.class_ids[0]) || formData.class_id || '';
                     const response = await api.get('/internal-tests/available-teachers', {
                         params: {
                             date: formData.test_date,
@@ -536,7 +539,7 @@ const InternalTests = () => {
                             end_time: formData.end_time,
                             department_id: formData.department_id || deptId,
                             session_id: selectedSession,
-                            class_id: formData.class_id,
+                            class_id: primaryClassId,
                             subject_id: formData.subject_id
                         }
                     });
@@ -562,7 +565,7 @@ const InternalTests = () => {
             }
         };
         fetchAvailableInvigilators();
-    }, [formData.test_date, formData.start_time, formData.end_time, formData.department_id, formData.class_id, formData.subject_id, deptId, selectedSession]);
+    }, [formData.test_date, formData.start_time, formData.end_time, formData.department_id, formData.class_ids, formData.class_id, formData.subject_id, deptId, selectedSession]);
 
     const handleSave = async (e, addAnother = false) => {
         if (e) e.preventDefault();
@@ -664,6 +667,7 @@ const InternalTests = () => {
             const payload = {
                 ...formData,
                 class_ids: Array.isArray(formData.class_ids) ? formData.class_ids.join(',') : formData.class_ids,
+                class_id: Array.isArray(formData.class_ids) && formData.class_ids.length > 0 ? formData.class_ids[0] : (formData.class_id || null),
                 section_ids: formData.section_ids.join(','),
                 room_ids: Array.from(mergedRoomIds).join(','),
                 invigilator_ids: Array.from(mergedInvigilators).join(','),
@@ -748,6 +752,7 @@ const InternalTests = () => {
             block_name: test.block_name || '',
             room_ids: test.room_ids ? test.room_ids.split(',') : (test.room_id ? [test.room_id.toString()] : []),
             class_ids: test.class_ids ? test.class_ids.split(',') : (test.class_id ? [test.class_id.toString()] : []),
+            class_id: test.class_id ? test.class_id.toString() : (test.class_ids ? test.class_ids.split(',')[0] : ''),
             section_ids: test.section_ids ? test.section_ids.split(',') : [],
             subject_id: '',
             theory_invigilator_ids: theoryIds,
@@ -932,11 +937,15 @@ const InternalTests = () => {
     }
 
     // Filter Logic
+    const selectedClassIds = Array.isArray(formData.class_ids)
+        ? formData.class_ids.map(String).filter(Boolean)
+        : (formData.class_id ? [String(formData.class_id)] : []);
+
     let currentDeptId = parseInt(formData.department_id || deptId || 0);
-    if (!currentDeptId && formData.class_id) {
-        const selectedClass = classes.find(c => c.id.toString() === formData.class_id.toString());
-        if (selectedClass) {
-            currentDeptId = selectedClass.department_id;
+    if (!currentDeptId && selectedClassIds.length > 0) {
+        const matchedCls = classes.find(c => selectedClassIds.includes(String(c.id)));
+        if (matchedCls) {
+            currentDeptId = matchedCls.department_id;
         }
     }
     const filteredClasses = classes.filter(c =>
@@ -945,19 +954,48 @@ const InternalTests = () => {
         (currentDeptId ? c.department_id === currentDeptId : true)
     );
 
-    const currentClassId = formData.class_id;
+    const selectedClasses = classes.filter(c => selectedClassIds.includes(String(c.id)));
+    const selectedClassSectionIds = sections
+        .filter(sec => selectedClassIds.includes(String(sec.class_id)))
+        .map(sec => String(sec.id));
+
+    const cleanProgStr = str => String(str || '')
+        .toLowerCase()
+        .replace(/[\(\)\.]/g, '')
+        .replace(/\bhons?\b/g, '')
+        .replace(/\bh\b/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
     const filteredSubjectsRaw = subjects.filter(s => {
-        if (currentClassId) {
-            const selectedClass = classes.find(c => c.id.toString() === currentClassId.toString());
-            if (selectedClass) {
-                const matchesClass = s.semester === selectedClass.semester && s.program_name === selectedClass.program_name;
-                if (matchesClass) {
-                    return s.department_id === currentDeptId;
-                }
-            }
+        // If no class is selected yet, do not show any subjects (require class selection)
+        if (selectedClasses.length === 0) {
             return false;
         }
-        return s.department_id === currentDeptId;
+
+        // 1. Direct program & semester match
+        const matchesClass = selectedClasses.some(cls => {
+            const semMatches = parseInt(s.semester) === parseInt(cls.semester);
+            const rawProgMatches = (s.program_name || '').trim().toLowerCase() === (cls.program_name || '').trim().toLowerCase();
+            const cleanProgMatches = cleanProgStr(s.program_name) === cleanProgStr(cls.program_name);
+            return semMatches && (rawProgMatches || cleanProgMatches);
+        });
+
+        // 2. Mapped to sections of the selected class via subject_section_mapping
+        let mappedToSection = false;
+        if (s.section_ids && selectedClassSectionIds.length > 0) {
+            const sSecIds = String(s.section_ids).split(',').map(x => x.trim()).filter(Boolean);
+            if (sSecIds.some(id => selectedClassSectionIds.includes(id))) {
+                mappedToSection = true;
+            }
+        }
+
+        // 3. Department matching
+        const deptMatches = !currentDeptId || !s.department_id ||
+            parseInt(s.department_id) === parseInt(currentDeptId) ||
+            selectedClasses.some(cls => parseInt(cls.department_id) === parseInt(s.department_id));
+
+        return (matchesClass || mappedToSection) && deptMatches;
     });
 
     // Removed deduplication logic so that Theory and Lab rows of the same subject code are both shown
@@ -1246,12 +1284,23 @@ const InternalTests = () => {
                                             style={{ minHeight: '80px' }}
                                             value={formData.class_ids || []}
                                             onChange={(e) => {
-                                                const selected = Array.from(e.target.selectedOptions, option => option.value);
-                                                setFormData({ ...formData, class_ids: selected, section_ids: [], subject_id: '' });
+                                                const selected = Array.from(e.target.selectedOptions, option => option.value).filter(Boolean);
+                                                const selectedClsObjs = filteredClasses.filter(c => selected.includes(String(c.id)));
+                                                const autoStrength = selectedClsObjs.reduce((sum, c) => sum + (c.total_strength || 0), 0);
+                                                setFormData({ 
+                                                    ...formData, 
+                                                    class_ids: selected, 
+                                                    class_id: selected[0] || '',
+                                                    section_ids: [], 
+                                                    subject_id: '',
+                                                    registered_students: (!formData.registered_students || formData.registered_students === '0') && autoStrength > 0 
+                                                        ? autoStrength 
+                                                        : formData.registered_students
+                                                });
                                             }}
                                             required
                                         >
-                                            <option value="">Select Class...</option>
+                                            <option value="" disabled>Select Class...</option>
                                             {filteredClasses.map(c => (
                                                 <option key={c.id} value={c.id}>{c.semester} {c.program_name} (Strength: {c.total_strength || 0})</option>
                                             ))}
@@ -1331,13 +1380,28 @@ const InternalTests = () => {
                                         value={formData.subject_id}
                                         onChange={(e) => setFormData({ ...formData, subject_id: e.target.value })}
                                         required
+                                        disabled={selectedClassIds.length === 0}
                                         style={{ fontSize: '15px' }}
                                     >
-                                        <option value="">Select Subject...</option>
+                                        {selectedClassIds.length === 0 ? (
+                                            <option value="">-- Please select Class first (in Section 2) --</option>
+                                        ) : subjectOptions.length === 0 ? (
+                                            <option value="">-- No subjects found for selected class --</option>
+                                        ) : (
+                                            <option value="">Select Subject...</option>
+                                        )}
                                         {subjectOptions.filter(opt => !addedSubjects.some(a => String(a.id) === String(opt.id))).map(opt => (
                                             <option key={opt.id} value={opt.id}>{opt.label}</option>
                                         ))}
                                     </select>
+                                    {selectedClassIds.length > 0 && (
+                                        <small className="text-muted mt-1 d-block">
+                                            <i className="bi bi-info-circle me-1"></i>
+                                            {subjectOptions.length > 0 
+                                                ? `Showing ${subjectOptions.length} subject(s) for ${selectedClasses.map(c => `${c.semester} ${c.program_name}`).join(', ')}`
+                                                : `No subjects mapped to ${selectedClasses.map(c => `${c.semester} ${c.program_name}`).join(', ')}`}
+                                        </small>
+                                    )}
                                 </div>
 
                                 <div className="col-md-4">

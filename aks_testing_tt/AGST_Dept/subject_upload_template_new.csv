@@ -1,0 +1,111 @@
+﻿Sr,Subject Name,Short Name,Subject Code,Department Code,Course,Type,Total Credits,L,T,P,Semester,Is Elective
+1,Farming based livelihood systems,FLS,TEMP_SUB_001,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,1,No
+2,Skill Enhancement course - I (Beneficial insect farming),SECI,TEMP_SUB_002,AGST,B.Sc. (Hons) Ag,Lab,2,0,0,2,1,No
+3,Fundamentals of Horticulture,FH,TEMP_SUB_003,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,1,No
+4,Fundamentals of Soil Science,FSS,TEMP_SUB_004,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,1,No
+5,Introductory Mathematics,IM,TEMP_SUB_005,AGST,B.Sc. (Hons) Ag,Theory,1,1,0,0,1,No
+6,Rural Sociology and Educational Psychology,RSEP,TEMP_SUB_006,AGST,B.Sc. (Hons) Ag,Theory,2,2,0,0,1,No
+7,Fundamentals of Agronomy,FA,TEMP_SUB_007,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,1,No
+8,Skill Enhancement course - II (Poultry Production Technology),SECI2,TEMP_SUB_008,AGST,B.Sc. (Hons) Ag,Lab,2,0,0,2,1,No
+9,Agriculture Heritage,AH,TEMP_SUB_009,AGST,B.Sc. (Hons) Ag,Theory,2,2,0,0,1,No
+10,Communication Skills,CS,TEMP_SUB_010,AGST,B.Sc. (Hons) Ag,Both,2,1,0,1,1,No
+11,National Service Scheme (NSS-I),NSS,TEMP_SUB_011,AGST,B.Sc. (Hons) Ag,Lab,1,0,0,1,1,No
+12,Yoga Practices and Meditation,YPM,TEMP_SUB_012,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,3,No
+13,Production Technology of Fruit and Plantation Crops,PTFPC,TEMP_SUB_013,AGST,B.Sc. (Hons) Ag,Lab,2,0,0,2,3,No
+14,Principles and practices of Natural Farming,PPNF,TEMP_SUB_014,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,3,No
+15,Entrepreneurship Development and Business Communication,EDBC,TEMP_SUB_015,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,3,No
+16,Fundamentals of Nematology,FN,TEMP_SUB_016,AGST,B.Sc. (Hons) Ag,Theory,1,1,0,0,3,No
+17,Principles of Genetics,PG,TEMP_SUB_017,AGST,B.Sc. (Hons) Ag,Theory,2,2,0,0,3,No
+18,Physical Education,PE,TEMP_SUB_018,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,3,No
+19,Crop Production Technology-I ( Kharif crops) I,CPTII,TEMP_SUB_019,AGST,B.Sc. (Hons) Ag,Lab,2,0,0,2,3,No
+20,Fundamentals of Extension Education,FEE,TEMP_SUB_020,AGST,B.Sc. (Hons) Ag,Theory,2,2,0,0,3,No
+21,First Aid,FA2,TEMP_SUB_021,AGST,B.Sc. (Hons) Ag,Both,2,1,0,1,3,No
+22,Skill Enhancement course - V (Post- harvest Processing Technology),SECV,TEMP_SUB_022,AGST,B.Sc. (Hons) Ag,Lab,1,0,0,1,3,No
+23,Fundamentals of Crop Physiology,FCP,TEMP_SUB_023,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,5,No
+24,Diseases of Field & Horticultural Crops & their Management,DFHCM,TEMP_SUB_024,AGST,B.Sc. (Hons) Ag,Lab,2,0,0,2,5,No
+25,Crop Improvement (Kharif crops)-II,CII,TEMP_SUB_025,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,5,No
+26,Pest management in Crops and Stored Grains,PMCSG,TEMP_SUB_026,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,5,No
+27,Essentials of Plant Biochemistry,EPB,TEMP_SUB_027,AGST,B.Sc. (Hons) Ag,Theory,1,1,0,0,5,No
+28,Weed Management,WM,TEMP_SUB_028,AGST,B.Sc. (Hons) Ag,Theory,2,2,0,0,5,No
+29,"Ornamental Crops, MAPs and Landscaping",OCML,TEMP_SUB_029,AGST,B.Sc. (Hons) Ag,Both,3,2,0,1,5,No
+30,Agricultural Marketing and Trade,AMT,TEMP_SUB_030,AGST,B.Sc. (Hons) Ag,Lab,2,0,0,2,5,No
+31,Introductory Agro forestry,IAF,TEMP_SUB_031,AGST,B.Sc. (Hons) Ag,Theory,2,2,0,0,5,No
+32,Farming based livelihood systems,FLS,TEMP_SUB_032,AGST,B.Sc. (Hons) Horti,Both,2,1,0,1,1,No
+33,FoH,FoH,TEMP_SUB_033,AGST,B.Sc. (Hons) Horti,Lab,1,0,0,1,1,No
+34,Introduction to Forestry,IF,TEMP_SUB_034,AGST,B.Sc. (Hons) Horti,Both,3,2,0,1,1,No
+35,Ho-CMS,Ho-CMS,TEMP_SUB_035,AGST,B.Sc. (Hons) Horti,Lab,2,0,0,2,1,No
+36,Sprinkler and Micro irrigation systems,SMIS,TEMP_SUB_036,AGST,B.Sc. (Hons) Horti,Both,3,2,0,1,1,No
+37,Apiculture,APIC,TEMP_SUB_037,AGST,B.Sc. (Hons) Horti,Both,3,2,0,1,1,No
+38,Plant Propagation and Nursery Management of Fruit and Plantation crops,PPNMFPC,TEMP_SUB_038,AGST,B.Sc. (Hons) Horti,Theory,1,1,0,0,1,No
+39,Commercial production of Flower crops,CPFC,TEMP_SUB_039,AGST,B.Sc. (Hons) Horti,Theory,2,2,0,0,1,No
+40,National Service Scheme (NSS-I),NSS,TEMP_SUB_040,AGST,B.Sc. (Hons) Horti,Both,3,2,0,1,1,No
+41,Yoga Practices and Meditation,YPM,TEMP_SUB_041,AGST,B.Sc. (Hons) Horti,Lab,2,0,0,2,3,No
+42,Disease Management of Horticulture crops,DMHC,TEMP_SUB_042,AGST,B.Sc. (Hons) Horti,Theory,2,2,0,0,3,No
+43,Ho-FSS,Ho-FSS,TEMP_SUB_043,AGST,B.Sc. (Hons) Horti,Both,2,1,0,1,3,No
+44,Commercial Fruit Production,CFP,TEMP_SUB_044,AGST,B.Sc. (Hons) Horti,Lab,1,0,0,1,3,No
+45,"Seed Production of Vegetable, Tuber and Spice crops",SPVTSC,TEMP_SUB_045,AGST,B.Sc. (Hons) Horti,Both,3,2,0,1,3,No
+46,Precision Farming and Protected Cultivation,PFPC,TEMP_SUB_046,AGST,B.Sc. (Hons) Horti,Lab,2,0,0,2,3,No
+47,Physical Education,PE,TEMP_SUB_047,AGST,B.Sc. (Hons) Horti,Both,3,2,0,1,3,No
+48,First Aid,FA,TEMP_SUB_048,AGST,B.Sc. (Hons) Horti,Both,3,2,0,1,3,No
+49,Seed Production techniques in Vegetable crops (SEC-III),SPTVC,TEMP_SUB_049,AGST,B.Sc. (Hons) Horti,Theory,1,1,0,0,3,No
+50,Growth and Development of Horticultural crops,GDHC,TEMP_SUB_050,AGST,B.Sc. (Hons) Horti,Theory,2,2,0,0,5,No
+51,Information and Communication Technology in Horticulture,ICTH,TEMP_SUB_051,AGST,B.Sc. (Hons) Horti,Both,3,2,0,1,5,No
+52,General Microbiology,GM,TEMP_SUB_052,AGST,B.Sc. (Hons) Horti,Lab,2,0,0,2,5,No
+53,Fundamentals of Plant Breeding,FPB,TEMP_SUB_053,AGST,B.Sc. (Hons) Horti,Theory,2,2,0,0,5,No
+54,Introductory Crop Physiology,ICP,TEMP_SUB_054,AGST,B.Sc. (Hons) Horti,Both,2,1,0,1,5,No
+55,Basic Statistics and Experimental Designs,BSED,TEMP_SUB_055,AGST,B.Sc. (Hons) Horti,Lab,1,0,0,1,5,No
+56,Soil Fertility and Nutrient Management,SFNM,TEMP_SUB_056,AGST,B.Sc. (Hons) Horti,Both,3,2,0,1,5,No
+57,Cropping system and sustainable agriculture,CSSA,TEMP_SUB_057,AGST,Agron,Lab,2,0,0,2,1,No
+58,"Soil, Water and Air Pollution",SWAP,TEMP_SUB_058,AGST,Agron,Both,3,2,0,1,1,No
+59,Technical Writing and communication skill,TWCS,TEMP_SUB_059,AGST,Agron,Both,3,2,0,1,1,No
+60,Statistical methods in applied Science,SMAS,TEMP_SUB_060,AGST,Agron,Theory,1,1,0,0,1,No
+61,Agronomy of major cereals and pulses,AMCP,TEMP_SUB_061,AGST,Agron,Theory,2,2,0,0,1,No
+62,Soil Biology and Biochemistry,SBB,TEMP_SUB_062,AGST,Agron,Both,3,2,0,1,1,No
+63,Library and information services,LIS,TEMP_SUB_063,AGST,Agron,Lab,2,0,0,2,1,No
+64,Principles and Practices of soil fertility and nutrient management,PPSFNM,TEMP_SUB_064,AGST,Agron,Theory,2,2,0,0,1,No
+65,Modern concept in crop production,MCCP,TEMP_SUB_065,AGST,Agron,Both,2,1,0,1,1,No
+66,Systematics of Vegetable Crops,SVC,TEMP_SUB_066,AGST,Hort (VS),Lab,1,0,0,1,1,No
+67,Technical Writing and communication skill,TWCS,TEMP_SUB_067,AGST,Hort (VS),Both,3,2,0,1,1,No
+68,Statistical methods in applied Science,SMAS,TEMP_SUB_068,AGST,Hort (VS),Lab,2,0,0,2,1,No
+69,Production of Cool Season Vegetable Crops,PCSVC,TEMP_SUB_069,AGST,Hort (VS),Both,3,2,0,1,1,No
+70,Library and information services,LIS,TEMP_SUB_070,AGST,Hort (VS),Both,3,2,0,1,1,No
+71,Turfgrass Management,TM,TEMP_SUB_071,AGST,Hort (VS),Theory,1,1,0,0,1,No
+72,Protected Cultivation of Flower Crops,PCFC,TEMP_SUB_072,AGST,Hort (VS),Theory,2,2,0,0,1,No
+73,Growth and Development of Vegetable Crops,GDVC,TEMP_SUB_073,AGST,Hort (VS),Both,3,2,0,1,1,No
+74,Organic Vegetable Production,OVP,TEMP_SUB_074,AGST,Hort (VS),Lab,2,0,0,2,1,No
+75,Seed Production and Certification,SPC,TEMP_SUB_075,AGST,GPB,Theory,2,2,0,0,1,No
+76,Technical Writing and communication skill,TWCS,TEMP_SUB_076,AGST,GPB,Both,2,1,0,1,1,No
+77,Statistical methods in applied Science,SMAS,TEMP_SUB_077,AGST,GPB,Lab,1,0,0,1,1,No
+78,Crop Breeding I ( Kharif Crop),CBI,TEMP_SUB_078,AGST,GPB,Both,3,2,0,1,1,No
+79,Principles of Plant Breeding,PPB,TEMP_SUB_079,AGST,GPB,Lab,2,0,0,2,1,No
+80,Library and information services,LIS,TEMP_SUB_080,AGST,GPB,Both,3,2,0,1,1,No
+81,Fundamentals of Quantitative Genetics,FQG,TEMP_SUB_081,AGST,GPB,Both,3,2,0,1,1,No
+82,PoG,PoG,TEMP_SUB_082,AGST,GPB,Theory,1,1,0,0,1,No
+83,Evaluation and Impact Assessment,EIA,TEMP_SUB_083,AGST,Ext,Theory,2,2,0,0,1,No
+84,Technical Writing and communication skill,TWCS,TEMP_SUB_084,AGST,Ext,Both,3,2,0,1,1,No
+85,Statistical methods in applied Science,SMAS,TEMP_SUB_085,AGST,Ext,Lab,2,0,0,2,1,No
+86,Applied Behaviour Change,ABC,TEMP_SUB_086,AGST,Ext,Theory,2,2,0,0,1,No
+87,Library and information services,LIS,TEMP_SUB_087,AGST,Ext,Both,2,1,0,1,1,No
+88,Managing Extension Organisations,MEO,TEMP_SUB_088,AGST,Ext,Lab,1,0,0,1,1,No
+89,Organisational Behaviour and Development,OBD,TEMP_SUB_089,AGST,Ext,Both,3,2,0,1,1,No
+90,Extension Landscape,EL,TEMP_SUB_090,AGST,Ext,Lab,2,0,0,2,1,No
+91,"Agriculture Research, Research Ethics and Rural Development Programmes",ARRERDP,TEMP_SUB_091,AGST,Agron,Both,3,2,0,1,3,No
+92,"Agriculture Research, Research Ethics and Rural Development Programmes",ARRERDP,TEMP_SUB_092,AGST,Hort (VS),Both,3,2,0,1,3,No
+93,Breeding for Stress Resistance and Climate Change,BSRCC,TEMP_SUB_093,AGST,GPB,Theory,1,1,0,0,3,No
+94,Breeding for Quality and Special Traits,BQST,TEMP_SUB_094,AGST,GPB,Theory,2,2,0,0,3,No
+95,"Agriculture Research, Research Ethics and Rural Development Programmes",ARRERDP,TEMP_SUB_095,AGST,GPB,Both,3,2,0,1,3,No
+96,Gender Mainstreaming,GM2,TEMP_SUB_096,AGST,Ext,Lab,2,0,0,2,3,No
+97,Evaluation and Impact Assessment,EIA,TEMP_SUB_097,AGST,Ext,Theory,2,2,0,0,3,No
+98,"Agriculture Research, Research Ethics and Rural Development Programmes",ARRERDP,TEMP_SUB_098,AGST,Ext,Both,2,1,0,1,3,No
+99,Technical Writing and communication skill,TWCS,TEMP_SUB_099,AGST,ABM,Lab,1,0,0,1,1,No
+100,Agricultural and Food Marketing Management- I,AFMMI,TEMP_SUB_100,AGST,ABM,Both,3,2,0,1,1,No
+101,Applied Agribusiness Economics,AAE,TEMP_SUB_101,AGST,ABM,Lab,2,0,0,2,1,No
+102,Research Methodology for Agribusiness management,RMAM,TEMP_SUB_102,AGST,ABM,Both,3,2,0,1,1,No
+103,Computer Application for Agri Business,CAAB,TEMP_SUB_103,AGST,ABM,Both,3,2,0,1,1,No
+104,Library and information services,LIS,TEMP_SUB_104,AGST,ABM,Theory,1,1,0,0,1,No
+105,Managerial Accounting and Control,MAC,TEMP_SUB_105,AGST,ABM,Theory,2,2,0,0,1,No
+106,Principles of Management and Organizational Behaviour,PMOB,TEMP_SUB_106,AGST,ABM,Both,3,2,0,1,1,No
+107,International trade for Agricultural Product,ITAP,TEMP_SUB_107,AGST,ABM,Lab,2,0,0,2,3,No
+108,Agri. Extension Management,AEM,TEMP_SUB_108,AGST,ABM,Theory,2,2,0,0,3,No
+109,Project Management and Agribusiness Entrepreneurship,PMAE,TEMP_SUB_109,AGST,ABM,Both,2,1,0,1,3,No
+110,"Agriculture Research, Research Ethics and Rural Development Programmes",ARRERDP,TEMP_SUB_110,AGST,ABM,lab,1,0,0,1,3,No

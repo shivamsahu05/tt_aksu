@@ -34,6 +34,7 @@ const UserManagement = () => {
     const [isPermModalOpen, setIsPermModalOpen] = useState(false);
     const [selectedUserPerms, setSelectedUserPerms] = useState([]);
     const [isAnalyseModalOpen, setIsAnalyseModalOpen] = useState(false);
+    const [uploadMode, setUploadMode] = useState('mixed');
 
     const [formData, setFormData] = useState({
         username: '',
@@ -280,6 +281,7 @@ const UserManagement = () => {
 
         const uploadData = new FormData();
         uploadData.append('file', file);
+        uploadData.append('uploadMode', uploadMode);
 
         try {
             setIsUploading(true);
@@ -292,7 +294,7 @@ const UserManagement = () => {
                         icon: 'warning',
                         title: 'Upload Partially Successful',
                         text: res.data.message,
-                        html: `<p>${res.data.message}</p><div class="text-start" style="max-height: 200px; overflow-y: auto;"><small class="text-danger">${res.data.errors.join('<br>')}</small></div>`,
+                        html: `<p class="fw-bold mb-2">${res.data.message}</p><div class="text-start" style="max-height: 250px; overflow-y: auto;"><small class="text-danger">${res.data.errors.join('<br>')}</small></div>`,
                         confirmButtonColor: '#3085d6',
                     });
                 } else {
@@ -300,8 +302,8 @@ const UserManagement = () => {
                         icon: 'success',
                         title: 'Upload Successful',
                         text: res.data.message,
-                        timer: 2000,
-                        showConfirmButton: false
+                        timer: 3500,
+                        showConfirmButton: true
                     });
                 }
                 fetchData();
@@ -454,10 +456,24 @@ const UserManagement = () => {
                             <i className="bi bi-file-earmark-spreadsheet text-success fs-4"></i>
                             <div>
                                 <h6 className="mb-0 fw-bold">Bulk Upload Users</h6>
-                                <small className="text-muted">Upload multiple users at once using a CSV file</small>
+                                <small className="text-muted">Upload or update multiple users at once using an Excel/CSV file</small>
                             </div>
                         </div>
-                        <div className="d-flex gap-2">
+                        <div className="d-flex align-items-center gap-2 flex-wrap">
+                            <div className="d-flex align-items-center gap-1 bg-light px-2 py-1 rounded border">
+                                <small className="fw-bold text-muted me-1">Upload Mode:</small>
+                                <select 
+                                    className="form-select form-select-sm border-0 bg-transparent py-0 fw-semibold"
+                                    style={{ width: 'auto', cursor: 'pointer' }}
+                                    value={uploadMode}
+                                    onChange={(e) => setUploadMode(e.target.value)}
+                                    title="Choose upload mode for existing and new users"
+                                >
+                                    <option value="mixed">Mixed (Update Existing, Insert New)</option>
+                                    <option value="insert">Insert Only (Errors on existing)</option>
+                                    <option value="update">Update Only (Errors on new)</option>
+                                </select>
+                            </div>
                             <button onClick={handleDownloadTemplate} className="btn btn-outline-primary btn-sm">
                                 <i className="bi bi-download me-2"></i>Download Template
                             </button>

@@ -1,0 +1,324 @@
+Class,Semester,Section,Subject Code,Subject Name,Credits,Allocation Type,Teacher Name,Teacher Employee ID
+BCA (H),1,A,DM,Discrete Mathematics,3,theory,Ghanshyam Sen,E103
+BCA (H),1,A,EE,Environmental Education,3,theory,Prabhat Singh Chauhan,E104
+BCA (H),1,A,SDG,Sustainable Development Goals,2,theory,Pushpendra Bhatt,E2583
+BCA (H),1,A,CFOA,"Computer Fundamentals, Organization and Architecture",4,theory,Anurag Tiwari,E2375
+BCA (H),1,A,PCL,Programming in C Language,3,theory,Shruti Gupta,E2509
+BCA (H),1,A,PWACE,Project Work/Apprentice/Community Engagement,2,lab,Madhuri Devi,E102
+BCA (H),1,A,CFOAL,"Computer Fundamentals, Organization and Architecture Lab",1,lab,Mustafa Raza,E2717
+BCA (H),1,A,PCLL,Programming in C Language Lab,1,lab,Shubham Mishra,E1641
+BCA (H) AI/ML,1,A,DM,Discrete Mathematics,3,theory,Ghanshyam Sen,E103
+BCA (H) AI/ML,1,A,EE,Environmental Education,3,theory,Prabhat Singh Chauhan,E104
+BCA (H) AI/ML,1,A,SDG,Sustainable Development Goals,2,theory,Pushpendra Bhatt,E2583
+BCA (H) AI/ML,1,A,CFOA,"Computer Fundamentals, Organization and Architecture",4,theory,Anurag Tiwari,E2375
+BCA (H) AI/ML,1,A,PP,Python Programming,3,theory,Vinod Tripathi,E2474
+BCA (H) AI/ML,1,A,PWACE,Project Work/Apprentice/Community Engagement,2,lab,Madhuri Devi,E102
+BCA (H) AI/ML,1,A,CFOAL,"Computer Fundamentals, Organization and Architecture Lab",1,lab,Shivam Sahu,E2716
+BCA (H) AI/ML,1,A,PPL,Python Programming Lab,1,lab,Vinod Tripathi,E2474
+BCA (H) CYB,1,A,DM,Discrete Mathematics,3,theory,Ghanshyam Sen,E103
+BCA (H) CYB,1,A,EE,Environmental Education,3,theory,Prabhat Singh Chauhan,E104
+BCA (H) CYB,1,A,SDG,Sustainable Development Goals,2,theory,Pushpendra Bhatt,E2583
+BCA (H) CYB,1,A,CFOA,"Computer Fundamentals, Organization and Architecture",4,theory,Anurag Tiwari,E2375
+BCA (H) CYB,1,A,IISWB,Introduction to Information Security & Web Baselines,3,theory,Madhuri Devi,E102
+BCA (H) CYB,1,A,PWACE,Project Work / Apprentice / Community Engagement,2,lab,Madhuri Devi,E102
+BCA (H) CYB,1,A,CFOAL,"Computer Fundamentals, Organization and Architecture Lab",1,lab,Mustafa Raza,E2717
+BCA (H) CYB,1,A,IISWBL,Introduction to Information Security & Web Baselines Lab,1,lab,Madhuri Devi,E102
+BTech CSE (AI/DS),1,A,CS,Communication Skills,3,theory,Amar Saluja,T_AMSAL
+BTech CSE (AI/DS),1,A,PHYS,Physics,3,theory,Rishi Bhradwaj,T_RIBHD
+BTech CSE (AI/DS),1,A,M1,Mathematics-I,3,theory,Soanm Khare,T_SOKH
+BTech CSE (AI/DS),1,A,CHEM,Chemistry,3,theory,Khana Singh Tiwari,T_KSTI
+BTech CSE (AI/DS),1,A,PSP,Problem Solving and Programming,3,theory,Shruti Gupta,E2509
+BTech CSE (AI/DS),1,A,MCADS,Mathematical Concepts for AI and Data Science,3,theory,Pushpa Kushwaha,T_PKUSH
+BTech CSE (AI/DS),1,A,IC,Indian Constitution,2,theory,Sashikant Dubey,T_SADB
+BTech CSE (AI/DS),1,A,PL,Physics Lab,1,lab,Sashikant Dubey,T_SADB
+BTech CSE (AI/DS),1,A,CL,Chemistry Lab,1,lab,Madhuri Devi,E102
+BTech CSE (AI/DS),1,A,PSPL,Problem Solving and Programming Lab,1,lab,Ujjaval Shrivastav,E2683
+BTech CSE (AI/ML),1,A,CS,Communication Skills,3,theory,Amar Saluja,T_AMSAL
+BTech CSE (AI/ML),1,A,PHYS,Physics,3,theory,Rishi Bhradwaj,T_RIBHD
+BTech CSE (AI/ML),1,A,M1,Mathematics-I,3,theory,Soanm Khare,T_SOKH
+BTech CSE (AI/ML),1,A,PC,Programming in C,3,theory,Khana Singh Tiwari,T_KSTI
+BTech CSE (AI/ML),1,A,MCADS,Mathematical Concepts for AI and Data Science,3,theory,Shruti Gupta,E2509
+BTech CSE (AI/ML),1,A,DV,Data Visualization,3,theory,Pushpa Kushwaha,T_PKUSH
+BTech CSE (AI/ML),1,A,IC,Indian Constitution,2,theory,Sashikant Dubey,T_SADB
+BTech CSE (AI/ML),1,A,PL,Physics Lab,1,lab,Madhuri Devi,E102
+BTech CSE (AI/ML),1,A,PCL,Programming in C Lab,1,lab,Khana Singh Tiwari,T_KSTI
+BTech CSE (AI/ML),1,A,DVL,Data Visualization Lab,1,lab,Shruti Gupta,E2509
+BTech CSE (CYB),1,A,CS,Communication Skills,3,theory,Amar Saluja,T_AMSAL
+BTech CSE (CYB),1,A,PHYS,Physics,3,theory,Rishi Bhradwaj,T_RIBHD
+BTech CSE (CYB),1,A,M1,Mathematics-I,3,theory,Soanm Khare,T_SOKH
+BTech CSE (CYB),1,A,CHEM,Chemistry,3,theory,Khana Singh Tiwari,T_KSTI
+BTech CSE (CYB),1,A,CFA,Computer Fundamentals and Applications,3,theory,Pushpa Kushwaha,T_PKUSH
+BTech CSE (CYB),1,A,FISWT,Foundations of Information Security & Web Technologies,3,theory,Madhuri Devi,E102
+BTech CSE (CYB),1,A,PL,Physics Lab,1,lab,Sashikant Dubey,T_SADB
+BTech CSE (CYB),1,A,CL,Chemistry Lab,1,lab,Madhuri Devi,E102
+BTech CSE (CYB),1,A,CFAL,Computer Fundamentals and Applications Lab,1,lab,Shubham Mishra,E1641
+BTech CSE (CYB),1,A,FISWTL,Foundations of Information Security & Web Technologies Lab,1,lab,Madhuri Devi,E102
+MCA,1,A,DM,Discrete Mathematics,3,theory,Ghanshyam Sen,E103
+MCA,1,A,IAIDSP,Introduction to Artificial Intelligence & Data Science using Python,3,theory,Rishi Bhradwaj,T_RIBHD
+MCA,1,A,OS,Operating System,3,theory,Soanm Khare,T_SOKH
+MCA,1,A,CN,Computer Network,3,theory,Khana Singh Tiwari,T_KSTI
+MCA,1,A,PC,Programming in C,3,theory,Shruti Gupta,E2509
+MCA,1,A,WT,Web Technologies,3,theory,Vishal Mehra,T_VIME
+MCA,1,A,IC,Indian Constitution,2,theory,Sashikant Dubey,T_SADB
+MCA,1,A,IAIDSPL,Introduction to Artificial Intelligence & Data Science using Python Lab,1,lab,Khana Singh Tiwari,T_KSTI
+MCA,1,A,PCL,Programming in C Lab,1,lab,Shruti Gupta,E2509
+MCA,1,A,WTL,Web Technologies Lab,1,lab,Sashikant Dubey,T_SADB
+Mtech CSE (AI/ML),1,A,MFML,Mathematical Foundations for Machine Learning,4,theory,Madhuri Devi,E102
+Mtech CSE (AI/ML),1,A,ADSA,Advanced Data Structures & Algorithms,3,theory,Dr. Virendra Tiwari,T_VITI
+Mtech CSE (AI/ML),1,A,ACI,Artificial and Computational Intelligence,3,theory,Shankar Bera,E1398
+Mtech CSE (AI/ML),1,A,DOS,Distributed Operating System,4,theory,Khushbu soni,E2676
+Mtech CSE (AI/ML),1,A,RMI,Research Methodology and IPR,2,theory,Akhilesh A. Waoo,E1735
+Mtech CSE (AI/ML),1,A,ERPW,English for Research Paper Writing,2,theory,Sanchita Dwivedi,E2662
+Mtech CSE (AI/ML),1,A,ADSAL,Advanced Data Structures & Algorithms Lab,1,lab,Sashikant Dubey,T_SADB
+Mtech CSE (AI/ML),1,A,RMIL,Research Methodology and IPR Lab,1,lab,Ishitaraj Awadhiya,E2708
+BCA (H),3,A,DAVS,Data Analytics and Visualization Through Spreadsheet,2,theory,Vinod Tripathi,E2474
+BCA (H),3,A,DTP,Desktop Publishing,2,theory,Shubham Mishra,E1641
+BCA (H),3,A,EC,Electronic Circuit,3,theory,Madhuri Devi,E102
+BCA (H),3,A,CMT,Computer Maintenance and Troubleshooting,4,theory,Amar Saluja,T_AMSAL
+BCA (H),3,A,IOT,Internet of Things,3,theory,Rishi Bhradwaj,T_RIBHD
+BCA (H),3,A,DCCN,Data Communication and Computer Network,4,theory,Soanm Khare,T_SOKH
+BCA (H),3,A,CMTL,Computer Maintenance and Troubleshooting Lab,1,lab,Khana Singh Tiwari,T_KSTI
+BCA (H),3,A,IOTL,Internet of Things Lab,1,lab,Vaishnavi Pandey,E2720
+BCA (H) AI/ML,3,A,DAVS,Data Analytics and Visualization Through Spreadsheet,2,theory,Arjita singh,E2725
+BCA (H) AI/ML,3,A,DTP,Desktop Publishing,2,theory,Santosh soni,E2246
+BCA (H) AI/ML,3,A,EC,Electronic Circuit,3,theory,Arjita singh,E2725
+BCA (H) AI/ML,3,A,PAM,Predictive Analytics Modeler,4,theory,Achut Pandey,T_ACPD
+BCA (H) AI/ML,3,A,IOT,Internet of Things,3,theory,Aman Arya,E2624
+BCA (H) AI/ML,3,A,DCCN,Data Communication and Computer Network,4,theory,Dr. Pramod Singh,E2416
+BCA (H) AI/ML,3,A,PAML,Predictive Analytics Modeler Lab,1,lab,Arjita singh,E2725
+BCA (H) AI/ML,3,A,IOTL,Internet of Things Lab,1,lab,Anuja Agrawal,E2709
+BCA (H) AI/ML,3,B,DAVS,Data Analytics and Visualization Through Spreadsheet,2,theory,Shankar Bera,E1398
+BCA (H) AI/ML,3,B,DTP,Desktop Publishing,2,theory,Arjita singh,E2725
+BCA (H) AI/ML,3,B,EC,Electronic Circuit,3,theory,Monu Tripathi,T_MOTR
+BCA (H) AI/ML,3,B,PAM,Predictive Analytics Modeler,4,theory,Vaishnavi Pandey,E2720
+BCA (H) AI/ML,3,B,IOT,Internet of Things,3,theory,Vaishnavi Pandey,E2720
+BCA (H) AI/ML,3,B,DCCN,Data Communication and Computer Network,4,theory,Dr. Pramod Singh,E2416
+BCA (H) AI/ML,3,B,PAML,Predictive Analytics Modeler Lab,1,lab,Vaishnavi Pandey,E2720
+BCA (H) AI/ML,3,B,IOTL,Internet of Things Lab,1,lab,Shankar Bera,E1398
+BCA (H) CYB,3,A,DAVS,Data Analytics and Visualization through Spreadsheet,2,theory,Arjita singh,E2725
+BCA (H) CYB,3,A,DTP,Desktop Publishing,2,theory,Monu Tripathi,T_MOTR
+BCA (H) CYB,3,A,EC,Electronic Circuit,3,theory,Arjita singh,E2725
+BCA (H) CYB,3,A,GVSB,Gathering & Vulnerability Scanning Baselines,4,theory,Vaishnavi Pandey,E2720
+BCA (H) CYB,3,A,IOT,Internet of Things,3,theory,Sajal Kumar Kar,E2568
+BCA (H) CYB,3,A,GVSBL,Gathering & Vulnerability Scanning Baselines Lab,1,lab,Anuja Agrawal,E2709
+BCA (H) CYB,3,A,IOTL,Internet of Things Lab,1,lab,Ashu Tiwari,E2607
+BSc - IT (H),3,A,DAVS,Data Analytics and Visualization Through Spreadsheet,2,theory,Sajal Kumar Kar,E2568
+BSc - IT (H),3,A,ICC,Introduction of Cloud Computing,2,theory,Ram Shiromnai Mishra,T_RSMIS
+BSc - IT (H),3,A,EC,Electronic Circuit,3,theory,Arjita singh,E2725
+BSc - IT (H),3,A,OOPC,Object Oriented Programming with C++,3,theory,Aman Arya,E2624
+BSc - IT (H),3,A,DS,Data Structure,3,theory,Sajal Kumar Kar,E2568
+BSc - IT (H),3,A,OOPCL,Object Oriented Programming with C++ with Lab,2,lab,Aman Arya,E2624
+BSc - IT (H),3,A,DSL,Data Structure with Lab,1,lab,Sajal Kumar Kar,E2568
+BSc - IT (H),3,A,IOT,Internet of Things,4,theory,Khushbu soni,E2676
+BTech CSE,3,A,AEC,Analog Electronic Circuits,3,theory,Achut Pandey,T_ACPD
+BTech CSE,3,A,DSA,Data Structure and Algorithms,3,theory,Ram Shiromnai Mishra,T_RSMIS
+BTech CSE,3,A,DE,Digital Electronics,3,theory,Sajal Kumar Kar,E2568
+BTech CSE,3,A,ITW,IT Workshop (Sci Lab/MATLAB),2,theory,Aman Arya,E2624
+BTech CSE,3,A,M3DC,Mathematics-III (Differential Calculus),2,theory,Karishma Singh,E2694
+BTech CSE,3,A,UHV,Universal Human Values,3,theory,KK Tripathi,T_KKTR
+BTech CSE,3,A,DSAL,Data Structure and Algorithms Lab,1,lab,Aman Arya,E2624
+BTech CSE,3,A,ITW,IT Workshop (Sci Lab/MATLAB) LAB,1,lab,Aman Arya,E2624
+BTech CSE,3,A,AEC,Analog Electronic Circuits,1,lab,Achut Pandey,T_ACPD
+BTech CSE (AI/DS),3,A,AAD,Algorithm Analysis and Design,3,theory,Ghanshyam Sen,E103
+BTech CSE (AI/DS),3,A,DBS,Database Systems,3,theory,Sajal Kumar Kar,E2568
+BTech CSE (AI/DS),3,A,CN,Computer Networks,3,theory,Pramod mishra,E1853
+BTech CSE (AI/DS),3,A,IML,Introduction to Machine Learning,3,theory,Arunendra Soni,E1822
+BTech CSE (AI/DS),3,A,AI,Artificial Intelligence,3,theory,Sajal Kumar Kar,E2568
+BTech CSE (AI/DS),3,A,UHV-II,Universal Human Values-II: Understanding Harmony and Ethical Human Conduct,2,theory,Shruti Gupta,E2509
+BTech CSE (AI/DS),3,A,IOT,Internet of Things (IoT),3,theory,Sajal Kumar Kar,E2568
+BTech CSE (AI/DS),3,A,DBSL,Database Systems Lab,1,lab,Pushpendra Bhatt,E2583
+BTech CSE (AI/DS),3,A,CNL,Computer Networks Lab,1,lab,Dr. Chandra Shekhar Gautam,E2471
+BTech CSE (AI/DS),3,A,IML,Introduction to Machine Learning Lab,1,lab,Arunendra Soni,E1822
+BTech CSE (AI/DS),3,A,AADL,Algorithm Analysis and Design Lab,1,lab,Sajal Kumar Kar,E2568
+BTech CSE (AI/DS),3,B,AAD,Algorithm Analysis and Design,3,theory,Ishitaraj Awadhiya,E2708
+BTech CSE (AI/DS),3,B,DBS,Database Systems,3,theory,Ashu Tiwari,E2607
+BTech CSE (AI/DS),3,B,CN,Computer Networks,3,theory,Anuja Agrawal,E2709
+BTech CSE (AI/DS),3,B,IML,Introduction to Machine Learning,3,theory,Arunendra Soni,E1822
+BTech CSE (AI/DS),3,B,AI,Artificial Intelligence,3,theory,Shruti Gupta,E2509
+BTech CSE (AI/DS),3,B,UHV-II,Universal Human Values-II: Understanding Harmony and Ethical Human Conduct,2,theory,Shankar Bera,E1398
+BTech CSE (AI/DS),3,B,IOT,Internet of Things (IoT),3,theory,Pushpendra Bhatt,E2583
+BTech CSE (AI/DS),3,B,DBSL,Database Systems Lab,1,lab,Sajal Kumar Kar,E2568
+BTech CSE (AI/DS),3,B,CNL,Computer Networks Lab,1,lab,Pragya Shrivastava,E1075
+BTech CSE (AI/DS),3,B,IML,Introduction to Machine Learning Lab,1,lab,Arunendra Soni,E1822
+BTech CSE (AI/DS),3,B,AADL,Algorithm Analysis and Design Lab,1,lab,Ashu Tiwari,E2607
+BTech CSE (AI/ML),3,A,AAD,Algorithm Analysis and Design,3,theory,Karishma Singh,E2694
+BTech CSE (AI/ML),3,A,DBS,Database Systems,3,theory,Ishitaraj Awadhiya,E2708
+BTech CSE (AI/ML),3,A,CN,Computer Networks,3,theory,Shivam Sahu,E2716
+BTech CSE (AI/ML),3,A,MCA,Modern Computer Architecture,3,theory,Brijesh Soni,E1397
+BTech CSE (AI/ML),3,A,CAD,Cloud Application Developer,3,theory,Arjita singh,E2725
+BTech CSE (AI/ML),3,A,UHV-II,Universal Human Values-II: Understanding Harmony and Ethical Human Conduct,2,theory,Pushpendra Bhatt,E2583
+BTech CSE (AI/ML),3,A,IOT,Internet of Things (IoT),3,theory,Vaishnavi Pandey,E2720
+BTech CSE (AI/ML),3,A,AADL,Algorithm Analysis and Design Lab,1,lab,Karishma Singh,E2694
+BTech CSE (AI/ML),3,A,DBSL,Database Systems Lab,1,lab,Sajal Kumar Kar,E2568
+BTech CSE (AI/ML),3,A,CNL,Computer Networks Lab,1,lab,Mustafa Raza,E2717
+BTech CSE (AI/ML),3,B,AAD,Algorithm Analysis and Design,3,theory,Vinod Tripathi,E2474
+BTech CSE (AI/ML),3,B,DBS,Database Systems,3,theory,Arunendra Soni,E1822
+BTech CSE (AI/ML),3,B,CN,Computer Networks,3,theory,Vinay Kumar Dwivedi,E2063
+BTech CSE (AI/ML),3,B,MCA,Modern Computer Architecture,3,theory,Shubham Mishra,E1641
+BTech CSE (AI/ML),3,B,CAD,Cloud Application Developer,3,theory,Pushpendra Bhatt,E2583
+BTech CSE (AI/ML),3,B,UHV-II,Universal Human Values-II: Understanding Harmony and Ethical Human Conduct,2,theory,Vaishnavi Pandey,E2720
+BTech CSE (AI/ML),3,B,IOT,Internet of Things (IoT),3,theory,Brijesh Soni,E1397
+BTech CSE (AI/ML),3,B,AADL,Algorithm Analysis and Design Lab,1,lab,Sajal Kumar Kar,E2568
+BTech CSE (AI/ML),3,B,DBSL,Database Systems Lab,1,lab,Ashu Tiwari,E2607
+BTech CSE (AI/ML),3,B,CNL,Computer Networks Lab,1,lab,Shubham Mishra,E1641
+BTech CSE (CYB),3,A,DAA,Design and Analysis of Algorithms,3,theory,Ishitaraj Awadhiya,E2708
+BTech CSE (CYB),3,A,DBS,Database Systems,3,theory,Ashu Tiwari,E2607
+BTech CSE (CYB),3,A,CN,Computer Networks,3,theory,Anuja Agrawal,E2709
+BTech CSE (CYB),3,A,CSCL,Cyber Security and Cyber Law,3,theory,Pushpendra Bhatt,E2583
+BTech CSE (CYB),3,A,AI,Artificial Intelligence,3,theory,Shruti Gupta,E2509
+BTech CSE (CYB),3,A,IOT,Internet of Things (IoT),3,theory,Pushpendra Bhatt,E2583
+BTech CSE (CYB),3,A,UHV-II,Universal Human Values-II: Understanding Harmony and Ethical Human Conduct,2,theory,Shankar Bera,E1398
+BTech CSE (CYB),3,A,DAA,Design and Analysis of Algorithms,1,lab,Ashu Tiwari,E2607
+BTech CSE (CYB),3,A,DBS,Database Systems,1,lab,Sajal Kumar Kar,E2568
+BTech CSE (CYB),3,A,CN,Computer Networks,1,lab,Pragya Shrivastava,E1075
+BTech CSE (CYB),3,A,CSCL,Cyber Security and Cyber Law,1,lab,Pushpendra Bhatt,E2583
+DIP (CSE),3,A,PC,Programming in C,4,theory,Shivam Sahu,E2716
+DIP (CSE),3,A,DS,Discrete Structure,4,theory,Dr. Pinki Sharma,E2484
+DIP (CSE),3,A,OS,Operating System,4,theory,Pramod mishra,E1853
+DIP (CSE),3,A,HIM,Hardware Installation and Maintenance,4,theory,Pushpa Kushwaha,T_PKUSH
+DIP (CSE),3,A,ICS,Internet and Cyber Security,4,theory,Shankar Bera,E1398
+DIP (CSE),3,A,PCL,Programming in C Lab,2,lab,Ram Shiromnai Mishra,T_RSMIS
+DIP (CSE),3,A,HIML,Hardware Installation & Maintenance Lab,2,lab,Mustafa Raza,E2717
+MCA,3,A,PJ,Programming in Java,3,theory,Vinod Tripathi,E2474
+MCA,3,A,DL,Deep Learning,3,theory,Shruti Gupta,E2509
+MCA,3,A,RM,Research Methodology,3,theory,Ram Shiromnai Mishra,T_RSMIS
+MCA,3,A,IOT,Internet of Things,3,theory,Khushbu soni,E2676
+MCA,3,A,TCD,TOC & Compiler Design,3,theory,Brijesh Soni,E1397
+MCA,3,A,CNS,Cryptography & Network Security,3,theory,Arunendra Soni,E1822
+MCA,3,A,MPL,Minor Project-LAB,1,lab,Ram Shiromnai Mishra,T_RSMIS
+MCA,3,A,CS,Communication Skills,2,theory,Vinod Tripathi,E2474
+MCA,3,A,PJL,Programming in Java Lab,1,lab,Dr. Chandra Shekhar Gautam,E2471
+MCA,3,A,EILADLL,Elective-IV Lab A: Deep Learning Lab,1,lab,Shruti Gupta,E2509
+Mtech CSE (AI/ML),3,A,DSA,Data Science and Analytics,3,theory,Ravi Mishra,E2569
+Mtech CSE (AI/ML),3,A,NLP,Natural Language Processing,3,theory,Vinay Kumar Dwivedi,E2063
+Mtech CSE (AI/ML),3,A,RLMSC(B,Review of Literature (Research Based),4,lab,Dr. Umesh Soni,T_UMSO
+Mtech CSE (AI/ML),3,A,DIIP,Dissertation-I / Industrial Project,1,lab,Dr. Chandra Shekhar Gautam,E2471
+Mtech CSE (AI/ML),3,A,DSA,Data Science and Analytics,2,lab,Ravi Mishra,E2569
+BCA (H) AI/ML,5,A,CC,Cloud Computing,2,theory,Ravi Mishra,E2569
+BCA (H) AI/ML,5,A,CS,Cyber Security,3,theory,Pramod mishra,E1853
+BCA (H) AI/ML,5,A,IC,Indian Constitution,2,theory,Pushpa Kushwaha,T_PKUSH
+BCA (H) AI/ML,5,A,DMK,Digital Marketing,3,theory,Shankar Bera,E1398
+BCA (H) AI/ML,5,A,ESISC,Evaluation of Summer Internship,2,lab,Pramod mishra,E1853
+BCA (H) AI/ML,5,A,AI,Artificial Intelligence,4,theory,Shankar Bera,E1398
+BCA (H) AI/ML,5,A,CG,Computer Graphics,3,theory,Shubhra Mishra,T_SHBM
+BCA (H) AI/ML,5,A,DAA,Design and Analysis of Algorithms,4,theory,Ram Shiromnai Mishra,T_RSMIS
+BCA (H) AI/ML,5,A,AIL,Artificial Intelligence Lab,1,lab,Khushbu soni,E2676
+BCA (H) AI/ML,5,A,DAAL,Design and Analysis of Algorithms Lab,1,lab,Ram Shiromnai Mishra,T_RSMIS
+BSc - IT (H),5,A,WAD,Web Application Development,3,theory,Ram Shiromnai Mishra,T_RSMIS
+BSc - IT (H),5,A,WAD,Web Application Development Lab,2,lab,Ram Shiromnai Mishra,T_RSMIS
+BSc - IT (H),5,A,CNIS,Computer Network and Information Security,4,theory,Arjita singh,E2725
+BSc - IT (H),5,A,ICS,Introduction to Cyber Security,3,theory,Pramod mishra,E1853
+BSc - IT (H),5,A,ICS,Introduction to Cyber Security Lab,2,lab,Pramod mishra,E1853
+BSc - IT (H),5,A,AT,Accounting and Tally,2,theory,Ravi Mishra,E2569
+BSc - IT (H),5,A,DE,Digital Electronics,3,theory,Anand dwivedi,E1404
+BSc - IT (H),5,A,DWM,Data Warehousing and Mining,2,theory,Dr. Umesh Soni,T_UMSO
+BSc - IT (H),5,A,BDS,Basics of Data Science,3,theory,Arjita singh,E2725
+BSc - IT (H),5,A,SI,Summer Internship,2,lab,Rajneesh Kumar Shrivastava,E2577
+BTech CSE,5,A,SS,Signals & Systems,3,theory,Mustafa Raza,E2717
+BTech CSE,5,A,IDBS,Introduction to Database Systems,4,theory,Ayur Soni,E2651
+BTech CSE,5,A,ML,Machine Learning,3,theory,Arunendra Soni,E1822
+BTech CSE,5,A,OS,Operating Systems,3,theory,Sanchita Dwivedi,E2662
+BTech CSE,5,A,WE,Web Engineering,3,theory,Sajal Kumar Kar,E2568
+BTech CSE,5,A,IDBSL,Introduction to Database Systems Lab,1,lab,Pramod mishra,E1853
+BTech CSE,5,A,OSL,Operating Systems Lab,1,lab,Mustafa Raza,E2717
+BTech CSE,5,A,WEL,Web Engineering Lab,1,lab,Anurag Vishwakarma,E2668
+BTech CSE,5,B,SS,Signals & Systems,3,theory,Pragya Shrivastava,E1075
+BTech CSE,5,B,IDBS,Introduction to Database Systems,4,theory,Dr. Virendra Tiwari,T_VITI
+BTech CSE,5,B,ML,Machine Learning,3,theory,Brijesh Soni,E1397
+BTech CSE,5,B,OS,Operating Systems,3,theory,Anurag Vishwakarma,E2668
+BTech CSE,5,B,WE,Web Engineering,3,theory,Pragya Shrivastava,E1075
+BTech CSE,5,B,IDBSL,Introduction to Database Systems Lab,1,lab,Ujjaval Shrivastav,E2683
+BTech CSE,5,B,OSL,Operating Systems Lab,1,lab,Ashu Tiwari,E2607
+BTech CSE,5,B,WEL,Web Engineering Lab,1,lab,Pramod mishra,E1853
+BTech CSE (AI/DS),5,A,DVAA,Data and Visual Analytics in AI,3,theory,Anurag Vishwakarma,E2668
+BTech CSE (AI/DS),5,A,NLP,Natural Language Processing,3,theory,Pragya Shrivastava,E1075
+BTech CSE (AI/DS),5,A,AML,Advanced Machine Learning,3,theory,Dr. Virendra Tiwari,T_VITI
+BTech CSE (AI/DS),5,A,OTML,Optimization Techniques in Machine Learning,3,theory,Brijesh Soni,E1397
+BTech CSE (AI/DS),5,A,MP,Minor Project,1,lab,Anurag Vishwakarma,E2668
+BTech CSE (AI/DS),5,A,IC,Indian Constitution,3,theory,Pragya Shrivastava,E1075
+BTech CSE (AI/DS),5,A,DVAAL,Data and Visual Analytics in AI Lab,1,lab,Sanchita Dwivedi,E2662
+BTech CSE (AI/DS),5,A,NLPL,Natural Language Processing Lab,1,lab,Ashu Tiwari,E2607
+BTech CSE (AI/DS),5,A,AMLL,Advanced Machine Learning Lab,1,lab,Pramod mishra,E1853
+BTech CSE (AI/DS),5,B,DVAA,Data and Visual Analytics in AI,3,theory,Dr. Virendra Tiwari,T_VITI
+BTech CSE (AI/DS),5,B,NLP,Natural Language Processing,3,theory,Brijesh Soni,E1397
+BTech CSE (AI/DS),5,B,AML,Advanced Machine Learning,3,theory,Anurag Vishwakarma,E2668
+BTech CSE (AI/DS),5,B,OTML,Optimization Techniques in Machine Learning,3,theory,Pragya Shrivastava,E1075
+BTech CSE (AI/DS),5,B,MP,Minor Project,1,lab,Dr. Virendra Tiwari,T_VITI
+BTech CSE (AI/DS),5,B,IC,Indian Constitution,3,theory,Ravi Mishra,E2569
+BTech CSE (AI/DS),5,B,DVAAL,Data and Visual Analytics in AI Lab,1,lab,Sanchita Dwivedi,E2662
+BTech CSE (AI/DS),5,B,NLPL,Natural Language Processing Lab,1,lab,Pramod mishra,E1853
+BTech CSE (AI/DS),5,B,AMLL,Advanced Machine Learning Lab,1,lab,Ravi Mishra,E2569
+BTech CSE (AI/ML),5,A,DVAA,Data and Visual Analytics in AI,3,theory,Anurag Vishwakarma,E2668
+BTech CSE (AI/ML),5,A,PAM,Predictive Analytics Modeler,3,theory,Rajneesh Kumar Shrivastava,E2577
+BTech CSE (AI/ML),5,A,AML,Advanced Machine Learning,3,theory,Shivam Sahu,E2716
+BTech CSE (AI/ML),5,A,OTML,Optimization Techniques in Machine Learning,3,theory,Ishitaraj Awadhiya,E2708
+BTech CSE (AI/ML),5,A,MP,Minor Project,1,lab,Pramod mishra,E1853
+BTech CSE (AI/ML),5,A,IC,Indian Constitution,3,theory,Sanchita Dwivedi,E2662
+BTech CSE (AI/ML),5,A,DVAAL,Data and Visual Analytics in AI Lab,1,lab,Karishma Singh,E2694
+BTech CSE (AI/ML),5,A,AMLL,Advanced Machine Learning Lab,1,lab,Shivam Sahu,E2716
+BTech CSE (CYB),5,A,DVAA,Data and Visual Analytics in AI,3,theory,Dr. Pinki Sharma,E2484
+BTech CSE (CYB),5,A,IAM,Identity and Access Management,3,theory,Pramod mishra,E1853
+BTech CSE (CYB),5,A,IISA,Introduction to IT Security Auditing,3,theory,Pushpa Kushwaha,T_PKUSH
+BTech CSE (CYB),5,A,EH,Ethical Hacking,3,theory,Shankar Bera,E1398
+BTech CSE (CYB),5,A,MP,Minor Project,1,lab,Ram Shiromnai Mishra,T_RSMIS
+BTech CSE (CYB),5,A,IC,Indian Constitution,3,theory,Ujjaval Shrivastav,E2683
+BTech CSE (CYB),5,A,DVAA,Data and Visual Analytics in AI,1,lab,Dr. Pinki Sharma,E2484
+BTech CSE (CYB),5,A,IAM,Identity and Access Management,1,lab,Pramod mishra,E1853
+BTech CSE (CYB),5,A,IISA,Introduction to IT Security Auditing,1,lab,Pushpa Kushwaha,T_PKUSH
+DIP (CSE),5,A,JP,JAVA Programming,4,theory,Brijesh Soni,E1397
+DIP (CSE),5,A,DBMS,Database Management System,4,theory,Dr. Usha Sharma,E2680
+DIP (CSE),5,A,CSO,Computer System Organization,4,theory,Ishitaraj Awadhiya,E2708
+DIP (CSE),5,A,CN,Computer Network,4,theory,Jyoti Dwivedi,E2570
+DIP (CSE),5,A,ED,Entrepreneurship Development,2,theory,Ashu Tiwari,E2607
+DIP (CSE),5,A,SBTRS,Semester Break Training Report Submission,4,lab,Aman Arya,E2624
+DIP (CSE),5,A,JPL,JAVA Programming Lab,2,lab,Anand dwivedi,E1404
+DIP (CSE),5,A,DBMSL,DBMS Lab,2,lab,Karishma Singh,E2694
+BCA (H) AI/ML,7,A,LA,Linux Administrations,3,theory,Ashu Tiwari,E2607
+BCA (H) AI/ML,7,A,CTT,Current Trends & Technology,3,theory,Uday Prakash sharma,E1949
+BCA (H) AI/ML,7,A,RMS,Research Methodology,3,theory,Brijesh Soni,E1397
+BCA (H) AI/ML,7,A,TOC,Theory of Computation,3,theory,Dr. Usha Sharma,E2680
+BCA (H) AI/ML,7,A,LAL,Linux Administrations Lab,1,lab,Mustafa Raza,E2717
+BCA (H) AI/ML,7,A,RMSL,Research Methodology Lab,1,lab,Ishitaraj Awadhiya,E2708
+BTech CSE,7,A,CD,Compiler Design,3,theory,Karishma Singh,E2694
+BTech CSE,7,A,JP,Java Programming,3,theory,Shubham Mishra,E1641
+BTech CSE,7,A,DNP,Dot Net Programming with VB.Net & ASP.Net,3,theory,Shivam Sahu,E2716
+BTech CSE,7,A,CTT,Current Trends and Technologies,3,theory,Vinay Shrivastava,E1933
+BTech CSE,7,A,AIP,AI using Python,3,theory,Kamlesh Rajak,E2670
+BTech CSE,7,A,PIMPI,Project II: Major Project-I,1,lab,Khushbu soni,E2676
+BTech CSE,7,A,AIPL,AI using Python Lab,1,lab,Anuja Agrawal,E2709
+BTech CSE,7,A,CDL,Compiler Design Lab,1,lab,Sanchita Dwivedi,E2662
+BTech CSE,7,A,JP,Java Programming,1,lab,Shubham Mishra,E1641
+BTech CSE,7,A,DNP,Dot Net Programming with VB.Net & ASP.Net,1,lab,Shivam Sahu,E2716
+BTech CSE,7,B,CD,Compiler Design,3,theory,Pragya Shrivastava,E1075
+BTech CSE,7,B,JP,Java Programming,3,theory,Shubham Mishra,E1641
+BTech CSE,7,B,DNP,Dot Net Programming with VB.Net & ASP.Net,3,theory,Shivam Sahu,E2716
+BTech CSE,7,B,CTT,Current Trends and Technologies,3,theory,Vinay Shrivastava,E1933
+BTech CSE,7,B,AIP,AI using Python,3,theory,Rajneesh Kumar Shrivastava,E2577
+BTech CSE,7,B,PIMPI,Project II: Major Project-I,1,lab,Shubham Mishra,E1641
+BTech CSE,7,B,AIPL,AI using Python Lab,1,lab,Sanchita Dwivedi,E2662
+BTech CSE,7,B,CDL,Compiler Design Lab,1,lab,Ravi Mishra,E2569
+BTech CSE,7,B,JP,Java Programming,1,lab,Shubham Mishra,E1641
+BTech CSE,7,B,DNP,Dot Net Programming with VB.Net & ASP.Net,1,lab,Shivam Sahu,E2716
+BTech CSE (AI/DS),7,A,SC,Soft Computing,3,theory,Mustafa Raza,E2717
+BTech CSE (AI/DS),7,A,AIFE,AI for Everyone,3,theory,Shivam Sahu,E2716
+BTech CSE (AI/DS),7,A,MLDS,Machine Learning for Data Science,3,theory,Anuja Agrawal,E2709
+BTech CSE (AI/DS),7,A,BDA,Big Data Analytics,3,theory,Uday Prakash sharma,E1949
+BTech CSE (AI/DS),7,A,CP1,Capstone Project (Part-I),1,lab,Dr. Usha Sharma,E2680
+BTech CSE (AI/DS),7,A,SCL,Soft Computing Lab,1,lab,Mustafa Raza,E2717
+BTech CSE (AI/DS),7,A,MLDSL,Machine Learning for Data Science Lab,1,lab,Ishitaraj Awadhiya,E2708
+BTech CSE (AI/DS),7,B,SC,Soft Computing,3,theory,Karishma Singh,E2694
+BTech CSE (AI/DS),7,B,AIFE,AI for Everyone,3,theory,Kamlesh Rajak,E2670
+BTech CSE (AI/DS),7,B,MLDS,Machine Learning for Data Science,3,theory,Khushbu soni,E2676
+BTech CSE (AI/DS),7,B,BDA,Big Data Analytics,3,theory,Anuja Agrawal,E2709
+BTech CSE (AI/DS),7,B,CP1,Capstone Project (Part-I),1,lab,Sanchita Dwivedi,E2662
+BTech CSE (AI/DS),7,B,SCL,Soft Computing Lab,1,lab,Pragya Shrivastava,E1075
+BTech CSE (AI/DS),7,B,MLDSL,Machine Learning for Data Science Lab,1,lab,Rajneesh Kumar Shrivastava,E2577
+BTech CSE (CYB),7,A,JP,Java Programming,3,theory,Shubham Mishra,E1641
+BTech CSE (CYB),7,A,WMC,Wireless & Mobile Computing,3,theory,Ravi Mishra,E2569
+BTech CSE (CYB),7,A,SI,Security Intelligence,3,theory,Pramod mishra,E1853
+BTech CSE (CYB),7,A,DNP,Dot Net Programming with VB.Net & ASP.Net,3,theory,Shivam Sahu,E2716
+BTech CSE (CYB),7,A,SARA,Security Assessment and Risk Analysis,3,theory,Uday Prakash sharma,E1949
+BTech CSE (CYB),7,A,BIOL,Biology,2,theory,Pramod mishra,E1853
+BTech CSE (CYB),7,A,CP1,Capstone Project (Part I),3,theory,Shubham Mishra,E1641
+BTech CSE (CYB),7,A,JP,Java Programming,1,lab,Shivam Sahu,E2716
+BTech CSE (CYB),7,A,DNP,Dot Net Programming with VB.Net & ASP.Net,1,lab,Anuja Agrawal,E2709

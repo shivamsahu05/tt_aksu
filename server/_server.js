@@ -52,6 +52,7 @@ import timeSlotRoutes from './routes/timeSlotRoutes.js';
 import internalTestRoutes from './routes/internalTestRoutes.js';
 import libraryAllotmentRoutes from './routes/libraryAllotmentRoutes.js';
 import messageRoutes from './routes/messageRoutes.js';
+import holidayRoutes from './routes/holidayRoutes.js';
 import { errorHandler, notFound } from './middlewares/errorHandler.js';
 import { fileURLToPath } from 'url';
 import db from './config/db.js';
@@ -113,6 +114,7 @@ app.use('/api/timeslots', timeSlotRoutes);
 app.use('/api/internal-tests', internalTestRoutes);
 app.use('/api/library-allotments', libraryAllotmentRoutes);
 app.use('/api/messages', messageRoutes);
+app.use('/api/holidays', holidayRoutes);
 
 // Health Check Endpoints (prevent hosting container restart loops & 503 errors)
 app.get(['/health', '/api/health', '/ping'], (req, res) => {
@@ -554,6 +556,21 @@ const autoPatchDb = async () => {
         }
     } catch (e) {
         console.error('Error patching internal_tests with advanced fields:', e.message);
+    }
+
+    // Patch 3: Holidays schema
+    try {
+        const [hCols] = await db.query("SHOW COLUMNS FROM holidays");
+        if (!hCols.some(col => col.Field === 'name')) {
+            console.log('Patching holidays table with name, year, department_id, created_by, created_at, updated_at...');
+            await db.query('ALTER TABLE holidays ADD COLUMN name VARCHAR(150) NOT NULL AFTER id, ADD COLUMN year INT NOT NULL DEFAULT 2026 AFTER session_id, ADD COLUMN department_id INT UNSIGNED NULL AFTER year, ADD COLUMN created_by INT UNSIGNED NULL AFTER description, ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP');
+            try {
+                await db.query('ALTER TABLE holidays ADD CONSTRAINT fk_holiday_dept FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE, ADD CONSTRAINT fk_holiday_creator FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL');
+            } catch (fkErr) {}
+            console.log('holidays table patched successfully.');
+        }
+    } catch (e) {
+        console.error('Error patching holidays:', e.message);
     }
 };
 autoPatchDb();

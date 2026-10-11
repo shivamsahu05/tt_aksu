@@ -1,0 +1,26 @@
+﻿Room Number,Building,Capacity,Type,Department Code
+A10,E Block,64,theory,AGST
+A14,E Block,64,theory,AGST
+B10,E Block,64,theory,AGST
+B14,E Block,64,theory,AGST
+C1,E Block,72,theory,AGST
+C11,E Block,70,theory,AGST
+C15,E Block,68,theory,AGST
+C16,E Block,62,theory,AGST
+C17,E Block,62,theory,AGST
+C18,E Block,80,theory,AGST
+C19,E Block,48,theory,AGST
+C2,E Block,54,theory,AGST
+C20,E Block,56,theory,AGST
+C8,E Block,38,theory,AGST
+C9,E Block,24,theory,AGST
+D10,E Block,28,theory,AGST
+D6,E Block,70,theory,AGST
+Fld1,E Block,64,lab,AGST
+Fld2,E Block,64,lab,AGST
+Fld5,E Block,80,lab,AGST
+Fld6,E Block,45,lab,AGST
+Fld7,E Block,94,lab,AGST
+Fld8,E Block,70,lab,AGST
+LIB,E Block,30,lab,AGST
+MNK,E Block,100,lab,AGST

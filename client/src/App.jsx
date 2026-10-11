@@ -31,6 +31,7 @@ const Settings = React.lazy(() => import('./pages/admin/Settings'));
 const AuditLogs = React.lazy(() => import('./pages/admin/AuditLogs'));
 const InternalTests = React.lazy(() => import('./pages/admin/InternalTests'));
 const LibraryAllotments = React.lazy(() => import('./pages/admin/LibraryAllotments'));
+const Holidays = React.lazy(() => import('./pages/admin/Holidays'));
 
 // --- Department Admin Pages ---
 const DeptDashboard = React.lazy(() => import('./pages/department/Dashboard'));
@@ -102,6 +103,7 @@ function App() {
                   <Route path="/admin/replacements" element={<AdminReplacementManager />} />
                   <Route path="/admin/internal-tests" element={<InternalTests />} />
                   <Route path="/admin/library-allotments" element={<LibraryAllotments />} />
+                  <Route path="/admin/holidays" element={<Holidays />} />
                   
                   <Route path="/admin/users" element={<UserManagement />} />
                   <Route path="/admin/settings" element={<Settings />} />
@@ -131,6 +133,7 @@ function App() {
                 
                 <Route path="/department/internal-tests" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_internal_tests']}><InternalTests /></ProtectedRoute>} />
                 <Route path="/department/library-allotments" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><LibraryAllotments /></ProtectedRoute>} />
+                <Route path="/department/holidays" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><Holidays /></ProtectedRoute>} />
                 <Route path="/department/users" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><UserManagement /></ProtectedRoute>} />
                 <Route path="/department/messages" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><Messages /></ProtectedRoute>} />
                 

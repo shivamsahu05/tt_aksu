@@ -6,9 +6,10 @@ import FormModal from '../../components/common/FormModal';
 import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
 import ActionButtons from '../../components/common/ActionButtons';
-import { useForm } from 'react-hook-form';
+import { useForm, Controller } from 'react-hook-form';
 import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
+import Select from 'react-select';
 
 const Rooms = () => {
     const [rooms, setRooms] = useState([]);
@@ -33,8 +34,12 @@ const Rooms = () => {
     const [bulkSummary, setBulkSummary] = useState(null);
 
     const [departments, setDepartments] = useState([]);
+    const [teachers, setTeachers] = useState([]);
 
-    const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm();
+    const { register, handleSubmit, reset, watch, setValue, control, formState: { errors, isSubmitting } } = useForm();
+
+    const isLab = watch('is_lab');
+    const selectedDeptId = watch('department_id');
 
     const fetchBuildings = async () => {
         try {
@@ -51,6 +56,15 @@ const Rooms = () => {
             if (res.data.success) setDepartments(res.data.data);
         } catch (error) {
             console.error('Failed to fetch departments');
+        }
+    };
+
+    const fetchTeachers = async () => {
+        try {
+            const res = await api.get('/teachers?limit=1000');
+            if (res.data.success) setTeachers(res.data.data);
+        } catch (error) {
+            console.error('Failed to fetch teachers');
         }
     };
 
@@ -78,6 +92,7 @@ const Rooms = () => {
     useEffect(() => { 
         fetchBuildings();
         fetchDepartments();
+        fetchTeachers();
     }, []);
 
     useEffect(() => { fetchRooms(); }, [page, searchTerm, buildingFilter, floorFilter, deptFilter]);
@@ -88,7 +103,7 @@ const Rooms = () => {
 
     const openAddModal = () => {
         setEditItem(null);
-        reset({ room_number: '', building: '', capacity: 30, is_lab: false, is_active: true, is_smart_room: false, department_id: '' });
+        reset({ room_number: '', building: '', capacity: 30, is_lab: false, is_active: true, is_smart_room: false, department_id: '', incharge_ids: [] });
         setShowModal(true);
     };
 
@@ -101,7 +116,8 @@ const Rooms = () => {
             is_lab: room.is_lab === 1,
             is_smart_room: room.is_smart_room === 1,
             is_active: room.is_active === 1,
-            department_id: room.department_id || ''
+            department_id: room.department_id || '',
+            incharge_ids: room.incharges || []
         });
         setShowModal(true);
     };
@@ -113,7 +129,8 @@ const Rooms = () => {
                 capacity: parseInt(data.capacity), 
                 is_lab: data.is_lab ? 1 : 0, 
                 is_smart_room: data.is_smart_room ? 1 : 0,
-                is_active: data.is_active ? 1 : 0 
+                is_active: data.is_active ? 1 : 0,
+                incharge_ids: data.incharge_ids ? data.incharge_ids.map(i => i.value) : []
             };
             if (editItem) {
                 await api.put(`/rooms/${editItem.id}`, payload);
@@ -597,6 +614,31 @@ const Rooms = () => {
                             </label>
                         </div>
                     </div>
+
+                    {isLab && (
+                        <div>
+                            <label className="form-label">Lab Incharge(s)</label>
+                            <Controller
+                                name="incharge_ids"
+                                control={control}
+                                render={({ field }) => (
+                                    <Select
+                                        {...field}
+                                        isMulti
+                                        options={teachers
+                                            .filter(t => !selectedDeptId || t.department_id === parseInt(selectedDeptId))
+                                            .map(t => ({
+                                                value: t.id,
+                                                label: `${t.full_name || t.name} (${t.employee_code || t.employee_id || 'No ID'})`
+                                            }))}
+                                        placeholder="Select Lab Incharges..."
+                                        classNamePrefix="react-select"
+                                    />
+                                )}
+                            />
+                            <div className="form-text mt-1">If the room is shared, all faculty will appear. If assigned to a department, only that department's faculty will appear.</div>
+                        </div>
+                    )}
                     {/* Smart Room explanation */}
                     <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 'var(--radius-md)', padding: '10px 14px', fontSize: '12px', color: '#92400e' }}>
                         <i className="bi bi-info-circle me-2 text-warning"></i>
@@ -615,10 +657,16 @@ const Rooms = () => {
                 submitText="Upload"
             >
                 <div className="mb-3 p-3 rounded-3" style={{ background: '#fffbeb', border: '1px solid #fcd34d' }}>
-                    <div className="d-flex align-items-start gap-2">
+                    <div className="d-flex align-items-start gap-2 mb-2">
                         <i className="bi bi-stars text-warning mt-1"></i>
                         <div className="small" style={{ color: '#92400e' }}>
                             <strong>Smart Room Note:</strong> The bulk upload CSV does not include a Smart Room column. After uploading, if any room needs to be marked as <strong>Smart</strong>, please use the <strong>Edit (pencil) button</strong> on that room row to enable it manually.
+                        </div>
+                    </div>
+                    <div className="d-flex align-items-start gap-2">
+                        <i className="bi bi-person-badge text-warning mt-1"></i>
+                        <div className="small" style={{ color: '#92400e' }}>
+                            <strong>Lab Incharge Note:</strong> For Laboratory rooms, please edit the room manually after bulk uploading to assign the Lab Incharge(s).
                         </div>
                     </div>
                 </div>

@@ -49,3 +49,13 @@ build/
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# Uploaded files, history archives (CSV / Excel sheets) and temp uploads
+server/public/uploads/*
+server/public/uploads/**/*
+!server/public/uploads/**/
+!server/public/uploads/**/.gitkeep
+public/uploads/*
+public/uploads/**/*
+!public/uploads/**/
+!public/uploads/**/.gitkeep

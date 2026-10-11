@@ -1,0 +1,33 @@
+﻿Room Number,Building,Capacity,Type,Department Code
+A1,E Block,64,theory,CSAE
+A2,E Block,64,theory,CSAE
+A8,E Block,64,theory,CSAE
+A9,E Block,64,theory,CSAE
+A12,E Block,72,theory,CSAE
+A15,E Block,70,theory,CSAE
+A17,E Block,68,theory,CSAE
+B1,E Block,62,theory,CSAE
+B2,E Block,62,theory,CSAE
+B4,E Block,80,lab,CSAE
+B7,E Block,48,lab,CSAE
+B8,E Block,54,theory,CSAE
+B9,E Block,56,theory,CSAE
+B12,E Block,38,theory,CSAE
+B12-P,E Block,24,theory,CSAE
+B13,E Block,28,theory,CSAE
+B13-P,E Block,24,theory,CSAE
+B15,E Block,70,theory,CSAE
+B16,E Block,64,theory,CSAE
+B17,E Block,64,lab,CSAE
+B19,E Block,80,lab,CSAE
+B20,E Block,45,lab,CSAE
+D8,E Block,94,theory,CSAE
+D9,E Block,70,theory,CSAE
+D11,E Block,62,theory,CSAE
+H1,E Block,86,theory,CSAE
+H2,E Block,50,theory,CSAE
+H3,E Block,50,theory,CSAE
+H4,E Block,54,theory,CSAE
+H5,E Block,58,theory,CSAE
+6A Hall,E Block,38,theory,CSAE
+6B Hall,E Block,38,theory,CSAE

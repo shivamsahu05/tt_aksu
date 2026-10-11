@@ -11,12 +11,12 @@ const ensureDirExists = (dirPath) => {
 
 // Set storage engine
 const storage = multer.diskStorage({
-    destination: function(req, file, cb) {
+    destination: function (req, file, cb) {
         const dir = 'public/uploads/teachers/';
         ensureDirExists(dir);
         cb(null, dir);
     },
-    filename: function(req, file, cb) {
+    filename: function (req, file, cb) {
         cb(null, `teacher-${Date.now()}${path.extname(file.originalname)}`);
     }
 });
@@ -37,19 +37,19 @@ function checkFileType(file, cb) {
 export const uploadTeacherPhoto = multer({
     storage,
     limits: { fileSize: 2 * 1024 * 1024 }, // 2MB limit
-    fileFilter: function(req, file, cb) {
+    fileFilter: function (req, file, cb) {
         checkFileType(file, cb);
     }
 });
 
 // CSV Upload Middleware for bulk operations
 const csvStorage = multer.diskStorage({
-    destination: function(req, file, cb) {
+    destination: function (req, file, cb) {
         const dir = 'public/uploads/temp/';
         ensureDirExists(dir);
         cb(null, dir);
     },
-    filename: function(req, file, cb) {
+    filename: function (req, file, cb) {
         cb(null, `bulk-${Date.now()}${path.extname(file.originalname)}`);
     }
 });
@@ -57,7 +57,7 @@ const csvStorage = multer.diskStorage({
 export const uploadCSV = multer({
     storage: csvStorage,
     limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
-    fileFilter: function(req, file, cb) {
+    fileFilter: function (req, file, cb) {
         const ext = path.extname(file.originalname).toLowerCase();
         const allowedExts = ['.csv', '.xlsx', '.xls'];
         const allowedMimeTypes = [
@@ -73,3 +73,45 @@ export const uploadCSV = multer({
         }
     }
 });
+
+// Helper to archive uploaded bulk files
+export const archiveUploadedFile = (req, type) => {
+    if (!req.file || !fs.existsSync(req.file.path)) return;
+    try {
+        const date = new Date();
+        const pad = (n) => n.toString().padStart(2, '0');
+        const day = pad(date.getDate());
+        const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+        const month = months[date.getMonth()];
+        const year = date.getFullYear().toString().substring(2);
+
+        let hours = date.getHours();
+        const ampm = hours >= 12 ? 'pm' : 'am';
+        hours = hours % 12;
+        hours = hours ? hours : 12; // the hour '0' should be '12'
+        const hour = pad(hours);
+        const min = pad(date.getMinutes());
+
+        const dateStr = `${day}_${month}_${year}_${hour}-${min}_${ampm}`;
+
+        let deptStr = 'admin';
+        if (req.user && req.user.role === 'DEPARTMENT_ADMIN' && req.user.department_id) {
+            deptStr = `dept-${req.user.department_id}`;
+        }
+
+        const ext = path.extname(req.file.originalname) || '.xlsx';
+        const fileName = `${type}_upload_${deptStr}_${dateStr}${ext}`;
+
+        const dir = path.join('public', 'uploads', 'history', type);
+        ensureDirExists(dir);
+
+        const newPath = path.join(dir, fileName);
+        fs.renameSync(req.file.path, newPath);
+    } catch (error) {
+        console.error("Error archiving file:", error);
+        // Fallback cleanup
+        if (fs.existsSync(req.file.path)) {
+            try { fs.unlinkSync(req.file.path); } catch (e) { }
+        }
+    }
+};

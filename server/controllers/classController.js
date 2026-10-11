@@ -1,7 +1,9 @@
 import db from '../config/db.js';
 import { validationResult } from 'express-validator';
 import fs from 'fs';
-import xlsx from 'xlsx';
+import * as xlsx from 'xlsx';
+import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+xlsx.set_fs(fs);
 
 // @route   GET /api/classes
 export const getClasses = async (req, res, next) => {
@@ -23,7 +25,7 @@ export const getClasses = async (req, res, next) => {
                    b.name as building_name,
                    (SELECT COUNT(*) FROM sections WHERE class_id = c.id) as section_count,
                    (SELECT COALESCE(SUM(student_strength), 0) FROM sections WHERE class_id = c.id) as total_strength,
-                   (SELECT GROUP_CONCAT(CONCAT(section_name, ':', mode)) FROM sections WHERE class_id = c.id) as section_details
+                   (SELECT GROUP_CONCAT(CONCAT(section_name, ':', student_strength, ':', mode)) FROM sections WHERE class_id = c.id) as section_details
             FROM classes c
             JOIN departments d ON c.department_id = d.id
             JOIN academic_sessions s ON c.session_id = s.id
@@ -431,6 +433,7 @@ export const bulkUploadClasses = async (req, res, next) => {
 
         let results = [];
         const errors = [];
+        const uploadMode = req.body.uploadMode || 'mixed'; // 'mixed', 'insert', 'update'
         
         const connection = await db.getConnection();
         
@@ -468,13 +471,15 @@ export const bulkUploadClasses = async (req, res, next) => {
             const sheetName = workbook.SheetNames[0];
             results = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: "" });
         } catch (e) {
+            console.error("XLSX Parse Error:", e);
             connection.release();
             if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-            return res.status(400).json({ success: false, message: 'Failed to parse file. Please upload a valid CSV or Excel file.' });
+            return res.status(400).json({ success: false, message: 'Failed to parse file. Please upload a valid CSV or Excel file.', error: e.message });
         }
 
         let successCount = 0;
         let skippedCount = 0;
+        let updatedCount = 0;
 
         // Normalize helper: lowercase + collapse multiple spaces
         const normalize = (str) => (str || '').toString().trim().toLowerCase().replace(/\s+/g, ' ');
@@ -523,6 +528,11 @@ export const bulkUploadClasses = async (req, res, next) => {
                         return (m === 'online') ? 'Online' : 'Offline';
                     })
                     : [];
+
+                if (!programName && !dept && !sessionName && !semesterStr && !sectionRaw && !strengthRaw && !modesRaw) {
+                    // Silently skip completely empty rows
+                    continue;
+                }
 
                 if (!programName || !dept || !sessionName || !semesterStr) {
                     errors.push(`Row ${rowIndex}: Missing required fields (Program Name, Department Code, Session Name, Semester)`);
@@ -596,30 +606,70 @@ export const bulkUploadClasses = async (req, res, next) => {
                     'SELECT id FROM classes WHERE department_id = ? AND session_id = ? AND program_name = ? AND semester = ?',
                     [departmentId, sessionId, programName, semester]
                 );
-                if (existing.length > 0) {
+                
+                if (existing.length > 0 && uploadMode === 'insert') {
+                    errors.push(`Row ${rowIndex}: Class already exists (Program: ${programName}, Dept: ${dept}, Session: ${sessionName}, Sem: ${semester}). Skipped due to Insert Only mode.`);
                     skippedCount++;
-                    continue; // silently skip duplicates (not counted as error)
+                    continue;
+                }
+                if (existing.length === 0 && uploadMode === 'update') {
+                    errors.push(`Row ${rowIndex}: Class not found (Program: ${programName}, Dept: ${dept}, Session: ${sessionName}, Sem: ${semester}). Skipped due to Update Only mode.`);
+                    skippedCount++;
+                    continue;
                 }
 
                 await connection.beginTransaction();
 
-                const [result] = await connection.query(
-                    'INSERT INTO classes (department_id, session_id, program_name, semester, building_id) VALUES (?, ?, ?, ?, ?)',
-                    [departmentId, sessionId, programName, semester, buildingId]
-                );
-                const classId = result.insertId;
-
-                for (let sIdx = 0; sIdx < sectionNames.length; sIdx++) {
-                    const strength = studentStrengthsArr[sIdx] ? parseInt(studentStrengthsArr[sIdx]) : 0;
-                    const mode = modesArr[sIdx] || 'Offline';
-                    await connection.query(
-                        'INSERT INTO sections (class_id, section_name, student_strength, home_room_id, mode) VALUES (?, ?, ?, ?, ?)',
-                        [classId, sectionNames[sIdx], isNaN(strength) ? 0 : strength, null, mode]
+                if (existing.length > 0) {
+                    const classId = existing[0].id;
+                    
+                    if (buildingId) {
+                        await connection.query('UPDATE classes SET building_id = ? WHERE id = ?', [buildingId, classId]);
+                    }
+                    
+                    // Only update sections if the user actually provided section or strength data
+                    if (sectionRaw || strengthRaw) {
+                        const [existingSections] = await connection.query('SELECT id, section_name FROM sections WHERE class_id = ?', [classId]);
+                        
+                        for (let sIdx = 0; sIdx < sectionNames.length; sIdx++) {
+                            const secName = sectionNames[sIdx];
+                            const strength = studentStrengthsArr[sIdx] ? parseInt(studentStrengthsArr[sIdx]) : 0;
+                            const mode = modesArr[sIdx] || 'Offline';
+                            
+                            const exSec = existingSections.find(s => s.section_name === secName);
+                            if (exSec) {
+                                await connection.query(
+                                    'UPDATE sections SET student_strength = ?, mode = ? WHERE id = ?',
+                                    [isNaN(strength) ? 0 : strength, mode, exSec.id]
+                                );
+                            } else {
+                                await connection.query(
+                                    'INSERT INTO sections (class_id, section_name, student_strength, home_room_id, mode) VALUES (?, ?, ?, ?, ?)',
+                                    [classId, secName, isNaN(strength) ? 0 : strength, null, mode]
+                                );
+                            }
+                        }
+                    }
+                    await connection.commit();
+                    updatedCount++;
+                } else {
+                    const [result] = await connection.query(
+                        'INSERT INTO classes (department_id, session_id, program_name, semester, building_id) VALUES (?, ?, ?, ?, ?)',
+                        [departmentId, sessionId, programName, semester, buildingId]
                     );
-                }
+                    const classId = result.insertId;
 
-                await connection.commit();
-                successCount++;
+                    for (let sIdx = 0; sIdx < sectionNames.length; sIdx++) {
+                        const strength = studentStrengthsArr[sIdx] ? parseInt(studentStrengthsArr[sIdx]) : 0;
+                        const mode = modesArr[sIdx] || 'Offline';
+                        await connection.query(
+                            'INSERT INTO sections (class_id, section_name, student_strength, home_room_id, mode) VALUES (?, ?, ?, ?, ?)',
+                            [classId, sectionNames[sIdx], isNaN(strength) ? 0 : strength, null, mode]
+                        );
+                    }
+                    await connection.commit();
+                    successCount++;
+                }
             } catch (err) {
                 try { await connection.rollback(); } catch (_) {}
                 const dbMsg = err?.sqlMessage || err?.message || 'Unknown error';
@@ -629,17 +679,18 @@ export const bulkUploadClasses = async (req, res, next) => {
 
 
         connection.release();
-        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        archiveUploadedFile(req, 'classes');
 
         res.json({
             success: true,
-            summary: { total: results.length, inserted: successCount, skipped: skippedCount, errors: errors.length },
-            message: `Bulk upload complete. Added ${successCount} classes.`,
+            summary: { total: results.length, inserted: successCount, updated: updatedCount, skipped: skippedCount, errors: errors.length },
+            message: `Bulk upload complete. Added ${successCount}, Updated ${updatedCount}.`,
             errors: errors.length > 0 ? errors : null
         });
 
     } catch (error) {
-        if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        // If error, archive it with 'error_classes' just in case? No, on error we might just fallback cleanup
+        archiveUploadedFile(req, 'classes_error');
         next(error);
     }
 };

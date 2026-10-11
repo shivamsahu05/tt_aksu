@@ -238,29 +238,39 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
         const homeRoomIds = new Set(Array.from(context.sections.values()).map(s => s.home_room_id).filter(Boolean));
 
-        const findRoom = (alloc, subjectType, dayId, slotId, requiredCapacity, isOnline = false) => {
-            const sectionId = alloc.section_id;
+        const findRoom = (allocOrAllocs, subjectType, dayId, slotId, requiredCapacity, isOnline = false, secondSlotId = null) => {
+            const allocs = Array.isArray(allocOrAllocs) ? allocOrAllocs : [allocOrAllocs];
+            const primaryAlloc = allocs[0];
+            const sectionId = primaryAlloc?.section_id;
             if (isOnline || isOnlineSection(sectionId)) {
                 return null;
             }
 
-            const section = context.sections.get(sectionId);
-            
-            if (alloc && alloc.room_id) {
-                if (!checkOccupied(alloc.room_id, dayId, slotId)) {
-                    return alloc.room_id;
+            const isFree = (rId) => {
+                if (!rId) return false;
+                if (checkOccupied(rId, dayId, slotId)) return false;
+                if (secondSlotId && checkOccupied(rId, dayId, secondSlotId)) return false;
+                return true;
+            };
+
+            // 1. Explicitly allocated room on any allocation in the block
+            for (const a of allocs) {
+                if (a && a.room_id && isFree(a.room_id)) {
+                    return a.room_id;
                 }
             }
 
-            if (subjectType === 'theory' && section && section.home_room_id) {
-                const homeRoom = context.rooms.get(section.home_room_id);
-                if (homeRoom) {
-                    if (!checkOccupied(homeRoom.id, dayId, slotId)) {
-                        return homeRoom.id;
+            // 2. Home room check for theory (check all sections in block)
+            if (subjectType === 'theory') {
+                for (const a of allocs) {
+                    const sec = context.sections.get(a.section_id);
+                    if (sec && sec.home_room_id && isFree(sec.home_room_id)) {
+                        return sec.home_room_id;
                     }
                 }
             }
 
+            const section = context.sections.get(sectionId);
             let reqDeptId = null;
             let requiredBuildingId = null;
             if (section && section.building_id) {
@@ -268,32 +278,67 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             }
             if (subjectType === 'lab' && section) {
                 reqDeptId = section.department_id;
-                if (alloc && alloc.conduct_in_teacher_dept) {
-                    const teacher = context.teachers.get(alloc.teacher_id);
+                if (primaryAlloc && primaryAlloc.conduct_in_teacher_dept) {
+                    const teacher = context.teachers.get(primaryAlloc.teacher_id);
                     if (teacher && teacher.department_id) {
                         reqDeptId = teacher.department_id;
                     }
                 }
             }
 
+            // Pass 1: Matching room type, matching building & dept, capacity >= requiredCapacity, not home room
             for (const [roomId, room] of context.rooms.entries()) {
                 if (room.room_type === subjectType || room.room_type === 'both') {
                     if (requiredBuildingId && room.building_id !== requiredBuildingId) continue;
                     if (subjectType === 'lab' && reqDeptId && room.department_id !== reqDeptId) continue;
                     if (room.capacity >= requiredCapacity && !homeRoomIds.has(roomId)) {
-                        if (!checkOccupied(roomId, dayId, slotId)) return roomId;
+                        if (isFree(roomId)) return roomId;
                     }
                 }
             }
 
+            // Pass 2: Matching room type, matching building & dept, capacity >= requiredCapacity (including home rooms if unoccupied)
             for (const [roomId, room] of context.rooms.entries()) {
                 if (room.room_type === subjectType || room.room_type === 'both') {
                     if (requiredBuildingId && room.building_id !== requiredBuildingId) continue;
                     if (subjectType === 'lab' && reqDeptId && room.department_id !== reqDeptId) continue;
                     if (room.capacity >= requiredCapacity) {
-                        if (!checkOccupied(roomId, dayId, slotId)) return roomId;
+                        if (isFree(roomId)) return roomId;
                     }
                 }
+            }
+
+            // Pass 3 (Graceful Fallback - capacity relaxed):
+            // In case combined merged strength exceeds room sizes (e.g. 60+60=120 or large class)
+            // or all exact rooms are busy, find the LARGEST AVAILABLE room in dept/building!
+            const candidateRooms = [];
+            for (const [roomId, room] of context.rooms.entries()) {
+                if (room.room_type === subjectType || room.room_type === 'both') {
+                    if (requiredBuildingId && room.building_id !== requiredBuildingId) continue;
+                    if (subjectType === 'lab' && reqDeptId && room.department_id !== reqDeptId) continue;
+                    if (isFree(roomId)) {
+                        candidateRooms.push(room);
+                    }
+                }
+            }
+            if (candidateRooms.length > 0) {
+                candidateRooms.sort((a, b) => b.capacity - a.capacity);
+                return candidateRooms[0].id;
+            }
+
+            // Pass 4 (College-Wide Fallback):
+            // Relax building/department constraints so a class is NEVER dropped for lack of a room
+            const anyCandidates = [];
+            for (const [roomId, room] of context.rooms.entries()) {
+                if (room.room_type === subjectType || room.room_type === 'both') {
+                    if (isFree(roomId)) {
+                        anyCandidates.push(room);
+                    }
+                }
+            }
+            if (anyCandidates.length > 0) {
+                anyCandidates.sort((a, b) => b.capacity - a.capacity);
+                return anyCandidates[0].id;
             }
 
             return null;
@@ -388,7 +433,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                         }
 
                         if (item.secDailySlots >= dailyCap) {
-                            s -= 80000; // Extreme penalty: theory limit exceeded for this day
+                            s -= 8000; // Soft penalty: theory limit exceeded for this day
                         } else if (item.secDailySlots === 0) {
                             const activeDaysUsed = validDays.filter(d => newEntries.some(e => e.section_id === secId && e.day_id === d.id)).length;
                             const maxActiveDays = targetActiveDaysMap.get(secId) || 6;
@@ -436,7 +481,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
                     let sharedRoomId = null;
                     if (block.isShared) {
-                        if (!isOnline) sharedRoomId = findRoom(block.allocations[0], 'theory', day.id, slot.id, reqCapacityShared, isOnline);
+                        if (!isOnline) sharedRoomId = findRoom(block.allocations, 'theory', day.id, slot.id, reqCapacityShared, isOnline);
                         if (!sharedRoomId && !isOnline) blockValid = false;
                     }
 
@@ -614,7 +659,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
                     let sharedRoomId = null;
                     if (block.isShared) {
-                        if (!isOnline) sharedRoomId = findRoom(block.allocations[0], 'lab', day.id, slot1.id, reqCapacityShared, isOnline);
+                        if (!isOnline) sharedRoomId = findRoom(block.allocations, 'lab', day.id, slot1.id, reqCapacityShared, isOnline, slot2.id);
                         if (!sharedRoomId && !isOnline) blockValid = false;
                     }
 
@@ -626,7 +671,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
                             let roomId1 = sharedRoomId;
                             if (!block.isShared) {
-                                if (!isOnline) roomId1 = findRoom(alloc, 'lab', day.id, slot1.id, reqCapSplit, isOnline);
+                                if (!isOnline) roomId1 = findRoom(alloc, 'lab', day.id, slot1.id, reqCapSplit, isOnline, slot2.id);
                             }
 
                             if (!roomId1 && !isOnline) { blockValid = false; break; }
@@ -1360,7 +1405,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
             const findRoom = (dayId, slotId, minCapacity, preferredRoomId, requiredBuildingId) => {
                 if (preferredRoomId) {
-                    const isBusy = newEntries.some(e => e.room_id === preferredRoomId && e.day_id === dayId && e.time_slot_id === slotId);
+                    const isBusy = newEntries.some(e => e.room_id === preferredRoomId && e.day_id === dayId && e.time_slot_id === slotId) ||
+                        (context.timetable && context.timetable.some(e => e.room_id === preferredRoomId && e.day_id === dayId && e.time_slot_id === slotId));
                     if (!isBusy) return preferredRoomId;
                 }
                 const candidates = Array.from(context.rooms.values()).filter(r => {
@@ -1371,7 +1417,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 });
                 candidates.sort((a, b) => a.capacity - b.capacity);
                 for (const room of candidates) {
-                    const isBusy = newEntries.some(e => e.room_id === room.id && e.day_id === dayId && e.time_slot_id === slotId);
+                    const isBusy = newEntries.some(e => e.room_id === room.id && e.day_id === dayId && e.time_slot_id === slotId) ||
+                        (context.timetable && context.timetable.some(e => e.room_id === room.id && e.day_id === dayId && e.time_slot_id === slotId));
                     if (!isBusy) return room.id;
                 }
                 return null;
@@ -1389,17 +1436,26 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     }
                     if (!groupAllotted) continue;
 
+                    const secIds = secsInGroup.map(s => s.id);
                     const alreadyHasLib = newEntries.some(e =>
-                        secsInGroup.map(s => s.id).includes(e.section_id) && 
+                        secIds.includes(e.section_id) && 
                         e.day_id === day.id && 
                         (e.isLibrary || e.subject_id === context.librarySubjectId)
-                    );
+                    ) || (context.timetable && context.timetable.some(e =>
+                        secIds.includes(e.section_id) && 
+                        e.day_id === day.id && 
+                        (e.isLibrary || e.subject_id === context.librarySubjectId)
+                    ));
                     if (alreadyHasLib) continue;
 
                     const occupiedSlotIds = new Set();
                     for (const sec of secsInGroup) {
                         newEntries.filter(e => e.section_id === sec.id && e.day_id === day.id)
                                   .forEach(e => occupiedSlotIds.add(e.time_slot_id));
+                        if (context.timetable) {
+                            context.timetable.filter(e => e.section_id === sec.id && e.day_id === day.id)
+                                             .forEach(e => occupiedSlotIds.add(e.time_slot_id));
+                        }
                     }
                     
                     const freeSlots = sortedValidSlots.filter(s => s.slot_order !== LUNCH_ORDER && !occupiedSlotIds.has(s.id));
@@ -1427,7 +1483,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     for (const candidate of candidates) {
                         // CRITICAL: Never place library into a slot already occupied by this section
                         const slotOccupiedBySection = secsInGroup.some(sec =>
-                            newEntries.some(e => e.section_id === sec.id && e.day_id === day.id && e.time_slot_id === candidate.id)
+                            newEntries.some(e => e.section_id === sec.id && e.day_id === day.id && e.time_slot_id === candidate.id) ||
+                            (context.timetable && context.timetable.some(e => e.section_id === sec.id && e.day_id === day.id && e.time_slot_id === candidate.id))
                         );
                         if (slotOccupiedBySection) continue;
 
@@ -1447,7 +1504,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     if (!placed && candidates.length > 0) {
                         const safeCandidate = candidates.find(candidate =>
                             !secsInGroup.some(sec =>
-                                newEntries.some(e => e.section_id === sec.id && e.day_id === day.id && e.time_slot_id === candidate.id)
+                                newEntries.some(e => e.section_id === sec.id && e.day_id === day.id && e.time_slot_id === candidate.id) ||
+                                (context.timetable && context.timetable.some(e => e.section_id === sec.id && e.day_id === day.id && e.time_slot_id === candidate.id))
                             )
                         );
                         if (safeCandidate) {

@@ -77,6 +77,24 @@ export const getRooms = async (req, res, next) => {
         params.push(limit.toString(), offset.toString()); 
         const [rows] = await db.query(query, params.map(p => isNaN(p) ? p : Number(p)));
 
+        if (rows.length > 0) {
+            const roomIds = rows.map(r => r.id);
+            const [incharges] = await db.query(`
+                SELECT ri.room_id, ri.teacher_id, t.full_name as name, t.employee_code as employee_id 
+                FROM room_incharges ri 
+                JOIN teachers t ON ri.teacher_id = t.id 
+                WHERE ri.room_id IN (${roomIds.map(() => '?').join(',')})
+            `, roomIds);
+            
+            rows.forEach(r => {
+                r.incharge_ids = incharges.filter(i => i.room_id === r.id).map(i => i.teacher_id);
+                r.incharges = incharges.filter(i => i.room_id === r.id).map(i => ({
+                    value: i.teacher_id,
+                    label: `${i.name} (${i.employee_id || 'No ID'})`
+                }));
+            });
+        }
+
         res.json({
             success: true,
             data: rows,
@@ -121,7 +139,7 @@ export const createRoom = async (req, res, next) => {
             return res.status(400).json({ success: false, errors: errors.array() });
         }
 
-        const { room_number, building, capacity, is_lab, is_active, is_smart_room } = req.body;
+        const { room_number, building, capacity, is_lab, is_active, is_smart_room, incharge_ids } = req.body;
         const active = is_active !== undefined ? is_active : 1;
         const lab = is_lab !== undefined ? is_lab : 0;
         const smart = is_smart_room !== undefined ? (is_smart_room ? 1 : 0) : 0;
@@ -148,7 +166,16 @@ export const createRoom = async (req, res, next) => {
             [building_id, room_number, capacity, lab ? 'lab' : 'theory', active, final_department_id, smart]
         );
 
-        res.status(201).json({ success: true, message: 'Room created', id: result.insertId });
+        const roomId = result.insertId;
+
+        if (lab && Array.isArray(incharge_ids) && incharge_ids.length > 0) {
+            const values = incharge_ids.map(t_id => [roomId, t_id]);
+            if (values.length > 0) {
+                await db.query('INSERT INTO room_incharges (room_id, teacher_id) VALUES ?', [values]);
+            }
+        }
+
+        res.status(201).json({ success: true, message: 'Room created', id: roomId });
     } catch (error) {
         next(error);
     }
@@ -163,7 +190,7 @@ export const updateRoom = async (req, res, next) => {
         }
 
         const { id } = req.params;
-        const { room_number, building, capacity, is_lab, is_active, department_id, is_smart_room } = req.body;
+        const { room_number, building, capacity, is_lab, is_active, department_id, is_smart_room, incharge_ids } = req.body;
         const active = is_active !== undefined ? is_active : 1;
         const lab = is_lab !== undefined ? is_lab : 0;
         const smart = is_smart_room !== undefined ? (is_smart_room ? 1 : 0) : 0;
@@ -188,6 +215,14 @@ export const updateRoom = async (req, res, next) => {
             'UPDATE rooms SET room_number = ?, building_id = ?, capacity = ?, room_type = ?, is_active = ?, department_id = ?, is_smart_room = ? WHERE id = ?',
             [room_number, building_id, capacity, lab ? 'lab' : 'theory', active, final_department_id, smart, id]
         );
+
+        await db.query('DELETE FROM room_incharges WHERE room_id = ?', [id]);
+        if (lab && Array.isArray(incharge_ids) && incharge_ids.length > 0) {
+            const values = incharge_ids.map(t_id => [id, t_id]);
+            if (values.length > 0) {
+                await db.query('INSERT INTO room_incharges (room_id, teacher_id) VALUES ?', [values]);
+            }
+        }
 
         res.json({ success: true, message: 'Room updated' });
     } catch (error) {
@@ -221,7 +256,9 @@ export const deleteRoom = async (req, res, next) => {
 };
 
 import fs from 'fs';
-import xlsx from 'xlsx';
+import * as xlsx from 'xlsx';
+import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+xlsx.set_fs(fs);
 
 // @route   POST /api/rooms/bulk
 export const bulkUploadRooms = async (req, res, next) => {
@@ -339,7 +376,7 @@ export const bulkUploadRooms = async (req, res, next) => {
                     }
                 }
 
-        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        archiveUploadedFile(req, 'rooms');
 
         res.json({
             success: true,
@@ -349,7 +386,7 @@ export const bulkUploadRooms = async (req, res, next) => {
         });
 
     } catch (error) {
-        if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        archiveUploadedFile(req, 'rooms_error');
         next(error);
     }
 };

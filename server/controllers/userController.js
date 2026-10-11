@@ -1,7 +1,9 @@
 import db from '../config/db.js';
 import bcrypt from 'bcryptjs';
 import fs from 'fs';
-import xlsx from 'xlsx';
+import * as xlsx from 'xlsx';
+import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+xlsx.set_fs(fs);
 
 // @route   GET /api/users
 export const getUsers = async (req, res, next) => {
@@ -188,6 +190,11 @@ export const uploadUsers = async (req, res, next) => {
         const sheetName = workbook.SheetNames[0];
         const results = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName]);
 
+        if (!results || results.length === 0) {
+            if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+            return res.status(400).json({ success: false, message: 'The uploaded file is empty.' });
+        }
+
         // Check if user uploaded the unmodified sample template
         const isSampleTemplate = results.some(row => {
             const uname = (row.username || '').toString().toLowerCase();
@@ -202,48 +209,117 @@ export const uploadUsers = async (req, res, next) => {
             });
         }
 
-        let successCount = 0;
+        const uploadMode = (req.body.uploadMode || 'mixed').toLowerCase(); // 'mixed', 'insert', 'update'
+        let addedCount = 0;
+        let updatedCount = 0;
         let errorCount = 0;
         let errors = [];
 
+        // Flexible key resolver for CSV/Excel headers (case-insensitive & space-insensitive)
+        const getVal = (row, ...keys) => {
+            for (const key of keys) {
+                if (row[key] !== undefined && row[key] !== null) {
+                    const str = String(row[key]).trim();
+                    if (str !== '') return str;
+                }
+                const found = Object.keys(row).find(k => k.trim().toLowerCase().replace(/[\s_-]+/g, '') === key.toLowerCase().replace(/[\s_-]+/g, ''));
+                if (found && row[found] !== undefined && row[found] !== null) {
+                    const str = String(row[found]).trim();
+                    if (str !== '') return str;
+                }
+            }
+            return '';
+        };
+
         for (let i = 0; i < results.length; i++) {
             const row = results[i];
+            const rowNum = i + 2;
             try {
-                let username = (row.username || '').toString().trim();
-                const email = (row.email || '').toString().trim();
-                let password = (row.password || '').toString().trim();
-                let rawRole = (row.role || '').toString().trim().toUpperCase();
-                const mobile = (row.mobile || '').toString().trim();
-                const departmentCode = (row.department_code || '').toString().trim();
-                const employeeCode = (row.employee_code || '').toString().trim();
+                let username = getVal(row, 'username', 'user_name');
+                const email = getVal(row, 'email', 'email_id', 'e-mail');
+                let password = getVal(row, 'password');
+                let rawRole = getVal(row, 'role').toUpperCase();
+                const mobile = getVal(row, 'mobile', 'mobile_number', 'phone', 'contact');
+                const departmentCode = getVal(row, 'department_code', 'dept_code', 'department');
+                const employeeCode = getVal(row, 'employee_code', 'employee_id', 'emp_code', 'emp_id');
 
-                if (!email || !rawRole) {
-                    throw new Error('Email and role are required');
+                // Skip completely blank rows
+                if (!email && !username && !employeeCode && !mobile) {
+                    continue;
                 }
 
-                // Fuzzy role matching
-                let role = 'FACULTY';
-                if (rawRole.includes('SUPER') || rawRole.includes('SUPER_ADMIN')) {
-                    role = 'SUPER_ADMIN';
-                } else if (rawRole.includes('DEPT') || rawRole.includes('DEPARTMENT') || rawRole.includes('ADMIN') || rawRole.includes('HOD')) {
-                    role = 'DEPARTMENT_ADMIN';
-                } else if (rawRole.includes('FAC') || rawRole.includes('TEACHER') || rawRole.includes('PROF') || rawRole === 'FACULTY') {
-                    role = 'FACULTY';
-                } else if (['SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'FACULTY'].includes(rawRole)) {
-                    role = rawRole;
-                } else {
-                    throw new Error(`Invalid role '${rawRole}'`);
+                // Teacher matching by employee code (if provided)
+                let finalTeacherId = null;
+                let teacherObj = null;
+                if (employeeCode) {
+                    const cleanEmp = employeeCode.replace(/\s+/g, '').toLowerCase();
+                    const [teacher] = await db.query(`
+                        SELECT id, full_name, employee_code, email, mobile, department_id 
+                        FROM teachers 
+                        WHERE LOWER(REPLACE(employee_code, ' ', '')) = ?
+                           OR LOWER(REPLACE(employee_code, ' ', '')) = CONCAT('e', ?)
+                           OR LOWER(employee_code) LIKE CONCAT('%', ?, '%')
+                        LIMIT 1
+                    `, [cleanEmp, cleanEmp, cleanEmp]);
+                    if (teacher.length > 0) {
+                        teacherObj = teacher[0];
+                        finalTeacherId = teacherObj.id;
+                    }
                 }
 
-                // Fuzzy department matching
-                let finalDepartmentId = null;
+                // Check if user already exists in DB
+                let existingUser = null;
+                if (email) {
+                    const [byEmail] = await db.query('SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1', [email]);
+                    if (byEmail.length > 0) existingUser = byEmail[0];
+                }
+                if (!existingUser && username) {
+                    const [byUsername] = await db.query('SELECT * FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1', [username]);
+                    if (byUsername.length > 0) existingUser = byUsername[0];
+                }
+                if (!existingUser && finalTeacherId) {
+                    const [byTeacher] = await db.query('SELECT * FROM users WHERE teacher_id = ? LIMIT 1', [finalTeacherId]);
+                    if (byTeacher.length > 0) existingUser = byTeacher[0];
+                }
+                if (!existingUser && mobile) {
+                    const [byMobile] = await db.query('SELECT * FROM users WHERE mobile = ? LIMIT 1', [mobile]);
+                    if (byMobile.length > 0) existingUser = byMobile[0];
+                }
+
+                // Enforce upload mode constraints
+                const displayIdentifier = username || email || (teacherObj ? teacherObj.full_name : employeeCode) || `Row ${rowNum}`;
+                if (uploadMode === 'insert' && existingUser) {
+                    throw new Error(`User already exists (${existingUser.email || existingUser.username})`);
+                }
+                if (uploadMode === 'update' && !existingUser) {
+                    throw new Error(`User not found for update (${displayIdentifier})`);
+                }
+
+                // Fuzzy role resolution
+                let role = existingUser ? existingUser.role : 'FACULTY';
+                if (rawRole) {
+                    if (rawRole.includes('SUPER') || rawRole.includes('SUPER_ADMIN')) {
+                        role = 'SUPER_ADMIN';
+                    } else if (rawRole.includes('DEPT') || rawRole.includes('DEPARTMENT') || rawRole.includes('ADMIN') || rawRole.includes('HOD')) {
+                        role = 'DEPARTMENT_ADMIN';
+                    } else if (rawRole.includes('FAC') || rawRole.includes('TEACHER') || rawRole.includes('PROF') || rawRole === 'FACULTY') {
+                        role = 'FACULTY';
+                    } else if (['SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'FACULTY'].includes(rawRole)) {
+                        role = rawRole;
+                    } else {
+                        throw new Error(`Invalid role '${rawRole}'`);
+                    }
+                }
+
+                // Department resolution
+                let finalDepartmentId = existingUser ? existingUser.department_id : null;
                 if (req.user.role === 'DEPARTMENT_ADMIN') {
                     if (role === 'SUPER_ADMIN') {
-                        throw new Error('Department Admin cannot create Super Admin users');
+                        throw new Error('Department Admin cannot create or promote to Super Admin');
                     }
                     role = 'FACULTY';
                     finalDepartmentId = req.user.department_id;
-                } else if (role !== 'SUPER_ADMIN' && departmentCode) {
+                } else if (departmentCode) {
                     const cleanDept = departmentCode.replace(/\s+/g, '').toLowerCase();
                     const [dept] = await db.query(`
                         SELECT id FROM departments 
@@ -258,98 +334,149 @@ export const uploadUsers = async (req, res, next) => {
                     } else {
                         throw new Error(`Department code '${departmentCode}' not found`);
                     }
+                } else if (teacherObj && !finalDepartmentId) {
+                    finalDepartmentId = teacherObj.department_id;
                 }
 
-                // Teacher matching (flexible E/e/digits)
-                let finalTeacherId = null;
-                let teacherObj = null;
-                if (role === 'FACULTY' && employeeCode) {
-                    const cleanEmp = employeeCode.replace(/\s+/g, '').toLowerCase();
-                    const [teacher] = await db.query(`
-                        SELECT id, full_name, employee_code, email, mobile, department_id 
-                        FROM teachers 
-                        WHERE LOWER(REPLACE(employee_code, ' ', '')) = ?
-                           OR LOWER(REPLACE(employee_code, ' ', '')) = CONCAT('e', ?)
-                           OR LOWER(employee_code) LIKE CONCAT('%', ?, '%')
-                        LIMIT 1
-                    `, [cleanEmp, cleanEmp, cleanEmp]);
-                    if (teacher.length > 0) {
-                        teacherObj = teacher[0];
-                        finalTeacherId = teacherObj.id;
-                        if (!finalDepartmentId) finalDepartmentId = teacherObj.department_id;
+                if (employeeCode && !teacherObj && role === 'FACULTY') {
+                    throw new Error(`Employee code '${employeeCode}' not found in teachers`);
+                }
+
+                if (existingUser) {
+                    // =================== UPDATE EXISTING USER ===================
+                    const targetEmail = email || existingUser.email;
+                    const targetUsername = username || existingUser.username;
+                    const targetRole = role;
+                    const targetDeptId = finalDepartmentId !== null ? finalDepartmentId : existingUser.department_id;
+                    const targetMobile = mobile ? mobile : existingUser.mobile;
+                    const targetTeacherId = finalTeacherId !== null ? finalTeacherId : existingUser.teacher_id;
+
+                    // Ensure email uniqueness against other users
+                    if (targetEmail && targetEmail.toLowerCase() !== existingUser.email.toLowerCase()) {
+                        const [dupEmail] = await db.query('SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?', [targetEmail, existingUser.id]);
+                        if (dupEmail.length > 0) throw new Error(`Email '${targetEmail}' is already used by another user`);
+                    }
+
+                    // Ensure username uniqueness against other users
+                    if (targetUsername && targetUsername.toLowerCase() !== existingUser.username.toLowerCase()) {
+                        const [dupUser] = await db.query('SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?', [targetUsername, existingUser.id]);
+                        if (dupUser.length > 0) throw new Error(`Username '${targetUsername}' is already used by another user`);
+                    }
+
+                    // Ensure mobile uniqueness against other users (if provided)
+                    if (targetMobile && targetMobile !== existingUser.mobile) {
+                        const [dupMob] = await db.query('SELECT id FROM users WHERE mobile = ? AND id != ?', [targetMobile, existingUser.id]);
+                        if (dupMob.length > 0) throw new Error(`Mobile number '${targetMobile}' is already used by another user`);
+                    }
+
+                    if (password) {
+                        const hashedPassword = await bcrypt.hash(password, 10);
+                        await db.query(`
+                            UPDATE users 
+                            SET username = ?, email = ?, password_hash = ?, role = ?, department_id = ?, mobile = ?, teacher_id = ?
+                            WHERE id = ?
+                        `, [targetUsername, targetEmail, hashedPassword, targetRole, targetDeptId, targetMobile || null, targetTeacherId, existingUser.id]);
                     } else {
-                        throw new Error(`Employee code '${employeeCode}' not found in teachers`);
+                        await db.query(`
+                            UPDATE users 
+                            SET username = ?, email = ?, role = ?, department_id = ?, mobile = ?, teacher_id = ?
+                            WHERE id = ?
+                        `, [targetUsername, targetEmail, targetRole, targetDeptId, targetMobile || null, targetTeacherId, existingUser.id]);
                     }
-                }
 
-                // Auto-generate username if empty/not provided in CSV
-                if (!username) {
-                    if (teacherObj) {
-                        const firstName = (teacherObj.full_name.split(' ')[0] || 'faculty').replace(/[^a-zA-Z]/g, '');
-                        const empDigits = (teacherObj.employee_code.replace(/[^0-9a-zA-Z]/g, '') || '001').slice(-3);
-                        username = (firstName.toLowerCase() + empDigits).toLowerCase();
-                    } else if (email) {
-                        username = email.split('@')[0].toLowerCase().replace(/[^a-zA-Z0-9_.]/g, '');
-                    } else {
-                        username = 'user_' + Date.now();
+                    await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, new_value) VALUES (?, 'bulk_update', 'users', ?, ?)`,
+                        [req.user.id, existingUser.id, JSON.stringify({ email: targetEmail, role: targetRole, department_id: targetDeptId, mobile: targetMobile })]);
+
+                    updatedCount++;
+                } else {
+                    // =================== INSERT NEW USER ===================
+                    if (!email) {
+                        throw new Error('Email is required for new users');
                     }
-                }
 
-                // Ensure username is unique
-                let uniqueUsername = username;
-                let uSuffix = 1;
-                while (true) {
-                    const [existingU] = await db.query('SELECT id FROM users WHERE username = ?', [uniqueUsername]);
-                    if (existingU.length === 0) break;
-                    uniqueUsername = `${username}_${uSuffix++}`;
-                }
-                username = uniqueUsername;
-
-                if (!password) {
-                    const firstName = username.split(' ')[0] || 'User';
-                    const empDigits = employeeCode.replace(/[^0-9a-zA-Z]/g, '').slice(-3) || '001';
-                    password = firstName.charAt(0).toUpperCase() + firstName.slice(1).toLowerCase() + '@' + empDigits + '#';
-                }
-
-                const [existingEmail] = await db.query('SELECT id FROM users WHERE email = ?', [email]);
-                if (existingEmail.length > 0) {
-                    throw new Error('Email already exists');
-                }
-
-                if (mobile) {
-                    const [existingMobile] = await db.query('SELECT id FROM users WHERE mobile = ?', [mobile]);
-                    if (existingMobile.length > 0) {
-                        throw new Error('Mobile number already exists');
+                    const [existingEmail] = await db.query('SELECT id FROM users WHERE LOWER(email) = LOWER(?)', [email]);
+                    if (existingEmail.length > 0) {
+                        throw new Error('Email already exists');
                     }
+
+                    if (mobile) {
+                        const [existingMobile] = await db.query('SELECT id FROM users WHERE mobile = ?', [mobile]);
+                        if (existingMobile.length > 0) {
+                            throw new Error('Mobile number already exists');
+                        }
+                    }
+
+                    // Auto-generate username if empty
+                    if (!username) {
+                        if (teacherObj) {
+                            const firstName = (teacherObj.full_name.split(' ')[0] || 'faculty').replace(/[^a-zA-Z]/g, '');
+                            const empDigits = (teacherObj.employee_code.replace(/[^0-9a-zA-Z]/g, '') || '001').slice(-3);
+                            username = (firstName.toLowerCase() + empDigits).toLowerCase();
+                        } else if (email) {
+                            username = email.split('@')[0].toLowerCase().replace(/[^a-zA-Z0-9_.]/g, '');
+                        } else {
+                            username = 'user_' + Date.now();
+                        }
+                    }
+
+                    // Ensure username is unique
+                    let uniqueUsername = username;
+                    let uSuffix = 1;
+                    while (true) {
+                        const [existingU] = await db.query('SELECT id FROM users WHERE username = ?', [uniqueUsername]);
+                        if (existingU.length === 0) break;
+                        uniqueUsername = `${username}_${uSuffix++}`;
+                    }
+                    username = uniqueUsername;
+
+                    // Generate default password if not provided
+                    if (!password) {
+                        const firstName = username.split(' ')[0] || 'User';
+                        const empDigits = (employeeCode || '001').replace(/[^0-9a-zA-Z]/g, '').slice(-3) || '001';
+                        password = firstName.charAt(0).toUpperCase() + firstName.slice(1).toLowerCase() + '@' + empDigits + '#';
+                    }
+
+                    const hashedPassword = await bcrypt.hash(password, 10);
+
+                    const [insertRes] = await db.query(`
+                        INSERT INTO users (username, email, password_hash, role, department_id, mobile, teacher_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    `, [username, email, hashedPassword, role, finalDepartmentId, mobile || null, finalTeacherId]);
+
+                    await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, new_value) VALUES (?, 'bulk_create', 'users', ?, ?)`,
+                        [req.user.id, insertRes.insertId, JSON.stringify({ username, email, role, department_id: finalDepartmentId, mobile })]);
+
+                    addedCount++;
                 }
-
-                const hashedPassword = await bcrypt.hash(password, 10);
-
-                await db.query(`
-                    INSERT INTO users (username, email, password_hash, role, department_id, mobile, teacher_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                `, [username, email, hashedPassword, role, finalDepartmentId, mobile || null, finalTeacherId]);
-
-                successCount++;
             } catch (error) {
                 errorCount++;
-                errors.push(`Row ${i + 2} (${row.username || 'unknown'}): ${error.message}`);
+                errors.push(`Row ${rowNum} (${row.username || row.email || 'unknown'}): ${error.message}`);
             }
         }
 
-        // Clean up file
-        if (fs.existsSync(req.file.path)) {
-            fs.unlinkSync(req.file.path);
+        // Archive uploaded file to history
+        try {
+            archiveUploadedFile(req, 'users');
+        } catch (e) {
+            console.error('Error archiving user file:', e);
+        }
+
+        // Clean up temp file if not already archived/moved
+        if (req.file && fs.existsSync(req.file.path)) {
+            try { fs.unlinkSync(req.file.path); } catch (e) { }
         }
 
         res.json({
             success: true,
-            message: `Upload complete. Success: ${successCount}, Failed: ${errorCount}`,
+            message: `Upload complete. Added: ${addedCount}, Updated: ${updatedCount}, Errors: ${errorCount}`,
+            added: addedCount,
+            updated: updatedCount,
+            errorsCount: errorCount,
             errors: errors.length > 0 ? errors : undefined
         });
     } catch (error) {
         if (req.file && fs.existsSync(req.file.path)) {
-            fs.unlinkSync(req.file.path);
+            try { fs.unlinkSync(req.file.path); } catch (e) { }
         }
         next(error);
     }

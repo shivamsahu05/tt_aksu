@@ -68,9 +68,17 @@ class TimetableEngine {
             WHERE c.session_id = ?
         `, [sessionId]);
 
-        // 5a. Estimate missing student strengths based on program average (e.g. 1st year B.Tech taking average of 3rd/5th year B.Tech)
+        // 5a. Estimate missing student strengths based on program average or merge group distribution
         const programStrengths = new Map();
+        const mergeGroupCounts = new Map();
         
+        // Count sections per merge group
+        sections.forEach(s => {
+            if (s.merge_group_id) {
+                mergeGroupCounts.set(s.merge_group_id, (mergeGroupCounts.get(s.merge_group_id) || 0) + 1);
+            }
+        });
+
         // First pass: gather valid strengths for each program
         sections.forEach(s => {
             if (s.program_name && s.student_strength > 0) {
@@ -86,13 +94,18 @@ class TimetableEngine {
         // Second pass: apply estimated strengths to sections missing them
         sections.forEach(s => {
             if (!s.student_strength || s.student_strength <= 0) {
-                if (s.program_name && programStrengths.has(s.program_name)) {
+                if (s.merge_group_id) {
+                    // For merged sections with unknown strength, estimate so the combined group fits standard university rooms (e.g. 50-60 total)
+                    const count = mergeGroupCounts.get(s.merge_group_id) || 2;
+                    s.student_strength = Math.min(30, Math.round(60 / count));
+                    s.estimated_strength = true;
+                } else if (s.program_name && programStrengths.has(s.program_name)) {
                     const stats = programStrengths.get(s.program_name);
                     s.student_strength = Math.round(stats.total / stats.count);
-                    s.estimated_strength = true; // flag for reference
+                    s.estimated_strength = true;
                 } else {
-                    // Ultimate fallback if no data exists for the program
-                    s.student_strength = 60; 
+                    // Default section strength for realistic university scheduling
+                    s.student_strength = 35; 
                     s.estimated_strength = true;
                 }
             }
@@ -217,22 +230,66 @@ class TimetableEngine {
             // For MVP, we'll assume full generation or specific class generation by filtering allocations
             let targetAllocations = context.allocationsList.filter(a => a.teacher_id !== null);
             if (options.scope === 'class' && options.targetId) {
+                const targetClassId = parseInt(options.targetId);
                 // Find sections for this class
-                const targetSectionIds = Array.from(context.sections.values())
-                    .filter(s => s.class_id === options.targetId)
+                let targetSectionIds = Array.from(context.sections.values())
+                    .filter(s => s.class_id === targetClassId)
                     .map(s => s.id);
+
+                // If any section is in a merge group, include all partner sections from the merge group so shared classes generate together
+                const mergeGroupIds = new Set(
+                    targetSectionIds.map(id => context.sections.get(id)?.merge_group_id).filter(Boolean)
+                );
+                if (mergeGroupIds.size > 0) {
+                    const partnerSectionIds = Array.from(context.sections.values())
+                        .filter(s => mergeGroupIds.has(s.merge_group_id))
+                        .map(s => s.id);
+                    targetSectionIds = [...new Set([...targetSectionIds, ...partnerSectionIds])];
+                }
+
                 targetAllocations = targetAllocations.filter(a => targetSectionIds.includes(a.section_id));
                 
                 // Keep existing timetable entries for OTHER classes
                 context.timetable = context.timetable.filter(t => !targetSectionIds.includes(t.section_id));
+
+                // CRITICAL: Scope context.sections to ONLY target and partner sections
+                const scopedSections = new Map();
+                for (const [id, sec] of context.sections.entries()) {
+                    if (targetSectionIds.includes(id)) {
+                        scopedSections.set(id, sec);
+                    }
+                }
+                context.sections = scopedSections;
             } else if (options.scope === 'department' && options.targetId) {
+                const targetDeptId = parseInt(options.targetId);
                 // Find sections for this department
-                const targetSectionIds = Array.from(context.sections.values())
-                    .filter(s => s.department_id === options.targetId)
+                let targetSectionIds = Array.from(context.sections.values())
+                    .filter(s => s.department_id === targetDeptId)
                     .map(s => s.id);
+
+                // If any section is in a merge group, include partner sections so shared classes generate together
+                const mergeGroupIds = new Set(
+                    targetSectionIds.map(id => context.sections.get(id)?.merge_group_id).filter(Boolean)
+                );
+                if (mergeGroupIds.size > 0) {
+                    const partnerSectionIds = Array.from(context.sections.values())
+                        .filter(s => mergeGroupIds.has(s.merge_group_id))
+                        .map(s => s.id);
+                    targetSectionIds = [...new Set([...targetSectionIds, ...partnerSectionIds])];
+                }
+
                 targetAllocations = targetAllocations.filter(a => targetSectionIds.includes(a.section_id));
                 
                 context.timetable = context.timetable.filter(t => !targetSectionIds.includes(t.section_id));
+
+                // CRITICAL: Scope context.sections to ONLY target department's sections
+                const scopedSections = new Map();
+                for (const [id, sec] of context.sections.entries()) {
+                    if (targetSectionIds.includes(id)) {
+                        scopedSections.set(id, sec);
+                    }
+                }
+                context.sections = scopedSections;
             } else if (options.overwrite && !options.resume) {
                 context.timetable = []; // Clear current context if overwriting full session
             }
@@ -249,17 +306,39 @@ class TimetableEngine {
             if (options.overwrite && options.scope === 'full') {
                 await connection.query("UPDATE timetable SET status = 'archived' WHERE session_id = ? AND status = 'active'", [sessionId]);
             } else if (options.overwrite && options.scope === 'class' && options.targetId) {
-                const targetSectionIds = Array.from(context.sections.values())
-                    .filter(s => s.class_id === options.targetId)
-                    .map(s => s.id);
+                const targetClassId = parseInt(options.targetId);
+                const [targetSecRows] = await connection.query("SELECT id FROM sections WHERE class_id = ?", [targetClassId]);
+                let targetSectionIds = targetSecRows.map(s => s.id);
                 if (targetSectionIds.length > 0) {
+                    const [mergeRows] = await connection.query(`
+                        SELECT id FROM sections 
+                        WHERE merge_group_id IN (
+                            SELECT DISTINCT merge_group_id FROM sections WHERE id IN (?) AND merge_group_id IS NOT NULL
+                        )
+                    `, [targetSectionIds]);
+                    if (mergeRows.length > 0) {
+                        targetSectionIds = [...new Set([...targetSectionIds, ...mergeRows.map(r => r.id)])];
+                    }
                     await connection.query("UPDATE timetable SET status = 'archived' WHERE section_id IN (?) AND status = 'active'", [targetSectionIds]);
                 }
             } else if (options.overwrite && options.scope === 'department' && options.targetId) {
-                const targetSectionIds = Array.from(context.sections.values())
-                    .filter(s => s.department_id === options.targetId)
-                    .map(s => s.id);
+                const targetDeptId = parseInt(options.targetId);
+                const [targetSecRows] = await connection.query(`
+                    SELECT s.id FROM sections s 
+                    JOIN classes c ON s.class_id = c.id 
+                    WHERE c.department_id = ?
+                `, [targetDeptId]);
+                let targetSectionIds = targetSecRows.map(s => s.id);
                 if (targetSectionIds.length > 0) {
+                    const [mergeRows] = await connection.query(`
+                        SELECT id FROM sections 
+                        WHERE merge_group_id IN (
+                            SELECT DISTINCT merge_group_id FROM sections WHERE id IN (?) AND merge_group_id IS NOT NULL
+                        )
+                    `, [targetSectionIds]);
+                    if (mergeRows.length > 0) {
+                        targetSectionIds = [...new Set([...targetSectionIds, ...mergeRows.map(r => r.id)])];
+                    }
                     await connection.query("UPDATE timetable SET status = 'archived' WHERE section_id IN (?) AND status = 'active'", [targetSectionIds]);
                 }
             }
@@ -327,10 +406,31 @@ class TimetableEngine {
             let targetAllocations = context.allocationsList.filter(a => a.teacher_id !== null);
 
             if (options.scope === 'department' && options.targetId) {
-                const targetSectionIds = Array.from(context.sections.values())
-                    .filter(s => s.department_id === parseInt(options.targetId))
+                const targetDeptId = parseInt(options.targetId);
+                let targetSectionIds = Array.from(context.sections.values())
+                    .filter(s => s.department_id === targetDeptId)
                     .map(s => s.id);
+
+                const mergeGroupIds = new Set(
+                    targetSectionIds.map(id => context.sections.get(id)?.merge_group_id).filter(Boolean)
+                );
+                if (mergeGroupIds.size > 0) {
+                    const partnerSectionIds = Array.from(context.sections.values())
+                        .filter(s => mergeGroupIds.has(s.merge_group_id))
+                        .map(s => s.id);
+                    targetSectionIds = [...new Set([...targetSectionIds, ...partnerSectionIds])];
+                }
+
                 targetAllocations = targetAllocations.filter(a => targetSectionIds.includes(a.section_id));
+
+                // CRITICAL: Scope context.sections
+                const scopedSections = new Map();
+                for (const [id, sec] of context.sections.entries()) {
+                    if (targetSectionIds.includes(id)) {
+                        scopedSections.set(id, sec);
+                    }
+                }
+                context.sections = scopedSections;
             }
 
             // Exclude unavailable classes if specified
@@ -340,6 +440,11 @@ class TimetableEngine {
                     const sec = context.sections.get(a.section_id);
                     return sec && !unavClasses.includes(sec.class_id) && !unavClasses.includes(sec.id);
                 });
+                for (const [id, sec] of context.sections.entries()) {
+                    if (unavClasses.includes(sec.class_id) || unavClasses.includes(sec.id)) {
+                        context.sections.delete(id);
+                    }
+                }
             }
 
             // Exclude unavailable teachers if specified

@@ -113,7 +113,10 @@ This is a modern, responsive Timetable Management System (TTMS) built using the 
   - **Enhanced Remedial Class Teacher Availability:** When scheduling the mandatory Remedial Class, the engine checks availability across new session entries, pre-existing DB timetable rows, teacher preference blocks, and max daily load — eliminating cross-department double-booking.
   - **10-Second AI Analysis Popup:** A rich animated progress popup appears during generation (Fetching Allocations → Resolving Conflicts → Optimizing Rooms → Finalizing Schedule) for clear visual feedback.
 - **Smart Room Allocator:** Automates room assignments based on class size vs room capacity, ensuring no physical clashes. Visually highlights merged classes, smartly combines overlapping lab subjects for optimal room sizing, and neatly formats section names. **Strictly isolates labs** by department to prevent cross-department lab stealing, and enforces **Explicit Room Overrides** when assigned by an admin.
-- **Bulk Data Uploads with Fuzzy Logic:** Upload teachers, subjects, and classes via Excel/CSV. The system uses advanced **Fuzzy Logic** to intelligently match slight spelling variations (e.g., "AI-DS" vs "AIDS").
+- **Bulk Data Uploads with Fuzzy Logic & Archival:** 
+  - Upload teachers, subjects, and classes via Excel/CSV. The system uses advanced **Fuzzy Logic** to intelligently match slight spelling variations (e.g., "AI-DS" vs "AIDS").
+  - **Upload Modes:** Choose between `Mixed`, `Insert Only`, or `Update Only` modes. Automatically preserves existing database values if columns are left blank during updates.
+  - **Automated Upload Archival System:** All bulk uploaded files are timestamped, tagged, and safely archived in `public/uploads/history/` permanently. The system also automatically generates a clean Excel backup of newly generated timetables and saves it into the archive.
 - **Multi-Method OTP Authentication & Security:**
   - **Email OTP 2-Factor Authentication:** Admin and Super Admin logins are secured with mandatory Email OTP verification.
   - **Session-Based Auth (Browser-Close = Auto Logout):** Admin and Super Admin cookies are issued as session cookies with no `maxAge`. Closing the browser immediately invalidates the session — re-login and OTP verification are mandatory every time.

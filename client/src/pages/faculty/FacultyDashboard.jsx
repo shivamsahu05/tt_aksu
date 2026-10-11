@@ -15,6 +15,8 @@ const FacultyDashboard = () => {
                 const activeSession = sessionRes.data.data?.find(s => s.is_active);
                 let todaysClasses = [];
                 let tomorrowsClasses = [];
+                let todayHoliday = null;
+                let tomorrowHoliday = null;
 
                 if (activeSession) {
                     const today = new Date();
@@ -31,13 +33,15 @@ const FacultyDashboard = () => {
 
                     if (ttToday.data.success) {
                         todaysClasses = ttToday.data.data.filter(c => c.teacher_id === user?.teacher_id || c.replacement_teacher_id === user?.teacher_id);
+                        if (ttToday.data.is_holiday) todayHoliday = ttToday.data.holiday;
                     }
                     if (ttTomorrow.data.success) {
                         tomorrowsClasses = ttTomorrow.data.data.filter(c => c.teacher_id === user?.teacher_id || c.replacement_teacher_id === user?.teacher_id);
+                        if (ttTomorrow.data.is_holiday) tomorrowHoliday = ttTomorrow.data.holiday;
                     }
                 }
                 
-                setStats({ todaysClasses, tomorrowsClasses });
+                setStats({ todaysClasses, tomorrowsClasses, todayHoliday, tomorrowHoliday });
             } catch (error) {
                 console.error(error);
             } finally {
@@ -126,10 +130,18 @@ const FacultyDashboard = () => {
             
             <div className="row g-4">
                 <div className="col-12">
-                    {renderClassTable(stats.todaysClasses, `My Classes Today (${todayStr})`, "You have no classes scheduled for today.")}
+                    {renderClassTable(
+                        stats.todaysClasses, 
+                        `My Classes Today (${todayStr})`, 
+                        stats.todayHoliday ? `🏖️ Official Holiday: ${stats.todayHoliday.name} (No classes scheduled today)` : "You have no classes scheduled for today."
+                    )}
                 </div>
                 <div className="col-12">
-                    {renderClassTable(stats.tomorrowsClasses, `My Classes Tomorrow (${tomorrowStr})`, "You have no classes scheduled for tomorrow.")}
+                    {renderClassTable(
+                        stats.tomorrowsClasses, 
+                        `My Classes Tomorrow (${tomorrowStr})`, 
+                        stats.tomorrowHoliday ? `🏖️ Official Holiday: ${stats.tomorrowHoliday.name} (No classes scheduled tomorrow)` : "You have no classes scheduled for tomorrow."
+                    )}
                 </div>
             </div>
         </div>
