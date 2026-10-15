@@ -572,6 +572,81 @@ const autoPatchDb = async () => {
     } catch (e) {
         console.error('Error patching holidays:', e.message);
     }
+
+    // Patch 4: Users OTP columns
+    try {
+        const [uCols] = await db.query("SHOW COLUMNS FROM users");
+        if (!uCols.some(col => col.Field === 'otp_code')) {
+            await db.query('ALTER TABLE users ADD COLUMN otp_code VARCHAR(10) NULL');
+            console.log('Added otp_code to users table.');
+        }
+        if (!uCols.some(col => col.Field === 'otp_expires_at')) {
+            await db.query('ALTER TABLE users ADD COLUMN otp_expires_at DATETIME NULL');
+            console.log('Added otp_expires_at to users table.');
+        }
+    } catch (e) {
+        console.error('Error checking users OTP columns:', e.message);
+    }
+
+    // Patch 5: SMS & WhatsApp Logs table for automated pre-class alerts & OTP delivery logs
+    try {
+        await db.query(`
+            CREATE TABLE IF NOT EXISTS sms_logs (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                recipient_phone VARCHAR(20) NOT NULL,
+                faculty_id INT NULL,
+                faculty_name VARCHAR(150) NULL,
+                department_id INT NULL,
+                department_name VARCHAR(150) NULL,
+                timetable_id INT NULL,
+                alert_date DATE NULL,
+                message_type VARCHAR(50) NOT NULL DEFAULT 'PRE_CLASS_ALERT',
+                channel VARCHAR(20) NOT NULL DEFAULT 'SMS',
+                message_content TEXT NULL,
+                status ENUM('SENT', 'DELIVERED', 'FAILED', 'INVALID_NUMBER') NOT NULL DEFAULT 'SENT',
+                error_message TEXT NULL,
+                gateway_response TEXT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_sms_status (status),
+                INDEX idx_sms_date (alert_date),
+                INDEX idx_sms_dept (department_id),
+                INDEX idx_sms_faculty (faculty_id),
+                INDEX idx_sms_type (message_type),
+                INDEX idx_sms_created (created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+        // Verify channel column exists
+        const [sCols] = await db.query("SHOW COLUMNS FROM sms_logs");
+        if (!sCols.some(col => col.Field === 'channel')) {
+            await db.query("ALTER TABLE sms_logs ADD COLUMN channel VARCHAR(20) NOT NULL DEFAULT 'SMS' AFTER message_type");
+            console.log("Migration: Added channel to sms_logs table.");
+        }
+        console.log('sms_logs table verified / initialized.');
+    } catch (e) {
+        console.error('Error creating/updating sms_logs table:', e.message);
+    }
+
+    // Patch 6: Initialize granular notification settings (Login OTP vs Timetable Alerts)
+    try {
+        const defaultSettings = [
+            ['auth_sms_otp', 'enabled', 'Allow 2FA Login OTP via Renflair SMS for Admin'],
+            ['auth_email_otp', 'enabled', 'Allow 2FA Login OTP via Email for Admin'],
+            ['auth_whatsapp_otp', 'disabled', 'Allow 2FA Login OTP via WhatsApp for Admin'],
+            ['pre_class_sms_alerts', 'disabled', 'Automated 10-Min Pre-Class SMS alerts to faculty'],
+            ['pre_class_whatsapp_alerts', 'disabled', 'Automated 10-Min Pre-Class WhatsApp alerts to faculty'],
+            ['new_timetable_email_alerts', 'enabled', 'Send email notification to faculty when a new timetable is generated']
+        ];
+        for (const [key, val, desc] of defaultSettings) {
+            await db.query(
+                'INSERT IGNORE INTO settings (setting_key, setting_value, description) VALUES (?, ?, ?)',
+                [key, val, desc]
+            );
+        }
+        console.log('Granular notification settings verified / initialized.');
+    } catch (e) {
+        console.error('Error initializing granular notification settings:', e.message);
+    }
 };
 autoPatchDb();
 

@@ -315,3 +315,263 @@ export const triggerDailyNotifications = async (req, res, next) => {
         next(error);
     }
 };
+
+// @route   GET /api/settings/sms-analytics
+export const getSmsAnalytics = async (req, res, next) => {
+    try {
+        // Overall Counts
+        const [counts] = await db.query(`
+            SELECT 
+                COUNT(*) as total,
+                SUM(CASE WHEN status IN ('SENT', 'DELIVERED') THEN 1 ELSE 0 END) as delivered,
+                SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) as failed,
+                SUM(CASE WHEN status = 'INVALID_NUMBER' THEN 1 ELSE 0 END) as invalid_numbers,
+                SUM(CASE WHEN DATE(created_at) = CURDATE() THEN 1 ELSE 0 END) as total_today,
+                SUM(CASE WHEN DATE(created_at) = CURDATE() AND status IN ('SENT', 'DELIVERED') THEN 1 ELSE 0 END) as delivered_today,
+                SUM(CASE WHEN DATE(created_at) = CURDATE() AND status IN ('FAILED', 'INVALID_NUMBER') THEN 1 ELSE 0 END) as failed_today
+            FROM sms_logs
+        `);
+
+        const summary = counts[0] || {
+            total: 0, delivered: 0, failed: 0, invalid_numbers: 0,
+            total_today: 0, delivered_today: 0, failed_today: 0
+        };
+        const total = Number(summary.total) || 0;
+        const delivered = Number(summary.delivered) || 0;
+        const successRate = total > 0 ? Math.round((delivered / total) * 100) : 100;
+
+        // Department-wise delivery failure rates & totals
+        const [deptBreakdown] = await db.query(`
+            SELECT 
+                COALESCE(s.department_id, 0) as department_id,
+                COALESCE(s.department_name, 'General / Admin') as department_name,
+                COUNT(*) as total_sent,
+                SUM(CASE WHEN s.status IN ('SENT', 'DELIVERED') THEN 1 ELSE 0 END) as delivered,
+                SUM(CASE WHEN s.status = 'FAILED' THEN 1 ELSE 0 END) as failed,
+                SUM(CASE WHEN s.status = 'INVALID_NUMBER' THEN 1 ELSE 0 END) as invalid_numbers,
+                ROUND(
+                    (SUM(CASE WHEN s.status IN ('FAILED', 'INVALID_NUMBER') THEN 1 ELSE 0 END) / COUNT(*)) * 100, 1
+                ) as failure_rate
+            FROM sms_logs s
+            GROUP BY s.department_id, s.department_name
+            ORDER BY failed DESC, invalid_numbers DESC, total_sent DESC
+        `);
+
+        // Faculty-wise failures hotspot
+        const [facultyFailures] = await db.query(`
+            SELECT 
+                s.faculty_id,
+                COALESCE(s.faculty_name, 'Unknown Faculty') as faculty_name,
+                COALESCE(s.department_name, 'General') as department_name,
+                s.recipient_phone,
+                COUNT(*) as failure_count,
+                SUM(CASE WHEN s.status = 'INVALID_NUMBER' THEN 1 ELSE 0 END) as invalid_count,
+                MAX(s.error_message) as latest_error,
+                MAX(s.created_at) as last_attempt
+            FROM sms_logs s
+            WHERE s.status IN ('FAILED', 'INVALID_NUMBER')
+            GROUP BY s.faculty_id, s.faculty_name, s.department_name, s.recipient_phone
+            ORDER BY failure_count DESC
+            LIMIT 15
+        `);
+
+        // Failure Reasons Breakdown
+        const [failureReasons] = await db.query(`
+            SELECT 
+                status,
+                COALESCE(error_message, 'Unknown Error') as error_message,
+                COUNT(*) as count
+            FROM sms_logs
+            WHERE status IN ('FAILED', 'INVALID_NUMBER')
+            GROUP BY status, error_message
+            ORDER BY count DESC
+            LIMIT 10
+        `);
+
+        // 7-Day Trend
+        const [trend] = await db.query(`
+            SELECT 
+                DATE_FORMAT(created_at, '%Y-%m-%d') as log_date,
+                COUNT(*) as total,
+                SUM(CASE WHEN status IN ('SENT', 'DELIVERED') THEN 1 ELSE 0 END) as delivered,
+                SUM(CASE WHEN status IN ('FAILED', 'INVALID_NUMBER') THEN 1 ELSE 0 END) as failed
+            FROM sms_logs
+            WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+            GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
+            ORDER BY log_date ASC
+        `);
+
+        res.json({
+            success: true,
+            data: {
+                summary: {
+                    ...summary,
+                    successRate
+                },
+                deptBreakdown,
+                facultyFailures,
+                failureReasons,
+                trend
+            }
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   GET /api/settings/sms-logs
+export const getSmsLogs = async (req, res, next) => {
+    try {
+        const {
+            status,
+            channel,
+            department_id,
+            message_type,
+            search,
+            startDate,
+            endDate,
+            page = 1,
+            limit = 20
+        } = req.query;
+
+        let query = 'SELECT * FROM sms_logs WHERE 1=1';
+        let countQuery = 'SELECT COUNT(*) as total FROM sms_logs WHERE 1=1';
+        const params = [];
+        const countParams = [];
+
+        if (status && status !== 'ALL') {
+            query += ' AND status = ?';
+            countQuery += ' AND status = ?';
+            params.push(status);
+            countParams.push(status);
+        }
+
+        if (channel && channel !== 'ALL') {
+            query += ' AND channel = ?';
+            countQuery += ' AND channel = ?';
+            params.push(channel);
+            countParams.push(channel);
+        }
+
+        if (department_id && department_id !== 'ALL') {
+            query += ' AND department_id = ?';
+            countQuery += ' AND department_id = ?';
+            params.push(department_id);
+            countParams.push(department_id);
+        }
+
+        if (message_type && message_type !== 'ALL') {
+            query += ' AND message_type = ?';
+            countQuery += ' AND message_type = ?';
+            params.push(message_type);
+            countParams.push(message_type);
+        }
+
+        if (search) {
+            const searchTerm = `%${search}%`;
+            query += ' AND (recipient_phone LIKE ? OR faculty_name LIKE ? OR message_content LIKE ? OR department_name LIKE ?)';
+            countQuery += ' AND (recipient_phone LIKE ? OR faculty_name LIKE ? OR message_content LIKE ? OR department_name LIKE ?)';
+            params.push(searchTerm, searchTerm, searchTerm, searchTerm);
+            countParams.push(searchTerm, searchTerm, searchTerm, searchTerm);
+        }
+
+        if (startDate) {
+            query += ' AND DATE(created_at) >= ?';
+            countQuery += ' AND DATE(created_at) >= ?';
+            params.push(startDate);
+            countParams.push(startDate);
+        }
+
+        if (endDate) {
+            query += ' AND DATE(created_at) <= ?';
+            countQuery += ' AND DATE(created_at) <= ?';
+            params.push(endDate);
+            countParams.push(endDate);
+        }
+
+        const [countResult] = await db.query(countQuery, countParams);
+        const total = countResult[0]?.total || 0;
+
+        const offset = (parseInt(page) - 1) * parseInt(limit);
+        query += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+        params.push(parseInt(limit), parseInt(offset));
+
+        const [logs] = await db.query(query, params);
+
+        res.json({
+            success: true,
+            data: logs,
+            pagination: {
+                total,
+                page: parseInt(page),
+                limit: parseInt(limit),
+                pages: Math.ceil(total / parseInt(limit))
+            }
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   POST /api/settings/sms-logs/:id/retry
+export const retrySmsLog = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        const [rows] = await db.query('SELECT * FROM sms_logs WHERE id = ?', [id]);
+        if (rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Message log entry not found' });
+        }
+
+        const log = rows[0];
+        let result;
+
+        if (log.channel === 'WHATSAPP') {
+            result = await NotificationService.sendRenflairWhatsapp(log.recipient_phone, log.message_content, {
+                faculty_id: log.faculty_id,
+                faculty_name: log.faculty_name,
+                department_id: log.department_id,
+                department_name: log.department_name,
+                timetable_id: log.timetable_id,
+                alert_date: log.alert_date,
+                message_type: log.message_type,
+                channel: 'WHATSAPP'
+            });
+        } else {
+            result = await NotificationService.sendRenflairSms(log.recipient_phone, log.message_content, {
+                faculty_id: log.faculty_id,
+                faculty_name: log.faculty_name,
+                department_id: log.department_id,
+                department_name: log.department_name,
+                timetable_id: log.timetable_id,
+                alert_date: log.alert_date,
+                message_type: log.message_type,
+                channel: 'SMS'
+            });
+        }
+
+        res.json({
+            success: result.success,
+            message: result.success 
+                ? `${log.channel === 'WHATSAPP' ? 'WhatsApp' : 'SMS'} resent successfully.` 
+                : (result.message || 'Retry delivery failed.'),
+            result
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   POST /api/settings/trigger-pre-class-alerts
+export const triggerPreClassAlerts = async (req, res, next) => {
+    try {
+        const { testTime } = req.body;
+        const stats = await NotificationService.checkAndSendUpcomingClassAlerts(testTime || null);
+        res.json({
+            success: true,
+            message: '10-minute pre-class alert check completed.',
+            stats
+        });
+    } catch (error) {
+        next(error);
+    }
+};

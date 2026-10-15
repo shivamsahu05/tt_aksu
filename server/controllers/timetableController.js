@@ -2,6 +2,7 @@ import db from '../config/db.js';
 import TimetableEngine from '../services/TimetableEngine.js';
 import { getTimeSlotsForDepartment } from '../utils/timeSlotHelper.js';
 import { generateAndSaveTimetableExcel } from '../utils/timetableExcelExport.js';
+import NotificationService from '../services/NotificationService.js';
 
 // @route   POST /api/timetable/analyze-pre-generation
 export const analyzePreGeneration = async (req, res, next) => {
@@ -213,6 +214,11 @@ export const generateTimetable = async (req, res, next) => {
 
         // Automatically generate Excel backup for the timetable
         generateAndSaveTimetableExcel(session_id, target_id);
+
+        // Notify faculties via email if enabled in settings
+        NotificationService.sendNewTimetableNotificationEmails({ session_id, scope, target_id }).catch(err => {
+            console.error('[Timetable Controller] Failed to send new timetable notification emails:', err.message);
+        });
 
         res.json({ success: true, message: `Timetable generated successfully. ${result.count} slots assigned.`, count: result.count });
     } catch (error) {

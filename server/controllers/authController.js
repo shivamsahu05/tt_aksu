@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import db from '../config/db.js';
 import nodemailer from 'nodemailer';
+import axios from 'axios';
 import NotificationService from '../services/NotificationService.js';
 
 const transporter = nodemailer.createTransport({
@@ -60,14 +61,27 @@ export const login = async (req, res, next) => {
         await db.execute('UPDATE users SET failed_login_attempts = 0 WHERE id = ?', [user.id]);
 
         if (user.role === 'SUPER_ADMIN' || user.role === 'DEPARTMENT_ADMIN') {
-            // Check Notification Settings First
-            const [settingsRows] = await db.query('SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("email_notifications", "sms_notifications", "whatsapp_notifications")');
-            let isEmailEnabled = false, isSmsEnabled = false, isWhatsappEnabled = false;
+            // Check Notification Settings (Separate Login OTP settings from Timetable alerts)
+            const [settingsRows] = await db.query(
+                'SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("email_notifications", "sms_notifications", "whatsapp_notifications", "auth_sms_otp", "auth_email_otp", "auth_whatsapp_otp")'
+            );
+            const settingsMap = {};
             settingsRows.forEach(r => {
-                if(r.setting_key === 'email_notifications' && r.setting_value === 'enabled') isEmailEnabled = true;
-                if(r.setting_key === 'sms_notifications' && r.setting_value === 'enabled') isSmsEnabled = true;
-                if(r.setting_key === 'whatsapp_notifications' && r.setting_value === 'enabled') isWhatsappEnabled = true;
+                settingsMap[r.setting_key] = r.setting_value;
             });
+
+            // Specific auth OTP preferences (independent from timetable alerts)
+            const isEmailEnabled = settingsMap.auth_email_otp !== undefined 
+                ? settingsMap.auth_email_otp === 'enabled' 
+                : (settingsMap.email_notifications !== 'disabled');
+
+            const isSmsEnabled = settingsMap.auth_sms_otp !== undefined 
+                ? settingsMap.auth_sms_otp === 'enabled' 
+                : (settingsMap.sms_notifications === 'enabled');
+
+            const isWhatsappEnabled = settingsMap.auth_whatsapp_otp !== undefined 
+                ? settingsMap.auth_whatsapp_otp === 'enabled' 
+                : (settingsMap.whatsapp_notifications === 'enabled');
 
             let availableChannels = [];
             if (isEmailEnabled) availableChannels.push('email');
@@ -78,7 +92,19 @@ export const login = async (req, res, next) => {
                 return res.status(503).json({ success: false, message: 'Server Maintenance Work is going on. OTP services are temporarily disabled.' });
             }
 
-            return res.json({ success: true, requiresOtp: true, email: user.email, username: user.username, availableChannels });
+            return res.json({ 
+                success: true, 
+                requiresOtp: true, 
+                email: user.email, 
+                mobile: user.mobile,
+                username: user.username, 
+                availableChannels,
+                channelStatus: {
+                    email: isEmailEnabled,
+                    sms: isSmsEnabled,
+                    whatsapp: isWhatsappEnabled
+                }
+            });
         }
 
         // --- NORMAL LOGIN FOR FACULTY ---
@@ -132,63 +158,210 @@ export const login = async (req, res, next) => {
 // @route POST /api/auth/send-otp
 export const sendOtp = async (req, res) => {
     try {
-        const { username, channel } = req.body; // channel: 'email' | 'sms' | 'whatsapp'
-        if (!username || !channel) return res.status(400).json({ success: false, message: 'Username and channel are required' });
+        const { phone, mobile, username, channel } = req.body;
+        const inputPhone = phone || mobile;
 
-        const [users] = await db.query('SELECT * FROM users WHERE username = ? OR email = ?', [username, username]);
-        if (users.length === 0) return res.status(404).json({ success: false, message: 'User not found' });
-        
-        const user = users[0];
+        let user = null;
+        let targetPhone = null;
 
-        const [settingsRows] = await db.query('SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("email_notifications", "sms_notifications", "whatsapp_notifications")');
-        let isEmailEnabled = false, isSmsEnabled = false, isWhatsappEnabled = false;
-        settingsRows.forEach(r => {
-            if(r.setting_key === 'email_notifications' && r.setting_value === 'enabled') isEmailEnabled = true;
-            if(r.setting_key === 'sms_notifications' && r.setting_value === 'enabled') isSmsEnabled = true;
-            if(r.setting_key === 'whatsapp_notifications' && r.setting_value === 'enabled') isWhatsappEnabled = true;
-        });
+        // 1. Mobile Number Flow (for Super Admin & Department Admin OTP Login)
+        if (inputPhone) {
+            const cleanPhone = String(inputPhone).replace(/\D/g, '').slice(-10);
+            if (cleanPhone.length !== 10) {
+                return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number.' });
+            }
+            targetPhone = cleanPhone;
 
-        // Generate new OTP
+            const [users] = await db.query(`
+                SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name
+                FROM users u
+                LEFT JOIN teachers t ON u.teacher_id = t.id
+                WHERE RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(u.mobile, ' ', ''), '-', ''), '+91', ''), '+', ''), 10) = ?
+            `, [cleanPhone]);
+
+            if (users.length === 0) {
+                return res.status(404).json({ 
+                    success: false, 
+                    message: 'No registered user found with this mobile number.' 
+                });
+            }
+
+            user = users[0];
+
+            // Verify authentication only for Super Admin and Department Admin
+            if (user.role !== 'SUPER_ADMIN' && user.role !== 'DEPARTMENT_ADMIN') {
+                return res.status(403).json({ 
+                    success: false, 
+                    message: 'Mobile OTP login is only authorized for Super Admin and Department Admin.' 
+                });
+            }
+
+            if (user.is_active === 0) {
+                return res.status(403).json({ 
+                    success: false, 
+                    message: 'Your account has been blocked. Please contact an Administrator.' 
+                });
+            }
+        } 
+        // 2. Fallback to username & channel flow
+        else if (username) {
+            const [users] = await db.query('SELECT * FROM users WHERE username = ? OR email = ?', [username, username]);
+            if (users.length === 0) return res.status(404).json({ success: false, message: 'User not found' });
+            user = users[0];
+            if (user.mobile) {
+                targetPhone = String(user.mobile).replace(/\D/g, '').slice(-10);
+            }
+        } else {
+            return res.status(400).json({ success: false, message: 'Mobile number or username is required.' });
+        }
+
+        // Generate 6-digit OTP
         const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
         await db.execute('UPDATE users SET otp_code = ?, otp_expires_at = DATE_ADD(NOW(), INTERVAL 10 MINUTE) WHERE id = ?', [otpCode, user.id]);
-        
-        const textMessage = `🔐 TTMS Login OTP\n\nYour OTP for login is: ${otpCode}\nValid for 10 minutes. Do not share.`;
-        const htmlMessage = `
-            <div style="font-family: Arial, sans-serif; max-width: 480px; margin: auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
-                <h2 style="color: #4338ca; margin-bottom: 8px;">🔐 TTMS Login OTP</h2>
-                <p style="color: #64748b;">Use the following One-Time Password to complete your login:</p>
-                <div style="background: #f1f5f9; border-radius: 8px; padding: 18px; text-align: center; margin: 16px 0;">
-                    <span style="font-size: 2.5rem; font-weight: 800; letter-spacing: 12px; color: #1e1b4b;">${otpCode}</span>
-                </div>
-                <p style="color: #64748b; font-size: 13px;">This OTP is valid for <strong>10 minutes</strong>. Do not share it with anyone.</p>
-                <hr style="border:none;border-top:1px solid #e2e8f0; margin: 16px 0;">
-                <p style="color: #94a3b8; font-size: 12px;">Timetable Management System</p>
-            </div>
-        `;
 
+        // Check Notification Settings for OTP (Independent from Timetable Alerts)
+        const [settingsRows] = await db.query(
+            'SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("sms_notifications", "auth_sms_otp", "email_notifications", "auth_email_otp", "whatsapp_notifications", "auth_whatsapp_otp")'
+        );
+        const settingsMap = {};
+        settingsRows.forEach(r => {
+            settingsMap[r.setting_key] = r.setting_value;
+        });
+
+        const isSmsEnabled = settingsMap.auth_sms_otp !== undefined 
+            ? settingsMap.auth_sms_otp === 'enabled' 
+            : (settingsMap.sms_notifications === 'enabled');
+
+        const isEmailEnabled = settingsMap.auth_email_otp !== undefined 
+            ? settingsMap.auth_email_otp === 'enabled' 
+            : (settingsMap.email_notifications !== 'disabled');
+
+        // Email channel (from legacy prompt)
         if (channel === 'email') {
-            if (!isEmailEnabled) return res.status(403).json({ success: false, message: 'Email OTP is disabled.' });
+            if (!isEmailEnabled) return res.status(403).json({ success: false, message: 'Authentication Email OTP is disabled in Admin Settings.' });
             if (!user.email) return res.status(400).json({ success: false, message: 'No registered email found.' });
-            await NotificationService.sendNotification('email', user.email, htmlMessage, 'Your TTMS Login OTP');
-            return res.json({ success: true, message: 'OTP sent via Email.' });
-        } else if (channel === 'sms') {
-            if (!isSmsEnabled) return res.status(403).json({ success: false, message: 'SMS OTP is disabled.' });
-            if (!user.mobile) return res.status(400).json({ success: false, message: 'No registered mobile found.' });
-            await NotificationService.sendNotification('sms', user.mobile, textMessage);
-            return res.json({ success: true, message: 'OTP sent via SMS.' });
-        } else if (channel === 'whatsapp') {
-            if (!isWhatsappEnabled) return res.status(403).json({ success: false, message: 'WhatsApp OTP is disabled.' });
-            if (!user.mobile) return res.status(400).json({ success: false, message: 'No registered mobile found.' });
-            await NotificationService.sendNotification('whatsapp', user.mobile, textMessage);
-            return res.json({ success: true, message: 'OTP sent via WhatsApp.' });
+            
+            const htmlMessage = `
+                <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px 24px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.05);">
+                    <div style="text-align: center; margin-bottom: 24px;">
+                        <div style="display: inline-block; padding: 10px 18px; background: #eff6ff; border: 1px solid #dbeafe; border-radius: 30px; color: #1e40af; font-size: 13px; font-weight: 600;">
+                            AKS UNIVERSITY • TTMS
+                        </div>
+                        <h2 style="color: #0f172a; margin: 16px 0 6px 0; font-size: 22px; font-weight: 700;">Admin Login Verification</h2>
+                        <p style="color: #64748b; font-size: 14px; margin: 0;">Use the following One-Time Password (OTP) to complete your login.</p>
+                    </div>
+
+                    <div style="background: #f8fafc; border: 2px dashed #cbd5e1; border-radius: 12px; padding: 20px; text-align: center; margin: 24px 0;">
+                        <span style="display: block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 1.5px; color: #64748b; margin-bottom: 8px;">Your 6-Digit OTP</span>
+                        <span style="font-family: 'Courier New', Courier, monospace; font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #4338ca;">${otpCode}</span>
+                        <span style="display: block; font-size: 12px; color: #ef4444; font-weight: 500; margin-top: 8px;">⏱ Valid for 10 minutes only</span>
+                    </div>
+
+                    <div style="background: #fffbeb; border: 1px solid #fef3c7; border-radius: 8px; padding: 12px 16px; margin-bottom: 24px;">
+                        <p style="margin: 0; color: #92400e; font-size: 12.5px; line-height: 1.5;">
+                            <strong>Security Alert:</strong> Do not share this OTP with anyone. University administrators or technical support will never ask for your verification code.
+                        </p>
+                    </div>
+
+                    <div style="border-top: 1px solid #e2e8f0; padding-top: 18px; text-align: center; font-size: 11.5px; color: #94a3b8;">
+                        Timetable Management System • AKS University<br/>
+                        Developed & Secured by Hackvitrasec Solutions
+                    </div>
+                </div>
+            `;
+            await NotificationService.sendNotification('email', user.email, htmlMessage, `🔐 ${otpCode} is your AKS TTMS Admin Login OTP`);
+            return res.json({ success: true, message: `OTP sent successfully to registered email (${user.email}).` });
         }
 
-        return res.status(400).json({ success: false, message: 'Invalid channel selected' });
+        // SMS channel (via Renflair GET API)
+        if (channel === 'sms' || (!channel && targetPhone)) {
+            // Check if SMS OTP disabled in Settings (http://localhost:5173/admin/settings)
+            if (!isSmsEnabled) {
+                console.log(`[SMS OTP DISABLED IN SETTINGS] SMS OTP is disabled in Settings. Blocking SMS dispatch for ${user.username}.`);
+                return res.status(403).json({
+                    success: false,
+                    message: 'Authentication SMS OTP is disabled in Admin Settings (http://localhost:5173/admin/settings).',
+                    sms_disabled: true
+                });
+            }
+
+            if (!targetPhone) {
+                return res.status(400).json({ success: false, message: 'No registered mobile number found for this user.' });
+            }
+
+            // Dispatch via NotificationService (which logs to sms_logs)
+            const sendResult = await NotificationService.sendRenflairOtp(targetPhone, otpCode, {
+                faculty_id: user.id,
+                faculty_name: user.name || user.username,
+                department_id: user.department_id,
+                message_type: 'OTP'
+            });
+
+            if (sendResult.success) {
+                return res.json({
+                    success: true,
+                    message: `OTP sent successfully via SMS to registered mobile ending with ${targetPhone.slice(-4)}.`,
+                    phone: targetPhone,
+                    role: user.role
+                });
+            } else {
+                return res.status(500).json({
+                    success: false,
+                    message: sendResult.message || 'Failed to deliver SMS through Renflair gateway. Please try another channel or contact administrator.'
+                });
+            }
+        }
+
+        // WhatsApp channel (via Renflair WhatsApp Gateway)
+        if (channel === 'whatsapp') {
+            const [waSettingsRows] = await db.query(
+                'SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("whatsapp_notifications", "auth_whatsapp_otp")'
+            );
+            const waSettingsMap = {};
+            waSettingsRows.forEach(r => { waSettingsMap[r.setting_key] = r.setting_value; });
+
+            const isWaEnabled = waSettingsMap.auth_whatsapp_otp !== undefined 
+                ? waSettingsMap.auth_whatsapp_otp === 'enabled' 
+                : (waSettingsMap.whatsapp_notifications === 'enabled');
+
+            if (!isWaEnabled) {
+                console.log(`[WHATSAPP OTP DISABLED] WhatsApp OTP is disabled in Settings. Blocking dispatch for ${user.username}.`);
+                return res.status(403).json({ 
+                    success: false, 
+                    message: 'Authentication WhatsApp OTP is disabled in Admin Settings (http://localhost:5173/admin/settings).',
+                    whatsapp_disabled: true 
+                });
+            }
+
+            if (!targetPhone) {
+                return res.status(400).json({ success: false, message: 'No registered mobile found for WhatsApp.' });
+            }
+            
+            const sendResult = await NotificationService.sendRenflairWhatsappOtp(targetPhone, otpCode, {
+                faculty_id: user.id,
+                faculty_name: user.name || user.username,
+                department_id: user.department_id,
+                message_type: 'OTP'
+            });
+
+            if (sendResult.success) {
+                return res.json({ 
+                    success: true, 
+                    message: `OTP sent successfully via WhatsApp to registered mobile ending with ${targetPhone.slice(-4)}.`,
+                    phone: targetPhone,
+                    role: user.role
+                });
+            } else {
+                return res.status(500).json({
+                    success: false,
+                    message: sendResult.message || 'Failed to deliver OTP through Renflair WhatsApp gateway. Please try another channel or contact administrator.'
+                });
+            }
+        }
+
+        return res.status(400).json({ success: false, message: 'Invalid OTP channel selected.' });
     } catch (error) {
         console.error('Send OTP Error:', error);
-        if (error.message && error.message.includes('maintenance')) {
-            return res.status(503).json({ success: false, message: error.message });
-        }
         res.status(500).json({ success: false, message: error.message || 'Failed to send OTP' });
     }
 };
@@ -196,32 +369,62 @@ export const sendOtp = async (req, res) => {
 // @route POST /api/auth/verify-otp
 export const verifyOtp = async (req, res, next) => {
     try {
-        const { username, otp } = req.body;
-        
-        if (!username || !otp) {
-            return res.status(400).json({ success: false, message: 'Please provide both username and OTP.' });
+        const { phone, mobile, username, otp } = req.body;
+        const inputPhone = phone || mobile;
+
+        if (!otp) {
+            return res.status(400).json({ success: false, message: 'Please provide the 6-digit OTP.' });
         }
 
-        const [users] = await db.execute(`
-            SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name
-            FROM users u
-            LEFT JOIN teachers t ON u.teacher_id = t.id
-            WHERE u.username = ?
-        `, [username]);
-        
-        if (users.length === 0) {
-            return res.status(401).json({ success: false, message: 'Invalid credentials.' });
+        let user = null;
+
+        // 1. Mobile verification
+        if (inputPhone) {
+            const cleanPhone = String(inputPhone).replace(/\D/g, '').slice(-10);
+            const [users] = await db.query(`
+                SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name
+                FROM users u
+                LEFT JOIN teachers t ON u.teacher_id = t.id
+                WHERE RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(u.mobile, ' ', ''), '-', ''), '+91', ''), '+', ''), 10) = ?
+            `, [cleanPhone]);
+
+            if (users.length === 0) {
+                return res.status(401).json({ success: false, message: 'Invalid credentials or mobile number.' });
+            }
+
+            user = users[0];
+
+            if (user.role !== 'SUPER_ADMIN' && user.role !== 'DEPARTMENT_ADMIN') {
+                return res.status(403).json({ 
+                    success: false, 
+                    message: 'Mobile OTP login is only authorized for Super Admin and Department Admin.' 
+                });
+            }
+        } 
+        // 2. Username verification
+        else if (username) {
+            const [users] = await db.execute(`
+                SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name
+                FROM users u
+                LEFT JOIN teachers t ON u.teacher_id = t.id
+                WHERE u.username = ? OR u.email = ?
+            `, [username, username]);
+
+            if (users.length === 0) {
+                return res.status(401).json({ success: false, message: 'Invalid credentials.' });
+            }
+
+            user = users[0];
+        } else {
+            return res.status(400).json({ success: false, message: 'Mobile number or username is required.' });
         }
 
-        const user = users[0];
-        
         // Check if account is blocked
         if (user.is_active === 0) {
             return res.status(403).json({ success: false, message: 'Your account has been blocked due to multiple failed attempts. Please contact an Administrator.' });
         }
 
-        if (!user.otp_code || user.otp_code !== otp) {
-            // Increment failed attempts for wrong OTP
+        if (!user.otp_code || user.otp_code !== String(otp).trim()) {
             const newAttempts = (user.failed_login_attempts || 0) + 1;
             if (newAttempts >= 10) {
                 await db.execute('UPDATE users SET is_active = 0, failed_login_attempts = ? WHERE id = ?', [newAttempts, user.id]);
@@ -231,15 +434,15 @@ export const verifyOtp = async (req, res, next) => {
                 return res.status(401).json({ success: false, message: `Invalid OTP. Attempt ${newAttempts}/10.` });
             }
         }
-        
-        // Check if OTP is expired (assuming OTP expires at > NOW())
+
+        // Check if OTP is expired
         const [expiredCheck] = await db.execute('SELECT 1 FROM users WHERE id = ? AND otp_expires_at > NOW()', [user.id]);
         if (expiredCheck.length === 0) {
-            return res.status(401).json({ success: false, message: 'OTP has expired. Please try logging in again.' });
+            return res.status(401).json({ success: false, message: 'OTP has expired. Please request a new OTP.' });
         }
 
-        // OTP is valid! Clear OTP and update last login
-        await db.execute('UPDATE users SET otp_code = NULL, otp_expires_at = NULL, last_login_at = NOW() WHERE id = ?', [user.id]);
+        // OTP is valid! Clear OTP, reset failed attempts, and update last login
+        await db.execute('UPDATE users SET otp_code = NULL, otp_expires_at = NULL, failed_login_attempts = 0, last_login_at = NOW() WHERE id = ?', [user.id]);
 
         const payload = {
             id: user.id,
@@ -255,20 +458,19 @@ export const verifyOtp = async (req, res, next) => {
 
         const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '8h' });
 
-        // Session cookie: expires when browser is closed (no maxAge/expires)
+        // Session cookie
         res.cookie('token', token, {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
             sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'strict'
-            // maxAge intentionally omitted → becomes a session cookie (cleared on browser close)
         });
 
-        // Log the login activity
+        // Log login audit
         try {
-            const ipAddress = req.ip || req.connection.remoteAddress || null;
+            const ipAddress = req.ip || req.connection?.remoteAddress || null;
             await db.query(
                 `INSERT INTO audit_logs (user_id, action, table_name, record_id, ip_address) VALUES (?, ?, ?, ?, ?)`,
-                [user.id, 'login', 'users', user.id, ipAddress]
+                [user.id, 'otp_login', 'users', user.id, ipAddress]
             );
         } catch (auditErr) {
             console.error("Failed to insert login audit log:", auditErr);
@@ -276,6 +478,7 @@ export const verifyOtp = async (req, res, next) => {
 
         return res.json({
             success: true,
+            message: 'OTP verified. Logged in successfully.',
             token,
             user: payload
         });
@@ -288,7 +491,7 @@ export const verifyOtp = async (req, res, next) => {
 export const logout = async (req, res) => {
     if (req.user) {
         try {
-            const ipAddress = req.ip || req.connection.remoteAddress || null;
+            const ipAddress = req.ip || req.connection?.remoteAddress || null;
             await db.query(
                 `INSERT INTO audit_logs (user_id, action, table_name, record_id, ip_address) VALUES (?, ?, ?, ?, ?)`,
                 [req.user.id, 'logout', 'users', req.user.id, ipAddress]
@@ -335,53 +538,6 @@ export const getMe = async (req, res, next) => {
 };
 
 // @route POST /api/auth/resend-otp
-export const resendOtp = async (req, res, next) => {
-    try {
-        const { username } = req.body;
-        
-        if (!username) {
-            return res.status(400).json({ success: false, message: 'Username is required.' });
-        }
-
-        const [users] = await db.execute(`SELECT id, email, username, is_active FROM users WHERE username = ?`, [username]);
-        
-        if (users.length === 0) {
-            return res.status(404).json({ success: false, message: 'User not found.' });
-        }
-
-        const user = users[0];
-
-        if (user.is_active === 0) {
-            return res.status(403).json({ success: false, message: 'Your account is blocked.' });
-        }
-
-        // Generate new OTP
-        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-        await db.execute('UPDATE users SET otp_code = ?, otp_expires_at = DATE_ADD(NOW(), INTERVAL 10 MINUTE) WHERE id = ?', [otpCode, user.id]);
-        
-        // Send email
-        transporter.sendMail({
-            from: '"TTMS Security" <support@timetable-aksu.hackvitrasec.com>',
-            to: user.email,
-            subject: 'Your TTMS Login OTP (Resend)',
-            text: `Your new OTP for TTMS login is ${otpCode}. It is valid for 10 minutes. Do not share this code.`,
-            html: `
-                <div style="font-family: Arial, sans-serif; max-width: 480px; margin: auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
-                    <h2 style="color: #4338ca; margin-bottom: 8px;">🔐 TTMS Login OTP (Resent)</h2>
-                    <p style="color: #64748b;">You requested a new OTP. Use the following One-Time Password to complete your login:</p>
-                    <div style="background: #f1f5f9; border-radius: 8px; padding: 18px; text-align: center; margin: 16px 0;">
-                        <span style="font-size: 2.5rem; font-weight: 800; letter-spacing: 12px; color: #1e1b4b;">${otpCode}</span>
-                    </div>
-                    <p style="color: #64748b; font-size: 13px;">This OTP is valid for <strong>10 minutes</strong>. Do not share it with anyone.</p>
-                </div>
-            `
-        }).catch((err) => {
-            console.error(`[OTP RESEND] Failed for ${user.email}:`, err.message);
-            console.warn(`[OTP RESEND FALLBACK] ${otpCode}`);
-        });
-
-        res.json({ success: true, message: 'A new OTP has been sent to your email.' });
-    } catch (error) {
-        next(error);
-    }
+export const resendOtp = async (req, res) => {
+    return sendOtp(req, res);
 };
