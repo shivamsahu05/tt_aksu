@@ -1277,3 +1277,61 @@ export const activateTimetableHistory = async (req, res, next) => {
         connection.release();
     }
 };
+
+// @route   POST /api/timetable/deactivate/:batch_id
+// Deactivate (archive) the active timetable batch — no active timetable will remain
+export const deactivateTimetableHistory = async (req, res, next) => {
+    const connection = await db.getConnection();
+    try {
+        const { batch_id } = req.params;
+
+        if (!batch_id) {
+            return res.status(400).json({ success: false, message: 'Batch ID is required.' });
+        }
+
+        await connection.beginTransaction();
+
+        // Verify the batch exists and is currently active
+        const [batchRows] = await connection.query(
+            `SELECT COUNT(*) as cnt FROM timetable WHERE batch_id = ? AND status = 'active'`,
+            [batch_id]
+        );
+        const activeCount = batchRows[0]?.cnt || 0;
+
+        if (Number(activeCount) === 0) {
+            await connection.rollback();
+            return res.status(400).json({ success: false, message: 'This timetable batch is not currently active.' });
+        }
+
+        // Department Admin: verify they only deactivate their own department's timetable
+        if (req.user?.role === 'DEPARTMENT_ADMIN') {
+            const deptId = req.departmentId || req.user.department_id;
+            const [deptCheck] = await connection.query(`
+                SELECT COUNT(*) as cnt FROM timetable t
+                JOIN sections s ON t.section_id = s.id
+                JOIN classes c ON s.class_id = c.id
+                WHERE t.batch_id = ? AND c.department_id = ?
+            `, [batch_id, deptId]);
+            if (!deptCheck[0]?.cnt) {
+                await connection.rollback();
+                return res.status(403).json({ success: false, message: 'You can only deactivate your own department\'s timetable.' });
+            }
+        }
+
+        // Archive (deactivate) the batch
+        await connection.query(`UPDATE timetable SET status = 'archived' WHERE batch_id = ? AND status = 'active'`, [batch_id]);
+
+        await connection.query(
+            `INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`,
+            [req.user.id, 'timetable_deactivated', 'timetable', JSON.stringify({ batch_id })]
+        );
+
+        await connection.commit();
+        res.json({ success: true, message: 'Timetable deactivated successfully. No active timetable is now set.' });
+    } catch (error) {
+        await connection.rollback();
+        next(error);
+    } finally {
+        connection.release();
+    }
+};

@@ -1592,7 +1592,9 @@ const Settings = () => {
                                                     </div>
                                                 </td>
                                                 <td style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                                                    {log.department_name || 'General'}
+                                                    <span className="badge bg-light text-dark border" style={{ fontSize: '11.5px', fontWeight: 600 }}>
+                                                        {log.department_short_name || log.department_name || 'General'}
+                                                    </span>
                                                 </td>
                                                 <td>
                                                     <span className="badge" style={{
@@ -1737,7 +1739,7 @@ const Settings = () => {
                                 </div>
                                 <div>
                                     <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Department</div>
-                                    <div>{selectedMessageLog.department_name || 'General / Central'}</div>
+                                    <div style={{ fontWeight: 600 }}>{selectedMessageLog.department_short_name || selectedMessageLog.department_name || 'General / Central'}</div>
                                 </div>
                                 <div>
                                     <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Alert Type & Status</div>

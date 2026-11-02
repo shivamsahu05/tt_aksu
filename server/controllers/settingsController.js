@@ -319,7 +319,7 @@ export const triggerDailyNotifications = async (req, res, next) => {
 // @route   GET /api/settings/sms-analytics
 export const getSmsAnalytics = async (req, res, next) => {
     try {
-        // Overall Counts
+        // Overall Counts (Filter out dummy Class Teacher and NONE phone placeholders)
         const [counts] = await db.query(`
             SELECT 
                 COUNT(*) as total,
@@ -330,6 +330,8 @@ export const getSmsAnalytics = async (req, res, next) => {
                 SUM(CASE WHEN DATE(created_at) = CURDATE() AND status IN ('SENT', 'DELIVERED') THEN 1 ELSE 0 END) as delivered_today,
                 SUM(CASE WHEN DATE(created_at) = CURDATE() AND status IN ('FAILED', 'INVALID_NUMBER') THEN 1 ELSE 0 END) as failed_today
             FROM sms_logs
+            WHERE LOWER(COALESCE(faculty_name, '')) NOT LIKE '%class teacher%'
+              AND recipient_phone != 'NONE'
         `);
 
         const summary = counts[0] || {
@@ -341,10 +343,11 @@ export const getSmsAnalytics = async (req, res, next) => {
         const successRate = total > 0 ? Math.round((delivered / total) * 100) : 100;
 
         // Department-wise delivery failure rates & totals
+        // Use d.short_code for short department names (e.g., CSAE, AGST, Biotech, Electrical)
         const [deptBreakdown] = await db.query(`
             SELECT 
                 COALESCE(s.department_id, 0) as department_id,
-                COALESCE(s.department_name, 'General / Admin') as department_name,
+                COALESCE(NULLIF(d.short_code, ''), d.name, s.department_name, 'General / Admin') as department_name,
                 COUNT(*) as total_sent,
                 SUM(CASE WHEN s.status IN ('SENT', 'DELIVERED') THEN 1 ELSE 0 END) as delivered,
                 SUM(CASE WHEN s.status = 'FAILED' THEN 1 ELSE 0 END) as failed,
@@ -353,24 +356,30 @@ export const getSmsAnalytics = async (req, res, next) => {
                     (SUM(CASE WHEN s.status IN ('FAILED', 'INVALID_NUMBER') THEN 1 ELSE 0 END) / COUNT(*)) * 100, 1
                 ) as failure_rate
             FROM sms_logs s
-            GROUP BY s.department_id, s.department_name
+            LEFT JOIN departments d ON s.department_id = d.id
+            WHERE LOWER(COALESCE(s.faculty_name, '')) NOT LIKE '%class teacher%'
+              AND s.recipient_phone != 'NONE'
+            GROUP BY s.department_id, d.short_code, d.name, s.department_name
             ORDER BY failed DESC, invalid_numbers DESC, total_sent DESC
         `);
 
-        // Faculty-wise failures hotspot
+        // Faculty-wise failures hotspot (Exclude 'Class Teacher' and 'NONE' placeholder)
         const [facultyFailures] = await db.query(`
             SELECT 
                 s.faculty_id,
                 COALESCE(s.faculty_name, 'Unknown Faculty') as faculty_name,
-                COALESCE(s.department_name, 'General') as department_name,
+                COALESCE(NULLIF(d.short_code, ''), d.name, s.department_name, 'General') as department_name,
                 s.recipient_phone,
                 COUNT(*) as failure_count,
                 SUM(CASE WHEN s.status = 'INVALID_NUMBER' THEN 1 ELSE 0 END) as invalid_count,
                 MAX(s.error_message) as latest_error,
                 MAX(s.created_at) as last_attempt
             FROM sms_logs s
+            LEFT JOIN departments d ON s.department_id = d.id
             WHERE s.status IN ('FAILED', 'INVALID_NUMBER')
-            GROUP BY s.faculty_id, s.faculty_name, s.department_name, s.recipient_phone
+              AND LOWER(COALESCE(s.faculty_name, '')) NOT LIKE '%class teacher%'
+              AND s.recipient_phone != 'NONE'
+            GROUP BY s.faculty_id, s.faculty_name, d.short_code, d.name, s.department_name, s.recipient_phone
             ORDER BY failure_count DESC
             LIMIT 15
         `);
@@ -383,6 +392,8 @@ export const getSmsAnalytics = async (req, res, next) => {
                 COUNT(*) as count
             FROM sms_logs
             WHERE status IN ('FAILED', 'INVALID_NUMBER')
+              AND LOWER(COALESCE(faculty_name, '')) NOT LIKE '%class teacher%'
+              AND recipient_phone != 'NONE'
             GROUP BY status, error_message
             ORDER BY count DESC
             LIMIT 10
@@ -397,6 +408,8 @@ export const getSmsAnalytics = async (req, res, next) => {
                 SUM(CASE WHEN status IN ('FAILED', 'INVALID_NUMBER') THEN 1 ELSE 0 END) as failed
             FROM sms_logs
             WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+              AND LOWER(COALESCE(faculty_name, '')) NOT LIKE '%class teacher%'
+              AND recipient_phone != 'NONE'
             GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
             ORDER BY log_date ASC
         `);
@@ -434,57 +447,73 @@ export const getSmsLogs = async (req, res, next) => {
             limit = 20
         } = req.query;
 
-        let query = 'SELECT * FROM sms_logs WHERE 1=1';
-        let countQuery = 'SELECT COUNT(*) as total FROM sms_logs WHERE 1=1';
+        let query = `
+            SELECT 
+                s.*,
+                COALESCE(NULLIF(d.short_code, ''), d.name, s.department_name, 'General') as department_short_name
+            FROM sms_logs s
+            LEFT JOIN departments d ON s.department_id = d.id
+            WHERE 1=1
+              AND LOWER(COALESCE(s.faculty_name, '')) NOT LIKE '%class teacher%'
+              AND s.recipient_phone != 'NONE'
+        `;
+        let countQuery = `
+            SELECT COUNT(*) as total 
+            FROM sms_logs s
+            LEFT JOIN departments d ON s.department_id = d.id
+            WHERE 1=1
+              AND LOWER(COALESCE(s.faculty_name, '')) NOT LIKE '%class teacher%'
+              AND s.recipient_phone != 'NONE'
+        `;
         const params = [];
         const countParams = [];
 
         if (status && status !== 'ALL') {
-            query += ' AND status = ?';
-            countQuery += ' AND status = ?';
+            query += ' AND s.status = ?';
+            countQuery += ' AND s.status = ?';
             params.push(status);
             countParams.push(status);
         }
 
         if (channel && channel !== 'ALL') {
-            query += ' AND channel = ?';
-            countQuery += ' AND channel = ?';
+            query += ' AND s.channel = ?';
+            countQuery += ' AND s.channel = ?';
             params.push(channel);
             countParams.push(channel);
         }
 
         if (department_id && department_id !== 'ALL') {
-            query += ' AND department_id = ?';
-            countQuery += ' AND department_id = ?';
+            query += ' AND s.department_id = ?';
+            countQuery += ' AND s.department_id = ?';
             params.push(department_id);
             countParams.push(department_id);
         }
 
         if (message_type && message_type !== 'ALL') {
-            query += ' AND message_type = ?';
-            countQuery += ' AND message_type = ?';
+            query += ' AND s.message_type = ?';
+            countQuery += ' AND s.message_type = ?';
             params.push(message_type);
             countParams.push(message_type);
         }
 
         if (search) {
             const searchTerm = `%${search}%`;
-            query += ' AND (recipient_phone LIKE ? OR faculty_name LIKE ? OR message_content LIKE ? OR department_name LIKE ?)';
-            countQuery += ' AND (recipient_phone LIKE ? OR faculty_name LIKE ? OR message_content LIKE ? OR department_name LIKE ?)';
-            params.push(searchTerm, searchTerm, searchTerm, searchTerm);
-            countParams.push(searchTerm, searchTerm, searchTerm, searchTerm);
+            query += ' AND (s.recipient_phone LIKE ? OR s.faculty_name LIKE ? OR s.message_content LIKE ? OR s.department_name LIKE ? OR d.short_code LIKE ?)';
+            countQuery += ' AND (s.recipient_phone LIKE ? OR s.faculty_name LIKE ? OR s.message_content LIKE ? OR s.department_name LIKE ? OR d.short_code LIKE ?)';
+            params.push(searchTerm, searchTerm, searchTerm, searchTerm, searchTerm);
+            countParams.push(searchTerm, searchTerm, searchTerm, searchTerm, searchTerm);
         }
 
         if (startDate) {
-            query += ' AND DATE(created_at) >= ?';
-            countQuery += ' AND DATE(created_at) >= ?';
+            query += ' AND DATE(s.created_at) >= ?';
+            countQuery += ' AND DATE(s.created_at) >= ?';
             params.push(startDate);
             countParams.push(startDate);
         }
 
         if (endDate) {
-            query += ' AND DATE(created_at) <= ?';
-            countQuery += ' AND DATE(created_at) <= ?';
+            query += ' AND DATE(s.created_at) <= ?';
+            countQuery += ' AND DATE(s.created_at) <= ?';
             params.push(endDate);
             countParams.push(endDate);
         }
@@ -493,7 +522,7 @@ export const getSmsLogs = async (req, res, next) => {
         const total = countResult[0]?.total || 0;
 
         const offset = (parseInt(page) - 1) * parseInt(limit);
-        query += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+        query += ' ORDER BY s.created_at DESC LIMIT ? OFFSET ?';
         params.push(parseInt(limit), parseInt(offset));
 
         const [logs] = await db.query(query, params);

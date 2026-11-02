@@ -18,7 +18,8 @@ import {
     toggleHiddenSlot,
     getGapAnalysis,
     cancelGeneration,
-    activateTimetableHistory
+    activateTimetableHistory,
+    deactivateTimetableHistory
 } from '../controllers/timetableController.js';
 import { protect, requireRole, departmentScope } from '../middlewares/authMiddleware.js';
 
@@ -46,5 +47,6 @@ router.patch('/:id/toggle-hidden', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'
 router.delete('/:id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), deleteTimetableSlot);
 router.post('/cancel', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), cancelGeneration);
 router.post('/activate/:batch_id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), activateTimetableHistory);
+router.post('/deactivate/:batch_id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), deactivateTimetableHistory);
 
 export default router;

@@ -43,6 +43,10 @@ This is a modern, responsive Timetable Management System (TTMS) built using the 
    DB_NAME=timetable_db
    JWT_SECRET=your_jwt_secret_here
    JWT_EXPIRES_IN=8h
+   
+   # Renflair SMS & WhatsApp Gateway (Optional / Server)
+   RENFLAIR_API_KEY=your_renflair_sms_api_key_here
+   RENFLAIR_WHATSAPP_API_KEY=your_renflair_whatsapp_api_key_here
    ```
 4. Start the backend server:
    ```bash
@@ -124,6 +128,88 @@ This is a modern, responsive Timetable Management System (TTMS) built using the 
   - **Audit Logs:** Complete audit trail tracking user logins, timetable modifications, and administrative actions.
 - **Leaves & Replacements:** Faculty can view their schedule and apply for leaves. HODs/Admins can effortlessly manage teacher replacements for absences.
 - **Fully Responsive UI:** Elegant, premium dark/light themes tailored to work beautifully on desktops, tablets, and smartphones.
+
+---
+
+## 📱 Renflair SMS & WhatsApp Gateway Guide (Configuration & Modifications)
+
+Yadi aapko **Renflair SMS ya WhatsApp API** me koi badlav (change/customization/provider switch) karna hai, toh ye guide follow karein:
+
+### 1. Server Environment Setup (`server/.env`)
+Server (Hostinger, VPS, cPanel, local) par `server/.env` file me ye environment variables configure hote hain:
+
+```env
+# ─── Renflair SMS & WhatsApp API Credentials ─────────────────────────
+# SMS API Key (Renflair Portal se generate ki gayi key)
+RENFLAIR_API_KEY=your_renflair_sms_api_key_here
+
+# WhatsApp API Key (Agar WhatsApp ke liye alag key mili ho)
+RENFLAIR_WHATSAPP_API_KEY=your_renflair_whatsapp_api_key_here
+```
+
+> **Important Notes:**
+> - Agar SMS aur WhatsApp dono ki key same hai, toh sirf `RENFLAIR_API_KEY` daalne se bhi dono channel chal jayenge (WhatsApp function automatic fallback me `RENFLAIR_API_KEY` le leta hai).
+> - Server par `.env` update karne ke baad backend process ko restart karna zaroori hai (e.g. `pm2 restart all` ya Hostinger Node.js panel me Restart click karein).
+
+---
+
+### 2. Code Level Changes (Kis file me aur kis line me kya change karna hai)
+
+Saara SMS aur WhatsApp API dispatch logic is central service file me likha hua hai:
+📍 **File Path:** [`server/services/NotificationService.js`](file:///c:/Users/hp/OneDrive/Desktop/projects/time_table_aksu/server/services/NotificationService.js)
+
+#### A. SMS API Customization:
+* **Function:** `sendRenflairSms` (Line 128 se shuru hota hai)
+* **API Key & Endpoint Lines:** **Line 254 – 259**
+  ```javascript
+  // Line 254: API Key read (.env priority, fallback to default)
+  const apiKey = process.env.RENFLAIR_API_KEY || 'b4f1e2a715373021061c412851881cf4';
+
+  // Line 255: Renflair SMS GET URL & Parameters (API, PHONE, OTP, TEXT, MSG)
+  const renflairUrl = `https://sms.renflair.in/V1.php?API=${encodeURIComponent(apiKey)}&PHONE=${encodeURIComponent(cleanPhone)}&OTP=${encodeURIComponent(messageText)}&TEXT=${encodeURIComponent(messageText)}&MSG=${encodeURIComponent(messageText)}`;
+
+  // Line 259: HTTP Dispatch (axios GET call)
+  const response = await axios.get(renflairUrl, { timeout: 10000 });
+  ```
+* **Kya change karna hoga?**
+  - Agar URL ya query parameters (`PHONE`, `TEXT`, `MSG`, etc.) badalna ho, toh **Line 255** me URL string change karein.
+  - Agar gateway GET ki jagah POST method mangta hai, toh **Line 259** par `axios.post(...)` lagayein.
+
+#### B. WhatsApp API Customization:
+* **Function:** `sendRenflairWhatsapp` (Line 313 se shuru hota hai)
+* **API Key & Endpoint Lines:** **Line 412 – 418**
+  ```javascript
+  // Line 412: WhatsApp API Key (.env priority, fallback to SMS key or default)
+  const apiKey = process.env.RENFLAIR_WHATSAPP_API_KEY || process.env.RENFLAIR_API_KEY || 'b4f1e2a715373021061c412851881cf4';
+
+  // Line 413-414: Renflair WhatsApp GET URL & Parameters (API, PHONE, OTP, TEXT, MSG, COUNTRY=91)
+  const encodedPayload = encodeURIComponent(messageOrOtp);
+  const waUrl = `https://whatsapp.renflair.in/V1.php?API=${encodeURIComponent(apiKey)}&PHONE=${encodeURIComponent(cleanPhone)}&OTP=${encodedPayload}&TEXT=${encodedPayload}&MSG=${encodedPayload}&COUNTRY=91`;
+
+  // Line 418: HTTP Dispatch (axios GET call)
+  const response = await axios.get(waUrl, { timeout: 10000 });
+  ```
+* **Kya change karna hoga?**
+  - Agar WhatsApp URL ya query parameters badalne hon, toh **Line 414** me edit karein.
+  - Country code change karna ho toh `COUNTRY=91` ko adjust karein.
+
+---
+
+### 3. API Consumers / Callers (Project me kahan-kahan use hoti hai)
+
+Agar aap `sendRenflairSms` aur `sendRenflairWhatsapp` functions ka signature wahi rakhte hain toh in caller files me koi badlav karne ki zaroorat nahi padti:
+
+1. **2FA / Login OTP Authentication:**
+   - 📁 [`server/controllers/authController.js`](file:///c:/Users/hp/OneDrive/Desktop/projects/time_table_aksu/server/controllers/authController.js) (Lines 293, 340)
+   - Method: `NotificationService.sendRenflairOtp(...)` & `NotificationService.sendRenflairWhatsappOtp(...)`
+2. **Admin Settings - Retry Failed Notifications:**
+   - 📁 [`server/controllers/settingsController.js`](file:///c:/Users/hp/OneDrive/Desktop/projects/time_table_aksu/server/controllers/settingsController.js) (Lines 534, 545)
+   - Method: `NotificationService.sendRenflairWhatsapp(...)` & `NotificationService.sendRenflairSms(...)`
+3. **Automated Cron Alerts (Daily Schedule & 10-Minute Pre-Class Alert):**
+   - 📁 [`server/services/NotificationService.js`](file:///c:/Users/hp/OneDrive/Desktop/projects/time_table_aksu/server/services/NotificationService.js) (Lines 551, 861, 896)
+   - Method: `sendRenflairSms(...)` & `sendRenflairWhatsapp(...)`
+
+---
 
 ## License
 MIT License

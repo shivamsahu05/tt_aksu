@@ -1258,6 +1258,10 @@ const TimetableManager = () => {
                 selectedSession={selectedSession}
                 selectedDepartment={selectedDepartment}
                 onViewHistory={(batchId) => setViewingHistoryBatch(batchId)}
+                onDeactivated={() => {
+                    setViewingHistoryBatch(null);
+                    fetchTimetable();
+                }}
             />
             <HiddenSlotsModal
                 show={showHiddenModal}

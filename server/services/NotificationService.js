@@ -126,6 +126,13 @@ export const logSmsRecord = async ({
 // 2. Renflair SMS Gateway Client & Dispatcher
 // ==========================================
 export const sendRenflairSms = async (mobile, messageText, meta = {}) => {
+    // 0. Skip placeholder 'Class Teacher' or dummy faculty entirely (do not dispatch, do not log error)
+    const facultyNameLower = (meta.faculty_name || '').toLowerCase().trim();
+    if (facultyNameLower.includes('class teacher') || meta.faculty_id === 1096 || mobile === 'NONE') {
+        console.log(`[Renflair SMS] Skipping dispatch and log: Placeholder Class Teacher / NONE.`);
+        return { success: false, status: 'SKIPPED', message: 'Class Teacher placeholder ignored' };
+    }
+
     const rawMobile = mobile ? String(mobile).trim() : '';
     const cleanPhone = rawMobile.replace(/\D/g, '').slice(-10);
 
@@ -251,13 +258,17 @@ export const sendRenflairSms = async (mobile, messageText, meta = {}) => {
     }
 
     // Dispatch via Renflair GET API
-    const apiKey = process.env.RENFLAIR_API_KEY || '8b93b6256d344b4f5e465a2d6fd5d381';
+    const apiKey = process.env.RENFLAIR_API_KEY || 'b4f1e2a715373021061c412851881cf4';
     const renflairUrl = `https://sms.renflair.in/V1.php?API=${encodeURIComponent(apiKey)}&PHONE=${encodeURIComponent(cleanPhone)}&OTP=${encodeURIComponent(messageText)}&TEXT=${encodeURIComponent(messageText)}&MSG=${encodeURIComponent(messageText)}`;
 
     try {
         console.log(`[Renflair SMS] Dispatching to ${cleanPhone}...`);
         const response = await axios.get(renflairUrl, { timeout: 10000 });
         console.log(`[Renflair SMS] Gateway response for ${cleanPhone}:`, response.data);
+
+        const isOk = response.data?.status !== 'FAILED' && response.data?.status !== 'FAILURE';
+        const finalStatus = isOk ? 'DELIVERED' : 'FAILED';
+        const errorMsg = isOk ? null : (response.data?.message || 'SMS delivery failed');
 
         await logSmsRecord({
             recipient_phone: cleanPhone,
@@ -270,11 +281,12 @@ export const sendRenflairSms = async (mobile, messageText, meta = {}) => {
             message_type: meta.message_type || 'PRE_CLASS_ALERT',
             channel: 'SMS',
             message_content: messageText,
-            status: 'DELIVERED',
+            status: finalStatus,
+            error_message: errorMsg,
             gateway_response: response.data
         });
 
-        return { success: true, status: 'DELIVERED', data: response.data };
+        return { success: isOk, status: finalStatus, message: errorMsg, data: response.data };
     } catch (apiErr) {
         console.error(`[Renflair SMS] Gateway dispatch error for ${cleanPhone}:`, apiErr.message);
         await logSmsRecord({
@@ -311,6 +323,13 @@ const sendSmsNotification = async (mobile, textContent, meta = {}) => {
 // 3. Renflair WhatsApp Gateway Client & Dispatcher
 // ==========================================
 export const sendRenflairWhatsapp = async (mobile, messageOrOtp, meta = {}) => {
+    // 0. Skip placeholder 'Class Teacher' or dummy faculty entirely (do not dispatch, do not log error)
+    const facultyNameLower = (meta.faculty_name || '').toLowerCase().trim();
+    if (facultyNameLower.includes('class teacher') || meta.faculty_id === 1096 || mobile === 'NONE') {
+        console.log(`[Renflair WhatsApp] Skipping dispatch and log: Placeholder Class Teacher / NONE.`);
+        return { success: false, status: 'SKIPPED', message: 'Class Teacher placeholder ignored' };
+    }
+
     const rawMobile = mobile ? String(mobile).trim() : '';
     const cleanPhone = rawMobile.replace(/\D/g, '').slice(-10);
 
@@ -409,7 +428,7 @@ export const sendRenflairWhatsapp = async (mobile, messageOrOtp, meta = {}) => {
     }
 
     // Dispatch via Renflair WhatsApp GET API
-    const apiKey = process.env.RENFLAIR_WHATSAPP_API_KEY || process.env.RENFLAIR_API_KEY || '8b93b6256d344b4f5e465a2d6fd5d381';
+    const apiKey = process.env.RENFLAIR_WHATSAPP_API_KEY || process.env.RENFLAIR_API_KEY || 'b4f1e2a715373021061c412851881cf4';
     const encodedPayload = encodeURIComponent(messageOrOtp);
     const waUrl = `https://whatsapp.renflair.in/V1.php?API=${encodeURIComponent(apiKey)}&PHONE=${encodeURIComponent(cleanPhone)}&OTP=${encodedPayload}&TEXT=${encodedPayload}&MSG=${encodedPayload}&COUNTRY=91`;
 
@@ -417,6 +436,10 @@ export const sendRenflairWhatsapp = async (mobile, messageOrOtp, meta = {}) => {
         console.log(`[Renflair WhatsApp] Dispatching to ${cleanPhone}...`);
         const response = await axios.get(waUrl, { timeout: 10000 });
         console.log(`[Renflair WhatsApp] Gateway response for ${cleanPhone}:`, response.data);
+
+        const isOk = response.data?.status !== 'FAILED' && response.data?.status !== 'FAILURE';
+        const finalStatus = isOk ? 'DELIVERED' : 'FAILED';
+        const errorMsg = isOk ? null : (response.data?.message || 'WhatsApp delivery failed');
 
         await logSmsRecord({
             recipient_phone: cleanPhone,
@@ -429,11 +452,12 @@ export const sendRenflairWhatsapp = async (mobile, messageOrOtp, meta = {}) => {
             message_type: msgType,
             channel: 'WHATSAPP',
             message_content: messageOrOtp,
-            status: 'DELIVERED',
+            status: finalStatus,
+            error_message: errorMsg,
             gateway_response: response.data
         });
 
-        return { success: true, status: 'DELIVERED', data: response.data };
+        return { success: isOk, status: finalStatus, message: errorMsg, data: response.data };
     } catch (apiErr) {
         console.error(`[Renflair WhatsApp] Gateway dispatch error for ${cleanPhone}:`, apiErr.message);
         await logSmsRecord({
@@ -513,6 +537,9 @@ export const sendDailyTimetableNotifications = async () => {
         // Group classes by teacher
         const teacherSchedules = {};
         classesToday.forEach(cls => {
+            // Skip the 'Class Teacher' placeholder — not a real faculty member
+            if (!cls.full_name || cls.full_name.trim().toLowerCase() === 'class teacher') return;
+
             if (!teacherSchedules[cls.teacher_id]) {
                 teacherSchedules[cls.teacher_id] = {
                     full_name: cls.full_name,
@@ -697,14 +724,20 @@ export const checkAndSendUpcomingClassAlerts = async (forceTestTime = null) => {
 
         // ── 4. Process Each Class Slot ─────────────────────────────────────
         for (const slot of slots) {
-            // A. Check department holiday
+            // A. Skip the 'Class Teacher' placeholder — not a real faculty member
+            if (!slot.teacher_name || slot.teacher_name.trim().toLowerCase() === 'class teacher') {
+                console.log(`[Pre-Class Alert] Slot #${slot.timetable_id} skipped: 'Class Teacher' placeholder is not a real faculty member.`);
+                continue;
+            }
+
+            // B. Check department holiday
             if (holidayDeptIds.has(slot.class_dept_id) || holidayDeptIds.has(slot.teacher_dept_id)) {
                 stats.skippedHolidays++;
                 console.log(`[Pre-Class Alert] Slot #${slot.timetable_id} skipped: Department is on holiday.`);
                 continue;
             }
 
-            // B. Check Substitution / Engaged Classes
+            // C. Check Substitution / Engaged Classes
             const [replacements] = await db.query(`
                 SELECT r.*,
                        sub_t.full_name as sub_name,
@@ -767,9 +800,15 @@ export const checkAndSendUpcomingClassAlerts = async (forceTestTime = null) => {
                 messageType = 'PRE_CLASS_ALERT';
             }
 
+            // Skip placeholder Class Teacher or recipient with no mobile
+            const cleanRecipient = (recipientName || '').trim();
+            if (cleanRecipient.toLowerCase().includes('class teacher') || recipientFacultyId === 1096 || !recipientMobile || recipientMobile === 'NONE') {
+                console.log(`[Pre-Class Alert] Slot #${slot.timetable_id} skipped: Recipient "${cleanRecipient}" is a Class Teacher placeholder or has no phone.`);
+                continue;
+            }
+
             // ── Formulate Alert Content ──────────────────────────────────
             // Faculty greeting: use teacher's registered name directly as requested
-            const cleanRecipient = (recipientName || '').trim();
             const greetingName = cleanRecipient;
             const cleanAbsentTeacher = (absentTeacherName || 'Faculty').trim();
 

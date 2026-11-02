@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
@@ -20,12 +20,20 @@ const Holidays = () => {
     const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
     const [filterDepartment, setFilterDepartment] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
-    
+
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [isEditMode, setIsEditMode] = useState(false);
     const [page, setPage] = useState(1);
+
+    // Bulk upload state
+    const [bulkModalOpen, setBulkModalOpen] = useState(false);
+    const [bulkFile, setBulkFile] = useState(null);
+    const [bulkDeptScope, setBulkDeptScope] = useState('');
+    const [bulkUploading, setBulkUploading] = useState(false);
+    const [bulkResult, setBulkResult] = useState(null);
+    const fileInputRef = useRef(null);
 
     const [formData, setFormData] = useState({
         id: '',
@@ -59,7 +67,7 @@ const Holidays = () => {
                 api.get('/sessions')
             ]);
             setDepartments(deptRes.data.data || deptRes.data || []);
-            
+
             const fetchedSessions = sessionRes.data.data || sessionRes.data || [];
             setSessions(fetchedSessions);
             const activeSession = fetchedSessions.find(s => s.is_active);
@@ -202,6 +210,89 @@ const Holidays = () => {
         }
     };
 
+    // ── Bulk Upload Handlers ───────────────────────────────────────────────
+    const handleDownloadTemplate = async () => {
+        try {
+            const res = await api.get('/holidays/download-template', {
+                responseType: 'blob'
+            });
+            const url = URL.createObjectURL(new Blob([res.data], { type: 'text/csv' }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'holidays_bulk_template.csv';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            toast.success('Template downloaded! Fill it and upload.');
+        } catch (err) {
+            toast.error('Failed to download template');
+        }
+    };
+
+    const handleOpenBulkModal = () => {
+        setBulkFile(null);
+        setBulkDeptScope('');
+        setBulkResult(null);
+        setBulkModalOpen(true);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+    };
+
+    const handleBulkFileChange = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const ext = file.name.split('.').pop().toLowerCase();
+        if (!['csv', 'xlsx', 'xls'].includes(ext)) {
+            toast.error('Only CSV or Excel (.xlsx/.xls) files are allowed!');
+            e.target.value = '';
+            return;
+        }
+        setBulkFile(file);
+        setBulkResult(null);
+    };
+
+    const handleBulkUpload = async () => {
+        if (!bulkFile) return toast.warning('Please select a file to upload.');
+        if (!selectedSession) return toast.warning('Please select an academic session first.');
+
+        const confirm = await Swal.fire({
+            title: 'Confirm Bulk Upload?',
+            html: `<p style="color:#374151;font-size:14px;">This will import holidays from <strong>${bulkFile.name}</strong> for the selected session and year.<br/>Duplicate entries will be automatically skipped.</p>`,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonColor: '#4f46e5',
+            cancelButtonColor: '#6b7280',
+            confirmButtonText: 'Yes, Upload!',
+        });
+        if (!confirm.isConfirmed) return;
+
+        setBulkUploading(true);
+        setBulkResult(null);
+        try {
+            const formPayload = new FormData();
+            formPayload.append('file', bulkFile);
+            formPayload.append('session_id', selectedSession);
+            if (selectedYear) formPayload.append('year', selectedYear);
+            if (!isDepartmentAdmin && bulkDeptScope) formPayload.append('department_id', bulkDeptScope);
+
+            const res = await api.post('/holidays/bulk-upload', formPayload, {
+                headers: { 'Content-Type': 'multipart/form-data' }
+            });
+
+            if (res.data.success) {
+                setBulkResult(res.data.data);
+                toast.success(res.data.message);
+                fetchHolidays();
+                if (fileInputRef.current) fileInputRef.current.value = '';
+                setBulkFile(null);
+            }
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Bulk upload failed.');
+        } finally {
+            setBulkUploading(false);
+        }
+    };
+
     // Derived Statistics
     const today = new Date().toISOString().split('T')[0];
     const totalCount = holidays.length;
@@ -241,11 +332,11 @@ const Holidays = () => {
 
                 return (
                     <div className="d-flex align-items-center gap-2">
-                        <div 
+                        <div
                             className="d-flex flex-column align-items-center justify-content-center rounded-3 px-2 py-1"
-                            style={{ 
-                                minWidth: '54px', 
-                                background: isPast ? 'var(--app-surface-2, #f3f4f6)' : 'rgba(99, 102, 241, 0.1)', 
+                            style={{
+                                minWidth: '54px',
+                                background: isPast ? 'var(--app-surface-2, #f3f4f6)' : 'rgba(99, 102, 241, 0.1)',
                                 border: '1px solid ' + (isPast ? '#e5e7eb' : 'rgba(99, 102, 241, 0.25)')
                             }}
                         >
@@ -418,6 +509,47 @@ const Holidays = () => {
                 </div>
             </div>
 
+            {/* ── Bulk Upload Banner ── */}
+            <div className="card border-0 shadow-sm rounded-4 mb-4 overflow-hidden" style={{ background: 'linear-gradient(135deg, #f0f4ff 0%, #e8f4fd 100%)', border: '1px solid rgba(99,102,241,0.15)' }}>
+                <div className="card-body p-3">
+                    <div className="d-flex flex-column flex-sm-row align-items-start align-items-sm-center gap-3 justify-content-between">
+                        <div className="d-flex align-items-center gap-3">
+                            <div className="rounded-3 d-flex align-items-center justify-content-center bg-primary text-white" style={{ width: '44px', height: '44px', flexShrink: 0 }}>
+                                <i className="bi bi-cloud-upload-fill fs-5"></i>
+                            </div>
+                            <div>
+                                <div className="fw-bold text-dark" style={{ fontSize: '14px' }}>Bulk Upload Holidays</div>
+                                <div className="text-muted" style={{ fontSize: '12px' }}>
+                                    Download the CSV template, fill in holiday details year-wise, and upload in one go.
+                                </div>
+                            </div>
+                        </div>
+                        <div className="d-flex gap-2 flex-shrink-0">
+                            <button
+                                className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2"
+                                onClick={handleDownloadTemplate}
+                                title="Download CSV Template"
+                                style={{ borderRadius: '8px', fontWeight: 600, whiteSpace: 'nowrap' }}
+                            >
+                                <i className="bi bi-download"></i>
+                                <span className="d-none d-sm-inline">Download Template</span>
+                                <span className="d-sm-none">Template</span>
+                            </button>
+                            <button
+                                className="btn btn-primary btn-sm d-flex align-items-center gap-2"
+                                onClick={handleOpenBulkModal}
+                                title="Bulk Upload Holidays"
+                                style={{ borderRadius: '8px', fontWeight: 600, whiteSpace: 'nowrap' }}
+                            >
+                                <i className="bi bi-upload"></i>
+                                <span className="d-none d-sm-inline">Bulk Upload</span>
+                                <span className="d-sm-none">Upload</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             {/* Filters Bar */}
             <div className="card border-0 shadow-sm rounded-4 mb-4 bg-white">
                 <div className="card-body p-3">
@@ -479,8 +611,8 @@ const Holidays = () => {
                                     <i className="bi bi-search"></i>
                                 </button>
                                 {searchQuery && (
-                                    <button 
-                                        className="btn btn-outline-danger" 
+                                    <button
+                                        className="btn btn-outline-danger"
                                         type="button"
                                         onClick={() => { setSearchQuery(''); fetchHolidays(); }}
                                     >
@@ -507,7 +639,7 @@ const Holidays = () => {
                 />
             </div>
 
-            {/* Form Modal */}
+            {/* Add / Edit Form Modal */}
             <FormModal
                 show={modalOpen}
                 onClose={() => setModalOpen(false)}
@@ -606,6 +738,175 @@ const Holidays = () => {
                     ></textarea>
                 </div>
             </FormModal>
+
+            {/* ── Bulk Upload Modal ── */}
+            {bulkModalOpen && (
+                <div className="modal d-block" style={{ background: 'rgba(0,0,0,0.5)', zIndex: 1055 }} onClick={(e) => { if (e.target === e.currentTarget) setBulkModalOpen(false); }}>
+                    <div className="modal-dialog modal-lg modal-dialog-centered">
+                        <div className="modal-content border-0 shadow-lg rounded-4">
+                            {/* Header */}
+                            <div className="modal-header border-0 pb-0" style={{ background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)', borderRadius: '16px 16px 0 0' }}>
+                                <div className="d-flex align-items-center gap-3 py-2">
+                                    <div className="rounded-circle d-flex align-items-center justify-content-center bg-white bg-opacity-25" style={{ width: '40px', height: '40px' }}>
+                                        <i className="bi bi-cloud-upload-fill text-white fs-5"></i>
+                                    </div>
+                                    <div>
+                                        <h5 className="modal-title text-white fw-bold mb-0">Bulk Upload Holidays</h5>
+                                        <div className="text-white opacity-75" style={{ fontSize: '12px' }}>Upload CSV or Excel file with holiday data</div>
+                                    </div>
+                                </div>
+                                <button type="button" className="btn-close btn-close-white ms-auto" onClick={() => setBulkModalOpen(false)}></button>
+                            </div>
+
+                            <div className="modal-body p-4">
+                                {/* Step 1 - Template */}
+                                <div className="mb-4 p-3 rounded-3" style={{ background: '#f0fdf4', border: '1px solid #bbf7d0' }}>
+                                    <div className="d-flex align-items-start gap-3">
+                                        <div className="rounded-circle bg-success text-white d-flex align-items-center justify-content-center fw-bold" style={{ width: '28px', height: '28px', flexShrink: 0, fontSize: '13px' }}>1</div>
+                                        <div className="flex-grow-1">
+                                            <div className="fw-semibold text-success-emphasis mb-1">Download & Fill Template</div>
+                                            <div className="text-muted small mb-2">
+                                                Use our pre-formatted CSV template. Columns: <code>name</code>, <code>holiday_date</code> (YYYY-MM-DD), <code>department_scope</code>, <code>description</code>
+                                            </div>
+                                            <button className="btn btn-success btn-sm d-inline-flex align-items-center gap-2" onClick={handleDownloadTemplate} style={{ borderRadius: '8px', fontWeight: 600 }}>
+                                                <i className="bi bi-download"></i> Download CSV Template
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Step 2 - Configure scope */}
+                                <div className="row g-3 mb-4">
+                                    <div className="col-12 col-md-6">
+                                        <label className="form-label fw-semibold small">Academic Session <span className="text-danger">*</span></label>
+                                        <select className="form-select form-select-sm" value={selectedSession} onChange={(e) => setSelectedSession(e.target.value)}>
+                                            {sessions.map(s => (
+                                                <option key={s.id} value={s.id}>{s.name} {s.is_active ? '(Active)' : ''}</option>
+                                            ))}
+                                        </select>
+                                        <div className="form-text">Holidays will be linked to this session.</div>
+                                    </div>
+                                    <div className="col-12 col-md-3">
+                                        <label className="form-label fw-semibold small">Year Filter (Optional)</label>
+                                        <select className="form-select form-select-sm" value={selectedYear} onChange={(e) => setSelectedYear(e.target.value)}>
+                                            <option value="">All Years</option>
+                                            {yearOptions.map(yr => <option key={yr} value={yr}>{yr}</option>)}
+                                        </select>
+                                        <div className="form-text">Only rows matching this year will be imported.</div>
+                                    </div>
+                                    {!isDepartmentAdmin && (
+                                        <div className="col-12 col-md-3">
+                                            <label className="form-label fw-semibold small">Department Scope</label>
+                                            <select className="form-select form-select-sm" value={bulkDeptScope} onChange={(e) => setBulkDeptScope(e.target.value)}>
+                                                <option value="">University-wide</option>
+                                                {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                                            </select>
+                                            <div className="form-text">Applies to all uploaded rows.</div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Step 3 - Upload file */}
+                                <div className="mb-4">
+                                    <label className="form-label fw-semibold small">Step 2: Select File to Upload <span className="text-danger">*</span></label>
+                                    <div
+                                        className="border rounded-3 p-4 text-center position-relative"
+                                        style={{
+                                            borderStyle: 'dashed !important',
+                                            borderColor: bulkFile ? '#4f46e5' : '#d1d5db',
+                                            background: bulkFile ? 'rgba(79,70,229,0.04)' : '#fafafa',
+                                            cursor: 'pointer',
+                                            borderWidth: '2px',
+                                            borderStyle: 'dashed'
+                                        }}
+                                        onClick={() => fileInputRef.current?.click()}
+                                    >
+                                        {bulkFile ? (
+                                            <div className="d-flex align-items-center justify-content-center gap-3">
+                                                <i className="bi bi-file-earmark-spreadsheet-fill text-success fs-3"></i>
+                                                <div className="text-start">
+                                                    <div className="fw-semibold text-dark">{bulkFile.name}</div>
+                                                    <div className="text-muted small">{(bulkFile.size / 1024).toFixed(1)} KB</div>
+                                                </div>
+                                                <button className="btn btn-sm btn-outline-danger ms-2" onClick={(e) => { e.stopPropagation(); setBulkFile(null); if (fileInputRef.current) fileInputRef.current.value = ''; }}>
+                                                    <i className="bi bi-x"></i>
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <>
+                                                <i className="bi bi-cloud-arrow-up text-primary fs-1 mb-2 d-block"></i>
+                                                <div className="fw-semibold text-dark mb-1">Click to select or drag & drop</div>
+                                                <div className="text-muted small">Supports: CSV, XLSX, XLS (max 5 MB)</div>
+                                            </>
+                                        )}
+                                        <input
+                                            ref={fileInputRef}
+                                            type="file"
+                                            accept=".csv,.xlsx,.xls"
+                                            onChange={handleBulkFileChange}
+                                            className="position-absolute top-0 start-0 w-100 h-100 opacity-0"
+                                            style={{ cursor: 'pointer' }}
+                                        />
+                                    </div>
+                                </div>
+
+                                {/* Result Summary */}
+                                {bulkResult && (
+                                    <div className="mb-3 p-3 rounded-3" style={{ background: bulkResult.inserted > 0 ? '#f0fdf4' : '#fff7ed', border: `1px solid ${bulkResult.inserted > 0 ? '#bbf7d0' : '#fed7aa'}` }}>
+                                        <div className="fw-bold mb-2" style={{ color: bulkResult.inserted > 0 ? '#166534' : '#9a3412' }}>
+                                            <i className={`bi bi-${bulkResult.inserted > 0 ? 'check-circle-fill' : 'exclamation-circle-fill'} me-2`}></i>
+                                            Upload Result
+                                        </div>
+                                        <div className="d-flex gap-4 mb-2">
+                                            <div className="text-center">
+                                                <div className="fs-4 fw-bold text-success">{bulkResult.inserted}</div>
+                                                <div className="small text-muted">Added</div>
+                                            </div>
+                                            <div className="text-center">
+                                                <div className="fs-4 fw-bold text-warning">{bulkResult.skipped}</div>
+                                                <div className="small text-muted">Skipped</div>
+                                            </div>
+                                        </div>
+                                        {bulkResult.errors?.length > 0 && (
+                                            <details className="mt-2">
+                                                <summary className="small fw-semibold text-muted" style={{ cursor: 'pointer' }}>
+                                                    View skipped details ({bulkResult.errors.length})
+                                                </summary>
+                                                <div className="mt-2 small" style={{ maxHeight: '120px', overflowY: 'auto' }}>
+                                                    {bulkResult.errors.map((e, i) => (
+                                                        <div key={i} className="text-danger py-1 border-bottom">
+                                                            <strong>{e.row}</strong>: {e.reason}
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </details>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Footer */}
+                            <div className="modal-footer border-0 pt-0 px-4 pb-4">
+                                <button className="btn btn-light" onClick={() => setBulkModalOpen(false)} style={{ borderRadius: '8px' }}>
+                                    Close
+                                </button>
+                                <button
+                                    className="btn btn-primary d-flex align-items-center gap-2"
+                                    onClick={handleBulkUpload}
+                                    disabled={!bulkFile || bulkUploading}
+                                    style={{ borderRadius: '8px', fontWeight: 600 }}
+                                >
+                                    {bulkUploading ? (
+                                        <><span className="spinner-border spinner-border-sm"></span> Uploading...</>
+                                    ) : (
+                                        <><i className="bi bi-cloud-upload"></i> Upload Holidays</>
+                                    )}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };
