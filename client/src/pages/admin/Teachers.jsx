@@ -12,6 +12,85 @@ import { useAuth } from '../../context/AuthContext';
 import Swal from 'sweetalert2';
 import { exportToExcel } from '../../utils/exportToExcel';
 
+const DEPARTMENT_EXPERTISE_SUGGESTIONS = {
+    cs: [
+        'Networking', 'Linux', 'Data Structures', 'Database Systems (DBMS)',
+        'Machine Learning', 'Artificial Intelligence', 'Cyber Security',
+        'Cloud Computing', 'Web Development', 'Operating Systems',
+        'Python Programming', 'Java Programming', 'IoT', 'Computer Networks'
+    ],
+    agri: [
+        'Agronomy', 'Soil Science', 'Genetics & Plant Breeding',
+        'Horticulture', 'Plant Pathology', 'Agricultural Entomology',
+        'Agricultural Economics', 'Seed Science & Technology',
+        'Crop Physiology', 'Organic Farming', 'Agricultural Microbiology'
+    ],
+    biotech: [
+        'Molecular Biology', 'Genetic Engineering', 'Microbiology',
+        'Bioinformatics', 'Immunology', 'Biochemistry',
+        'Plant Tissue Culture', 'Bioprocess Engineering', 'Cell Biology'
+    ],
+    electrical: [
+        'Power Systems', 'Control Systems', 'Electrical Machines',
+        'Power Electronics', 'Circuit Theory', 'Renewable Energy',
+        'Signal Processing', 'Microcontrollers', 'Smart Grid', 'VLSI Design'
+    ],
+    mechanical: [
+        'Thermodynamics', 'Fluid Mechanics', 'CAD/CAM', 'Manufacturing Technology',
+        'Heat Transfer', 'Automobile Engineering', 'Robotics & Automation',
+        'Strength of Materials', 'Industrial Engineering'
+    ],
+    civil: [
+        'Structural Engineering', 'Geotechnical Engineering', 'Surveying',
+        'Concrete Technology', 'Environmental Engineering', 'Hydraulics', 'Transportation'
+    ],
+    management: [
+        'Marketing Management', 'Financial Accounting', 'Human Resource Management',
+        'Business Analytics', 'Operations Research', 'Supply Chain Management'
+    ],
+    pharmacy: [
+        'Pharmaceutics', 'Pharmacology', 'Pharmaceutical Chemistry',
+        'Pharmacognosy', 'Clinical Pharmacy', 'Quality Assurance'
+    ],
+    general: [
+        'Applied Mathematics', 'Engineering Physics', 'Engineering Chemistry',
+        'Professional Communication', 'Environmental Studies', 'Research Methodology'
+    ]
+};
+
+const getDepartmentSuggestions = (deptId, depts) => {
+    if (!deptId || !depts || depts.length === 0) return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.general, name: 'General' };
+    const dept = depts.find(d => d.id?.toString() === deptId?.toString());
+    if (!dept) return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.general, name: 'General' };
+
+    const text = `${dept.name || ''} ${dept.short_code || ''}`.toLowerCase();
+    if (text.includes('comput') || text.includes('csae') || text.includes('it') || text.includes('software')) {
+        return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.cs, name: dept.short_code || dept.name };
+    }
+    if (text.includes('agri') || text.includes('agst') || text.includes('crop') || text.includes('farm')) {
+        return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.agri, name: dept.short_code || dept.name };
+    }
+    if (text.includes('bio') || text.includes('life')) {
+        return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.biotech, name: dept.short_code || dept.name };
+    }
+    if (text.includes('elect') || text.includes('eee') || text.includes('ece')) {
+        return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.electrical, name: dept.short_code || dept.name };
+    }
+    if (text.includes('mech') || text.includes('auto')) {
+        return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.mechanical, name: dept.short_code || dept.name };
+    }
+    if (text.includes('civil') || text.includes('struct')) {
+        return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.civil, name: dept.short_code || dept.name };
+    }
+    if (text.includes('manage') || text.includes('mba') || text.includes('bba') || text.includes('comm')) {
+        return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.management, name: dept.short_code || dept.name };
+    }
+    if (text.includes('pharm') || text.includes('med')) {
+        return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.pharmacy, name: dept.short_code || dept.name };
+    }
+    return { list: DEPARTMENT_EXPERTISE_SUGGESTIONS.general, name: dept.short_code || dept.name };
+};
+
 const Teachers = () => {
     const { user } = useAuth();
     const isDeptAdmin = user?.role === 'DEPARTMENT_ADMIN';
@@ -19,6 +98,10 @@ const Teachers = () => {
     const [departments, setDepartments] = useState([]);
     const [loading, setLoading] = useState(true);
     const [teacherStats, setTeacherStats] = useState({ total_university: 0, primary_count: 0, secondary_count: 0, active_count: 0, inactive_count: 0 });
+
+    // Multi-Expertise state
+    const [expertiseTags, setExpertiseTags] = useState([]);
+    const [tagInput, setTagInput] = useState('');
 
     // Filters
     const [searchTerm, setSearchTerm] = useState('');
@@ -47,6 +130,8 @@ const Teachers = () => {
 
     const { register, handleSubmit, reset, setValue, watch, formState: { errors, isSubmitting } } = useForm();
     const primaryDeptId = watch('department_id');
+    const activeDeptId = primaryDeptId || (isDeptAdmin ? user?.department_id : (departments.length > 0 ? departments[0].id : null));
+    const currentDeptInfo = getDepartmentSuggestions(activeDeptId, departments);
 
     const fetchDepartments = async () => {
         try {
@@ -159,6 +244,8 @@ const Teachers = () => {
 
     const openAddModal = () => {
         setEditItem(null);
+        setExpertiseTags([]);
+        setTagInput('');
         reset({
             department_id: isDeptAdmin ? user.department_id : '',
             secondary_departments: [],
@@ -183,6 +270,13 @@ const Teachers = () => {
             if (!Array.isArray(secondary)) secondary = [];
         }
 
+        let initialTags = [];
+        if (teacher.expertise) {
+            initialTags = teacher.expertise.split(',').map(s => s.trim()).filter(Boolean);
+        }
+        setExpertiseTags(initialTags);
+        setTagInput('');
+
         reset({
             department_id: teacher.department_id,
             secondary_departments: secondary.map(id => id.toString()),
@@ -198,20 +292,71 @@ const Teachers = () => {
         setShowModal(true);
     };
 
+    const addExpertiseTag = (val) => {
+        const trimmed = (val || '').trim();
+        if (!trimmed) return;
+        const parts = trimmed.split(',').map(s => s.trim()).filter(Boolean);
+        setExpertiseTags(prev => {
+            const next = [...prev];
+            parts.forEach(p => {
+                if (!next.some(item => item.toLowerCase() === p.toLowerCase())) {
+                    next.push(p);
+                }
+            });
+            setValue('expertise', next.join(', '));
+            return next;
+        });
+        setTagInput('');
+    };
+
+    const removeExpertiseTag = (tagToRemove) => {
+        setExpertiseTags(prev => {
+            const next = prev.filter(t => t.toLowerCase() !== tagToRemove.toLowerCase());
+            setValue('expertise', next.join(', '));
+            return next;
+        });
+    };
+
+    const toggleSuggestionTag = (tag) => {
+        if (expertiseTags.some(t => t.toLowerCase() === tag.toLowerCase())) {
+            removeExpertiseTag(tag);
+        } else {
+            addExpertiseTag(tag);
+        }
+    };
+
+    const handleTagKeyDown = (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (tagInput.trim()) {
+                addExpertiseTag(tagInput);
+            }
+        } else if (e.key === ',') {
+            e.preventDefault();
+            if (tagInput.trim()) {
+                addExpertiseTag(tagInput);
+            }
+        }
+    };
+
     const openViewModal = (teacher) => {
         setViewItem(teacher);
         setShowViewModal(true);
     };
 
     const handleDownloadTemplate = () => {
-        const csvContent = "data:text/csv;charset=utf-8,Name,Employee ID,Department,Designation,Expertise,Mobile,Short Name\nExample Name,EMP001,Computer Science,Professor,Networking,9876543210,EX";
-        const encodedUri = encodeURI(csvContent);
+        const headers = "Name,Employee ID,Department,Designation,Expertise,Mobile,Short Name";
+        const exampleRow = 'Example Name,EMP001,Computer Science,Professor,"Networking, Linux",9876543210,EX';
+        const csvContent = `${headers}\n${exampleRow}\n`;
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
-        link.setAttribute("href", encodedUri);
+        link.setAttribute("href", url);
         link.setAttribute("download", "teacher_upload_template.csv");
         document.body.appendChild(link);
         link.click();
-        link.remove();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
     };
 
     const handleBulkUpload = async (e) => {
@@ -305,6 +450,7 @@ const Teachers = () => {
                         }
                     },
                     { header: 'Designation', key: 'designation' },
+                    { header: 'Expertise', key: 'expertise' },
                     { header: 'Mobile', key: 'mobile' },
                     { header: 'Email', key: 'email' },
                     { header: 'Status', key: row => row.is_active ? 'Active' : 'Inactive' },
@@ -335,7 +481,8 @@ const Teachers = () => {
             formData.append('full_name', data.full_name);
             formData.append('short_name', data.short_name);
             if (data.designation) formData.append('designation', data.designation);
-            if (data.expertise) formData.append('expertise', data.expertise);
+            const finalExpertise = expertiseTags.length > 0 ? expertiseTags.join(', ') : (data.expertise || null);
+            if (finalExpertise) formData.append('expertise', finalExpertise);
             if (data.email) formData.append('email', data.email);
             if (data.mobile) formData.append('mobile', data.mobile);
             if (data.employee_code) formData.append('employee_code', data.employee_code);
@@ -616,6 +763,20 @@ const Teachers = () => {
                             <td>
                                 <div className="fw-bold text-dark">{teacher.full_name} <span className="badge bg-light text-secondary border ms-1">{teacher.short_name}</span></div>
                                 <div className="small text-muted">{teacher.designation || 'Faculty'} {teacher.employee_code && `| Emp: ${teacher.employee_code}`}</div>
+                                {teacher.expertise && (
+                                    <div className="mt-1 d-flex flex-wrap gap-1">
+                                        {teacher.expertise.split(',').slice(0, 3).map((exp, idx) => (
+                                            <span key={idx} className="badge bg-light text-dark border px-2 py-0" style={{ fontSize: '0.68rem' }}>
+                                                {exp.trim()}
+                                            </span>
+                                        ))}
+                                        {teacher.expertise.split(',').length > 3 && (
+                                            <span className="badge bg-light text-muted border px-1 py-0" style={{ fontSize: '0.65rem' }}>
+                                                +{teacher.expertise.split(',').length - 3} more
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
                             </td>
                             <td>
                                 <div className="fw-medium text-dark" title={teacher.department_name}>{teacher.department_code || teacher.department_name}</div>
@@ -687,7 +848,7 @@ const Teachers = () => {
                     <div className="row">
                         <div className="col-md-6 mb-3">
                             <label className="form-label fw-semibold small">Secondary Departments</label>
-                            <div style={{ maxHeight: '190px', overflowY: 'auto', border: '1px solid var(--app-border)', borderRadius: 'var(--radius-md)', padding: '10px' }} className="bg-white">
+                            <div style={{ maxHeight: '185px', overflowY: 'auto', border: '1px solid var(--app-border)', borderRadius: 'var(--radius-md)', padding: '10px' }} className="bg-white">
                                 {departments.filter(dept => dept.id.toString() !== primaryDeptId?.toString()).map(dept => (
                                     <div key={dept.id} className="form-check mb-1">
                                         <input
@@ -704,19 +865,9 @@ const Teachers = () => {
                                 ))}
                             </div>
                             <div className="form-text small mt-1">Select other departments where this teacher teaches.</div>
-                            
-                            <div className="mt-3">
-                                <label className="form-label fw-semibold small">Expertise</label>
-                                <input
-                                    type="text"
-                                    className="form-control"
-                                    placeholder="e.g., Computer Networks, Database Systems"
-                                    {...register('expertise')}
-                                />
-                            </div>
                         </div>
                         <div className="col-md-6">
-                            <div className="mb-3">
+                            <div className="mb-2">
                                 <label className="form-label fw-semibold small">Designation</label>
                                 <input
                                     type="text"
@@ -725,7 +876,7 @@ const Teachers = () => {
                                     {...register('designation')}
                                 />
                             </div>
-                            <div className="mb-3">
+                            <div className="mb-2">
                                 <label className="form-label fw-semibold small">Employee Code <span className="text-danger">*</span></label>
                                 <input
                                     type="text"
@@ -735,7 +886,7 @@ const Teachers = () => {
                                 />
                                 {errors.employee_code && <div className="invalid-feedback">{errors.employee_code.message}</div>}
                             </div>
-                            <div className="mb-3">
+                            <div className="mb-2">
                                 <label className="form-label fw-semibold small">Mobile Number</label>
                                 <input
                                     type="text"
@@ -743,6 +894,108 @@ const Teachers = () => {
                                     placeholder="e.g., +1234567890"
                                     {...register('mobile')}
                                 />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Dedicated Full-Width Multi-Expertise & Department Suggestions Row */}
+                    <div className="row mb-3">
+                        <div className="col-12">
+                            <div className="p-3 bg-light bg-opacity-75 border rounded-3">
+                                <div className="d-flex justify-content-between align-items-center mb-2">
+                                    <label className="form-label fw-semibold small mb-0 text-dark">
+                                        <i className="bi bi-mortarboard text-primary me-1"></i>
+                                        Area of Expertise / Specialization (Multiple Allowed)
+                                    </label>
+                                    <span className="badge bg-white text-muted border small">
+                                        {expertiseTags.length} {expertiseTags.length === 1 ? 'skill' : 'skills'} selected
+                                    </span>
+                                </div>
+
+                                {/* Selected Tags Display */}
+                                {expertiseTags.length > 0 && (
+                                    <div className="d-flex flex-wrap gap-2 mb-2 p-2 bg-white rounded border">
+                                        {expertiseTags.map((tag, idx) => (
+                                            <span 
+                                                key={idx} 
+                                                className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 rounded-pill px-3 py-2 d-inline-flex align-items-center"
+                                                style={{ fontSize: '0.82rem', fontWeight: '500' }}
+                                            >
+                                                <i className="bi bi-check2 me-1 text-primary"></i>
+                                                {tag}
+                                                <button
+                                                    type="button"
+                                                    className="btn-close ms-2"
+                                                    style={{ fontSize: '0.55rem' }}
+                                                    aria-label="Remove"
+                                                    onClick={() => removeExpertiseTag(tag)}
+                                                ></button>
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {/* Tag Input Field (Full Width) */}
+                                <div className="input-group mb-2">
+                                    <span className="input-group-text bg-white border-end-0">
+                                        <i className="bi bi-tag text-muted"></i>
+                                    </span>
+                                    <input
+                                        type="text"
+                                        className="form-control border-start-0"
+                                        placeholder="Type expertise (e.g. Networking, Linux) and press Enter or comma..."
+                                        value={tagInput}
+                                        onChange={(e) => setTagInput(e.target.value)}
+                                        onKeyDown={handleTagKeyDown}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="btn btn-primary px-3 d-inline-flex align-items-center"
+                                        onClick={() => addExpertiseTag(tagInput)}
+                                        disabled={!tagInput.trim()}
+                                    >
+                                        <i className="bi bi-plus-lg me-1"></i> Add
+                                    </button>
+                                </div>
+
+                                {/* Hidden input to bind react-hook-form */}
+                                <input type="hidden" {...register('expertise')} />
+
+                                {/* Department Suggestions */}
+                                <div>
+                                    <div className="d-flex align-items-center justify-content-between mb-1">
+                                        <span className="small text-muted fw-semibold">
+                                            <i className="bi bi-lightbulb-fill text-warning me-1"></i>
+                                            Department Suggestions (click to add/remove):
+                                        </span>
+                                        {currentDeptInfo.name && (
+                                            <span className="badge bg-white text-secondary border small">
+                                                {currentDeptInfo.name}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="d-flex flex-wrap gap-1" style={{ maxHeight: '115px', overflowY: 'auto' }}>
+                                        {currentDeptInfo.list.map((sug, idx) => {
+                                            const isSelected = expertiseTags.some(t => t.toLowerCase() === sug.toLowerCase());
+                                            return (
+                                                <button
+                                                    key={idx}
+                                                    type="button"
+                                                    onClick={() => toggleSuggestionTag(sug)}
+                                                    className={`btn btn-sm rounded-pill transition-all ${
+                                                        isSelected
+                                                            ? 'btn-primary text-white shadow-sm'
+                                                            : 'btn-outline-secondary bg-white text-dark border'
+                                                    }`}
+                                                    style={{ fontSize: '0.75rem', padding: '0.22rem 0.65rem' }}
+                                                >
+                                                    {isSelected ? <i className="bi bi-check me-1"></i> : <i className="bi bi-plus me-1 text-muted"></i>}
+                                                    {sug}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -821,6 +1074,18 @@ const Teachers = () => {
                                             <span className="text-muted"><i className="bi bi-tag me-2"></i>Short Name</span>
                                             <span className="fw-medium">{viewItem.short_name}</span>
                                         </li>
+                                        {viewItem.expertise && (
+                                            <li className="list-group-item d-flex justify-content-between align-items-start px-0 py-2">
+                                                <span className="text-muted"><i className="bi bi-mortarboard me-2"></i>Expertise</span>
+                                                <div className="text-end" style={{ maxWidth: '65%' }}>
+                                                    {viewItem.expertise.split(',').map((exp, idx) => (
+                                                        <span key={idx} className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 ms-1 mb-1 text-wrap text-start">
+                                                            {exp.trim()}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            </li>
+                                        )}
                                         <li className="list-group-item d-flex justify-content-between align-items-center px-0">
                                             <span className="text-muted"><i className="bi bi-activity me-2"></i>Status</span>
                                             <StatusBadge active={viewItem.is_active} />
@@ -850,7 +1115,8 @@ const Teachers = () => {
                                     <i className="bi bi-info-circle-fill fs-4 me-3"></i>
                                     <div>
                                         <h6 className="fw-bold mb-1">Download Template</h6>
-                                        <p className="small mb-2">Please use the standard Excel/CSV template for bulk uploading teachers.</p>
+                                        <p className="small mb-1">Please use the standard Excel/CSV template for bulk uploading teachers.</p>
+                                        <p className="small mb-2 text-dark"><strong>Multiple Expertises:</strong> You can include multiple comma-separated expertises in quotes (e.g. <code>"Networking, Linux"</code>).</p>
                                         <p className="small mb-2 fw-medium text-primary">Note: The "Department" specified in the sheet will be assigned as the Primary Department. Secondary Departments must be manually added via the Edit feature after uploading.</p>
                                         <button onClick={handleDownloadTemplate} className="btn btn-sm btn-outline-info bg-white">
                                             <i className="bi bi-download me-1"></i> Download Template

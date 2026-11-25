@@ -355,7 +355,12 @@ export const bulkUploadTeachers = async (req, res, next) => {
                 const empId = (row['Employee ID'] || '').toString().trim() || null;
                 const dept = (row['Department'] || '').toString().trim();
                 const designation = (row['Designation'] || '').toString().trim();
-                const expertise = (row['Expertise'] || '').toString().trim() || null;
+                let expertise = null;
+                const expertiseRaw = (row['Expertise'] || '').toString().trim();
+                if (expertiseRaw) {
+                    const list = expertiseRaw.split(',').map(s => s.trim()).filter(Boolean);
+                    expertise = list.length > 0 ? list.join(', ') : null;
+                }
                 const mobile = (row['Mobile'] || '').toString().trim() || null;
                 const shortNameRaw = (row['Short Name'] || '').toString().trim() || null;
 
