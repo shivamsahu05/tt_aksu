@@ -797,8 +797,8 @@ const Classes = () => {
                         />
                         {errors.program_name && <div className="invalid-feedback">{errors.program_name.message}</div>}
                     </div>
-                    <div className="col-md-3 mb-3">
-                        <label className="form-label fw-semibold small">Course System <span className="text-danger">*</span></label>
+                    <div className="col-md-4 mb-3">
+                        <label className="form-label fw-semibold small text-nowrap">Course System <span className="text-danger">*</span></label>
                         <select
                             className="form-select"
                             {...register('term_type')}
@@ -812,7 +812,7 @@ const Classes = () => {
                             <option value="yearly">Yearly Wise</option>
                         </select>
                     </div>
-                    <div className="col-md-4 mb-3">
+                    <div className="col-md-3 mb-3">
                         <label className="form-label fw-semibold small">
                             {watchTermType === 'yearly' ? 'Year' : 'Semester'} <span className="text-danger">*</span>
                         </label>

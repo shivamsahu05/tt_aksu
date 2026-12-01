@@ -19,6 +19,7 @@ const Classes = () => {
     const [departments, setDepartments] = useState([]);
     const [sessions, setSessions] = useState([]);
     const [rooms, setRooms] = useState([]);
+    const [buildings, setBuildings] = useState([]);
     const [loading, setLoading] = useState(true);
     const [overview, setOverview] = useState({ total: 0, active: 0, inactive: 0, withElectives: 0 });
 
@@ -61,10 +62,11 @@ const Classes = () => {
 
     const fetchDropdowns = async () => {
         try {
-            const [deptRes, sessRes, roomRes] = await Promise.all([
+            const [deptRes, sessRes, roomRes, bldgRes] = await Promise.all([
                 api.get('/departments?limit=100'),
                 api.get('/sessions?limit=100'),
-                api.get('/rooms?limit=100')
+                api.get('/rooms?limit=100'),
+                api.get('/rooms/buildings')
             ]);
             if (deptRes.data.success) setDepartments(deptRes.data.data);
             if (sessRes.data.success) {
@@ -74,6 +76,7 @@ const Classes = () => {
                 if (activeSession) setSessionFilter(activeSession.id.toString());
             }
             if (roomRes.data.success) setRooms(roomRes.data.data);
+            if (bldgRes.data.success) setBuildings(bldgRes.data.data);
         } catch (error) {
             console.error('Failed to fetch dropdowns');
         }
@@ -143,6 +146,7 @@ const Classes = () => {
         reset({
             department_id: isDeptAdmin ? user.department_id : '',
             session_id: sessionFilter || '',
+            building_id: '',
             program_name: '',
             term_type: 'semester',
             semester: '',
@@ -163,6 +167,7 @@ const Classes = () => {
                 reset({
                     department_id: fullClass.department_id,
                     session_id: fullClass.session_id,
+                    building_id: fullClass.building_id || '',
                     program_name: fullClass.program_name,
                     term_type: fullClass.term_type || 'semester',
                     semester: fullClass.semester ? fullClass.semester.toString() : '',
@@ -190,6 +195,7 @@ const Classes = () => {
                 ...data,
                 department_id: parseInt(data.department_id),
                 session_id: parseInt(data.session_id),
+                building_id: data.building_id ? parseInt(data.building_id) : null,
                 term_type: data.term_type === 'yearly' ? 'yearly' : 'semester',
                 semester: data.semester ? parseInt(data.semester) : null,
                 sections: data.sections.map(s => ({
@@ -687,6 +693,12 @@ const Classes = () => {
                             </td>
                             <td>
                                 <div className="fw-medium text-dark">{cls.department_code}</div>
+                                {cls.building_id && cls.building_name && (
+                                    <span className="badge bg-secondary mt-1">
+                                        <i className="bi bi-building me-1"></i>
+                                        {cls.building_name} (Override)
+                                    </span>
+                                )}
                             </td>
                             <td>
                                 {!cls.semester ? (
@@ -786,8 +798,8 @@ const Classes = () => {
                         />
                         {errors.program_name && <div className="invalid-feedback">{errors.program_name.message}</div>}
                     </div>
-                    <div className="col-md-3 mb-3">
-                        <label className="form-label fw-semibold small">Course System <span className="text-danger">*</span></label>
+                    <div className="col-md-4 mb-3">
+                        <label className="form-label fw-semibold small text-nowrap">Course System <span className="text-danger">*</span></label>
                         <select
                             className="form-select"
                             {...register('term_type')}
@@ -801,7 +813,7 @@ const Classes = () => {
                             <option value="yearly">Yearly Wise</option>
                         </select>
                     </div>
-                    <div className="col-md-4 mb-3">
+                    <div className="col-md-3 mb-3">
                         <label className="form-label fw-semibold small">
                             {watchTermType === 'yearly' ? 'Year' : 'Semester'} <span className="text-danger">*</span>
                         </label>
@@ -817,6 +829,25 @@ const Classes = () => {
                             ))}
                         </select>
                         {errors.semester && <div className="invalid-feedback">{errors.semester.message}</div>}
+                    </div>
+                </div>
+
+                <div className="row mb-4">
+                    <div className="col-md-12 mb-3">
+                        <label className="form-label fw-semibold small">Building / Block (Optional)</label>
+                        <select
+                            className={`form-select ${errors.building_id ? 'is-invalid' : ''}`}
+                            {...register('building_id')}
+                        >
+                            <option value="">Default (Inherit from Department)</option>
+                            {buildings.map(b => (
+                                <option key={b.id} value={b.id}>{b.name}</option>
+                            ))}
+                        </select>
+                        <div className="form-text small text-muted">
+                            <i className="bi bi-info-circle me-1"></i>
+                            Leave blank to inherit the department's building.
+                        </div>
                     </div>
                 </div>
 
@@ -960,10 +991,17 @@ const Classes = () => {
                     </div>
                 </div>
 
-                <div className="alert alert-info py-2 small mb-4 d-flex align-items-start gap-2 border-0 bg-primary bg-opacity-10 text-primary-emphasis">
+                <div className="alert alert-info py-2 small mb-3 d-flex align-items-start gap-2 border-0 bg-primary bg-opacity-10 text-primary-emphasis">
                     <i className="bi bi-info-circle-fill mt-1"></i>
                     <div>
                         <strong>Section Naming Rule:</strong> In your Excel/CSV, if a class has only <strong>1 Section</strong>, please name it <strong>A</strong> (it will be hidden in Timetable Views). If multiple sections exist, use <strong>B1, B2, B3</strong> etc.
+                    </div>
+                </div>
+
+                <div className="alert alert-warning py-2 small mb-4 d-flex align-items-start gap-2 border-0 bg-warning bg-opacity-10 text-warning-emphasis">
+                    <i className="bi bi-building-add mt-1"></i>
+                    <div>
+                        <strong>Building (Optional):</strong> You can optionally provide a Building name in the <strong>Building</strong> column to override the class's default building. Leave empty to inherit from the Department.
                     </div>
                 </div>
 
