@@ -110,8 +110,8 @@ const TimetableReports = () => {
 
     const [selectedSession, setSelectedSession] = useState('');
     const [reportType, setReportType] = useState('department'); // department, all_classes, teacher, all_teachers, room, all_rooms
-    const [selectedFilterDept, setSelectedFilterDept] = useState(isDeptAdmin ? user.department_id : ''); // filter for class, teacher, room
-    const [selectedTarget, setSelectedTarget] = useState(isDeptAdmin ? user.department_id : ''); // department_id, teacher_id, or room_id
+    const [selectedFilterDept, setSelectedFilterDept] = useState(isDeptAdmin && user?.department_id ? String(user.department_id) : ''); // filter for class, teacher, room
+    const [selectedTarget, setSelectedTarget] = useState(isDeptAdmin && user?.department_id ? String(user.department_id) : ''); // department_id, teacher_id, or room_id
     const [orientation, setOrientation] = useState('landscape');
     const orientationRef = useRef(orientation);
     useEffect(() => { orientationRef.current = orientation; }, [orientation]);
@@ -164,12 +164,13 @@ const TimetableReports = () => {
                 }
                 if (deptRes.data.success) {
                     setDepartments(deptRes.data.data);
-                    if (isDeptAdmin) {
+                    if (isDeptAdmin && user?.department_id) {
                         setReportType('department');
-                        setSelectedTarget(user.department_id);
+                        setSelectedFilterDept(String(user.department_id));
+                        setSelectedTarget(String(user.department_id));
                     } else if (urlDept) {
                         setReportType('department');
-                        setSelectedTarget(urlDept);
+                        setSelectedTarget(String(urlDept));
                     }
                 }
                 if (schemaRes.data.success) setSchema(schemaRes.data.data);
@@ -182,32 +183,46 @@ const TimetableReports = () => {
 
     useEffect(() => {
         const loadTargets = async () => {
-            setTargets([]);
-            setSelectedTarget('');
-            setTimetable([]);
             if (reportType === 'department' || reportType === 'all_classes' || reportType === 'all_labs') {
                 setTargets(departments);
+                if (isDeptAdmin && user?.department_id) {
+                    setSelectedTarget(String(user.department_id));
+                } else {
+                    setSelectedTarget(prev => departments.some(d => String(d.id) === String(prev)) ? String(prev) : '');
+                }
+            } else if (reportType === 'all_departments' || reportType === 'all_teachers' || reportType === 'all_rooms') {
+                setTargets([]);
+                setSelectedTarget('');
             } else if (reportType === 'class') {
                 let url = selectedSession ? `/classes/all-sections?session_id=${selectedSession}` : `/classes/all-sections`;
                 if (selectedFilterDept) {
                     url += (url.includes('?') ? '&' : '?') + `department_id=${selectedFilterDept}`;
                 }
                 const res = await api.get(url);
-                if (res.data.success) setTargets(res.data.data);
+                if (res.data.success) {
+                    setTargets(res.data.data);
+                    setSelectedTarget(prev => res.data.data.some(item => String(item.id) === String(prev)) ? String(prev) : '');
+                }
             } else if (reportType === 'teacher') {
                 let url = '/teachers?limit=1000';
                 if (selectedFilterDept) url += `&department_id=${selectedFilterDept}`;
                 const res = await api.get(url);
-                if (res.data.success) setTargets(res.data.data);
+                if (res.data.success) {
+                    setTargets(res.data.data);
+                    setSelectedTarget(prev => res.data.data.some(item => String(item.id) === String(prev)) ? String(prev) : '');
+                }
             } else if (reportType === 'room') {
                 let url = '/rooms?limit=1000';
                 if (selectedFilterDept) url += `&department=${selectedFilterDept}`;
                 const res = await api.get(url);
-                if (res.data.success) setTargets(res.data.data);
+                if (res.data.success) {
+                    setTargets(res.data.data);
+                    setSelectedTarget(prev => res.data.data.some(item => String(item.id) === String(prev)) ? String(prev) : '');
+                }
             }
         };
         loadTargets();
-    }, [reportType, departments, selectedSession, selectedFilterDept]);
+    }, [reportType, departments, selectedSession, selectedFilterDept, isDeptAdmin, user?.department_id]);
 
     useEffect(() => {
         const fetchTimetable = async () => {
@@ -274,7 +289,7 @@ const TimetableReports = () => {
 
     const handleDownloadPDF = () => {
         const doc = new jsPDF(orientation, 'mm', 'a3');
-        const tables = document.querySelectorAll('.report-table');
+        const tables = printRef.current ? printRef.current.querySelectorAll('.report-table') : document.querySelectorAll('.report-table');
 
         groupedTimetables.forEach((group, idx) => {
             if (idx > 0) doc.addPage();
@@ -355,7 +370,7 @@ const TimetableReports = () => {
             if (!result.isConfirmed) return;
         }
 
-        const tables = document.querySelectorAll('.report-table');
+        const tables = printRef.current ? printRef.current.querySelectorAll('.report-table') : document.querySelectorAll('.report-table');
         const dateStr = new Date().toLocaleDateString('en-GB');
         const timeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
 
@@ -532,20 +547,20 @@ const TimetableReports = () => {
 
         if (reportType === 'teacher' || reportType === 'room') {
             const title = reportType === 'teacher'
-                ? `Teacher: ${targets.find(t => t.id.toString() === selectedTarget)?.full_name || ''}`
-                : `Room: ${targets.find(t => t.id.toString() === selectedTarget)?.room_number || ''}`;
+                ? `Teacher: ${targets.find(t => String(t.id) === String(selectedTarget))?.full_name || ''}`
+                : `Room: ${targets.find(t => String(t.id) === String(selectedTarget))?.room_number || ''}`;
             return [{ title, entries: visibleTimetable }];
         }
 
         if (reportType === 'class') {
-            const sec = targets.find(t => t.id.toString() === selectedTarget);
+            const sec = targets.find(t => String(t.id) === String(selectedTarget));
             const termLabel = sec?.semester ? (sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester) : 'Not Set';
             const title = sec ? `Class: ${termLabel} ${sec.program_name} ${sec.section_name || ''}` : 'Class Timetable';
             return [{ title, entries: visibleTimetable }];
         }
 
         if (reportType === 'department') {
-            const departmentName = targets.find(t => t.id.toString() === selectedTarget)?.name || 'Department';
+            const departmentName = targets.find(t => String(t.id) === String(selectedTarget))?.name || 'Department';
             // Build class_id -> sorted section ids map for B1/B2/B3 naming
             const classIdToSections = {};
             departmentSections.forEach(sec => {
@@ -822,7 +837,20 @@ const TimetableReports = () => {
                     <div className="row g-3">
                         <div className="col-12 col-md-auto">
                             <label className="form-label fw-semibold small">Report Type</label>
-                            <select className="form-select" style={{ minWidth: '100%', maxWidth: '100%' }} value={reportType} onChange={e => { setReportType(e.target.value); if (isDeptAdmin && ['department', 'all_classes', 'all_labs'].includes(e.target.value)) { setSelectedTarget(user.department_id); } }}>
+                            <select
+                                className="form-select"
+                                style={{ minWidth: '100%', maxWidth: '100%' }}
+                                value={reportType}
+                                onChange={e => {
+                                    const nextType = e.target.value;
+                                    setReportType(nextType);
+                                    if (isDeptAdmin && ['department', 'all_classes', 'all_labs'].includes(nextType)) {
+                                        setSelectedTarget(user?.department_id ? String(user.department_id) : '');
+                                    } else {
+                                        setSelectedTarget('');
+                                    }
+                                }}
+                            >
                                 <option value="department">Department Master Timetable</option>
                                 {!isDeptAdmin && <option value="all_departments">All Departments (Master)</option>}
                                 <option value="class">Specific Class</option>
@@ -876,13 +904,13 @@ const TimetableReports = () => {
                                 <option value="landscape">Landscape</option>
                                 <option value="portrait">Portrait</option>
                             </select>
-                            <button className="btn btn-outline-primary flex-grow-1 flex-sm-grow-0" onClick={handlePrint} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
+                            <button className="btn btn-outline-primary flex-grow-1 flex-sm-grow-0" onClick={handlePrint} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || groupedTimetables.length === 0}>
                                 <i className="bi bi-printer me-1"></i> Print
                             </button>
-                            <button className="btn btn-outline-danger flex-grow-1 flex-sm-grow-0" onClick={handleDownloadPDF} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
+                            <button className="btn btn-outline-danger flex-grow-1 flex-sm-grow-0" onClick={handleDownloadPDF} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || groupedTimetables.length === 0}>
                                 <i className="bi bi-file-pdf me-1"></i> PDF
                             </button>
-                            <button className="btn btn-outline-success flex-grow-1 flex-sm-grow-0" onClick={handleExportExcel} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
+                            <button className="btn btn-outline-success flex-grow-1 flex-sm-grow-0" onClick={handleExportExcel} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || groupedTimetables.length === 0}>
                                 <i className="bi bi-file-excel me-1"></i> Excel
                             </button>
                         </div>

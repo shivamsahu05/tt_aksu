@@ -176,28 +176,38 @@ const TimetableReports = () => {
 
     useEffect(() => {
         const loadTargets = async () => {
-            setTargets([]);
-            setSelectedTarget('');
-            setTimetable([]);
             if (reportType === 'department' || reportType === 'all_classes' || reportType === 'all_labs') {
                 setTargets(departments);
+                setSelectedTarget(prev => departments.some(d => String(d.id) === String(prev)) ? String(prev) : '');
+            } else if (reportType === 'all_departments' || reportType === 'all_teachers' || reportType === 'all_rooms') {
+                setTargets([]);
+                setSelectedTarget('');
             } else if (reportType === 'class') {
                 let url = selectedSession ? `/classes/all-sections?session_id=${selectedSession}` : `/classes/all-sections`;
                 if (selectedFilterDept) {
                     url += (url.includes('?') ? '&' : '?') + `department_id=${selectedFilterDept}`;
                 }
                 const res = await api.get(url);
-                if (res.data.success) setTargets(res.data.data);
+                if (res.data.success) {
+                    setTargets(res.data.data);
+                    setSelectedTarget(prev => res.data.data.some(item => String(item.id) === String(prev)) ? String(prev) : '');
+                }
             } else if (reportType === 'teacher') {
                 let url = '/teachers?limit=1000';
                 if (selectedFilterDept) url += `&department_id=${selectedFilterDept}`;
                 const res = await api.get(url);
-                if (res.data.success) setTargets(res.data.data);
+                if (res.data.success) {
+                    setTargets(res.data.data);
+                    setSelectedTarget(prev => res.data.data.some(item => String(item.id) === String(prev)) ? String(prev) : '');
+                }
             } else if (reportType === 'room') {
                 let url = '/rooms?limit=1000';
                 if (selectedFilterDept) url += `&department=${selectedFilterDept}`;
                 const res = await api.get(url);
-                if (res.data.success) setTargets(res.data.data);
+                if (res.data.success) {
+                    setTargets(res.data.data);
+                    setSelectedTarget(prev => res.data.data.some(item => String(item.id) === String(prev)) ? String(prev) : '');
+                }
             }
         };
         loadTargets();
@@ -526,20 +536,20 @@ const TimetableReports = () => {
 
         if (reportType === 'teacher' || reportType === 'room') {
             const title = reportType === 'teacher'
-                ? `Teacher: ${targets.find(t => t.id.toString() === selectedTarget)?.full_name || ''}`
-                : `Room: ${targets.find(t => t.id.toString() === selectedTarget)?.room_number || ''}`;
+                ? `Teacher: ${targets.find(t => String(t.id) === String(selectedTarget))?.full_name || ''}`
+                : `Room: ${targets.find(t => String(t.id) === String(selectedTarget))?.room_number || ''}`;
             return [{ title, entries: visibleTimetable }];
         }
 
         if (reportType === 'class') {
-            const sec = targets.find(t => t.id.toString() === selectedTarget);
+            const sec = targets.find(t => String(t.id) === String(selectedTarget));
             const termLabel = sec?.semester ? (sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester) : 'Not Set';
             const title = sec ? `Class: ${termLabel} ${sec.program_name} ${sec.section_name || ''}` : 'Class Timetable';
             return [{ title, entries: visibleTimetable }];
         }
 
         if (reportType === 'department') {
-            const departmentName = targets.find(t => t.id.toString() === selectedTarget)?.name || 'Department';
+            const departmentName = targets.find(t => String(t.id) === String(selectedTarget))?.name || 'Department';
             // Build class_id -> sorted section ids map for B1/B2/B3 naming
             const classIdToSections = {};
             departmentSections.forEach(sec => {
