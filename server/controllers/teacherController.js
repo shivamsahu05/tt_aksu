@@ -351,17 +351,32 @@ export const bulkUploadTeachers = async (req, res, next) => {
         const errors = [];
         
         // Fetch all departments to map IDs
+        const normalizeDeptKey = (val) => (val || '').toString().replace(/\s+/g, ' ').trim().toLowerCase();
         const [departments] = await db.query('SELECT id, name, short_code FROM departments');
         const deptMap = {};
         const deptById = {};
         departments.forEach(d => {
             deptById[Number(d.id)] = d;
-            if (d.name) deptMap[d.name.trim().toLowerCase()] = d.id;
-            if (d.short_code) deptMap[d.short_code.trim().toLowerCase()] = d.id;
-            if (d.name && d.short_code) {
-                deptMap[`${d.name.trim().toLowerCase()} (${d.short_code.trim().toLowerCase()})`] = d.id;
+            const normName = normalizeDeptKey(d.name);
+            const normCode = normalizeDeptKey(d.short_code);
+            if (normName) deptMap[normName] = d.id;
+            if (normCode) deptMap[normCode] = d.id;
+            if (normName && normCode) {
+                deptMap[`${normName} (${normCode})`] = d.id;
             }
         });
+
+        const resolveDeptId = (rawVal) => {
+            const norm = normalizeDeptKey(rawVal);
+            if (!norm) return null;
+            if (deptMap[norm]) return deptMap[norm];
+            // Handle formats like "Computer Science (CSAE)" with varying spacing or "Name - CODE"
+            const parenMatch = norm.match(/^(.+?)\s*\(([^)]+)\)$/);
+            if (parenMatch) {
+                return deptMap[normalizeDeptKey(parenMatch[2])] || deptMap[normalizeDeptKey(parenMatch[1])] || null;
+            }
+            return null;
+        };
 
         const isDeptAdmin = req.user?.role === 'DEPARTMENT_ADMIN';
         const scopedDeptId = isDeptAdmin ? Number(req.departmentId || req.user?.department_id) : null;
@@ -413,7 +428,7 @@ export const bulkUploadTeachers = async (req, res, next) => {
                 const mobile = getCol(row, 'Mobile', 'Mobile Number', 'Phone') || null;
                 const email = getCol(row, 'Email', 'Email ID') || null;
                 const shortNameRaw = getCol(row, 'Short Name', 'ShortName') || null;
-                const secDeptRaw = getCol(row, 'Secondary Departments', 'Secondary Dept', 'Secondary Depts');
+                const secDeptRaw = getCol(row, 'Secondary Departments', 'Secondary Department', 'Secondary Dept', 'Secondary Depts');
 
                 if (!name) {
                     errors.push(`Row ${rowIndex}: Missing required field (Name)`);
@@ -425,7 +440,7 @@ export const bulkUploadTeachers = async (req, res, next) => {
                     if (!dept) {
                         department_id = scopedDeptId;
                     } else {
-                        const matchedId = deptMap[dept.toLowerCase()];
+                        const matchedId = resolveDeptId(dept);
                         if (matchedId && Number(matchedId) === scopedDeptId) {
                             department_id = scopedDeptId;
                         } else if (matchedId) {
@@ -441,7 +456,7 @@ export const bulkUploadTeachers = async (req, res, next) => {
                         errors.push(`Row ${rowIndex}: Missing required field (Department)`);
                         continue;
                     }
-                    department_id = deptMap[dept.toLowerCase()];
+                    department_id = resolveDeptId(dept);
                     if (!department_id) {
                         errors.push(`Row ${rowIndex}: Department '${dept}' not found in the system`);
                         continue;
@@ -452,11 +467,22 @@ export const bulkUploadTeachers = async (req, res, next) => {
 
                 let secondaryDeptsJson = null;
                 if (secDeptRaw) {
-                    const secIds = secDeptRaw
-                        .split(',')
-                        .map(s => deptMap[s.trim().toLowerCase()])
-                        .filter(id => id && Number(id) !== Number(department_id))
-                        .map(id => id.toString());
+                    // Check exact full-string match first in case a department name itself contains a comma
+                    const directId = resolveDeptId(secDeptRaw);
+                    const tokens = directId ? [secDeptRaw] : secDeptRaw.split(/[,;|]+/).map(s => s.trim()).filter(Boolean);
+                    const secIds = [];
+                    const unknownTokens = [];
+                    for (const token of tokens) {
+                        const matchedId = resolveDeptId(token);
+                        if (!matchedId) {
+                            unknownTokens.push(token);
+                        } else if (Number(matchedId) !== Number(department_id)) {
+                            secIds.push(matchedId.toString());
+                        }
+                    }
+                    if (unknownTokens.length > 0) {
+                        errors.push(`Row ${rowIndex}: Secondary department(s) not found and ignored: ${unknownTokens.join(', ')}`);
+                    }
                     if (secIds.length > 0) {
                         secondaryDeptsJson = JSON.stringify([...new Set(secIds)]);
                     }

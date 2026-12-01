@@ -351,9 +351,14 @@ const Teachers = () => {
         const deptName = isDeptAdmin
             ? (myDepartment?.name || departments[0]?.name || 'Computer Science and Engineering')
             : (departments[0]?.name || 'Computer Science and Engineering');
-        const otherDeptCode = departments.find(d => d.name !== deptName)?.short_code || '';
-        const exampleRow = `Example Name,EMP001,"${deptName}",Professor,"Networking, Linux",9876543210,EX,"${otherDeptCode}"`;
-        const csvContent = `${headers}\n${exampleRow}\n`;
+        const otherDepts = departments.filter(d => d.name !== deptName && (!isDeptAdmin || Number(d.id) !== Number(user?.department_id)));
+        const sec1 = otherDepts[0]?.short_code || otherDepts[0]?.name || 'CT';
+        const sec2 = otherDepts.length >= 2
+            ? `${otherDepts[0]?.short_code || otherDepts[0]?.name}, ${otherDepts[1]?.name || otherDepts[1]?.short_code}`
+            : `${sec1}, ME`;
+        const exampleRow1 = `Example Name,EMP001,"${deptName}",Professor,"Networking, Linux",9876543210,EX,"${sec1}"`;
+        const exampleRow2 = `Example Teacher 2,EMP002,"${deptName}",Assistant Professor,"Data Structures, Python",9876543211,ET2,"${sec2}"`;
+        const csvContent = `${headers}\n${exampleRow1}\n${exampleRow2}\n`;
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -1161,10 +1166,10 @@ const Teachers = () => {
                                         <p className="small mb-2 text-dark"><strong>Multiple Expertises:</strong> You can include multiple comma-separated expertises in quotes (e.g. <code>"Networking, Linux"</code>).</p>
                                         {isDeptAdmin ? (
                                             <p className="small mb-2 fw-medium text-primary">
-                                                Note: Teachers uploaded here will be assigned to <strong>{myDepartment ? `${myDepartment.name} (${myDepartment.short_code})` : 'your department'}</strong> by default (even if Department is left blank). You can also optionally include a <code>Secondary Departments</code> column (comma-separated codes).
+                                                Note: Teachers uploaded here will be assigned to <strong>{myDepartment ? `${myDepartment.name} (${myDepartment.short_code})` : 'your department'}</strong> by default (even if Department is left blank). You can include one or multiple comma-separated department names or short codes in <code>Secondary Departments</code> (e.g. <code>"CT, Electrical"</code>).
                                             </p>
                                         ) : (
-                                            <p className="small mb-2 fw-medium text-primary">Note: The "Department" specified in the sheet will be assigned as the Primary Department. You can also optionally include a "Secondary Departments" column (comma-separated codes) or edit later.</p>
+                                            <p className="small mb-2 fw-medium text-primary">Note: The "Department" specified in the sheet will be assigned as the Primary Department. You can include one or multiple comma-separated department names or short codes in <code>Secondary Departments</code> (e.g. <code>"CT, Electrical"</code>).</p>
                                         )}
                                         <button onClick={handleDownloadTemplate} className="btn btn-sm btn-outline-info bg-white">
                                             <i className="bi bi-download me-1"></i> Download Template

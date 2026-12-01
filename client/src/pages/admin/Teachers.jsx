@@ -347,9 +347,14 @@ const Teachers = () => {
     const handleDownloadTemplate = () => {
         const headers = "Name,Employee ID,Department,Designation,Expertise,Mobile,Short Name,Secondary Departments";
         const deptName = departments[0]?.name || 'Computer Science and Engineering';
-        const otherDeptCode = departments.find(d => d.name !== deptName)?.short_code || '';
-        const exampleRow = `Example Name,EMP001,"${deptName}",Professor,"Networking, Linux",9876543210,EX,"${otherDeptCode}"`;
-        const csvContent = `${headers}\n${exampleRow}\n`;
+        const otherDepts = departments.filter(d => d.name !== deptName);
+        const sec1 = otherDepts[0]?.short_code || otherDepts[0]?.name || 'CT';
+        const sec2 = otherDepts.length >= 2
+            ? `${otherDepts[0]?.short_code || otherDepts[0]?.name}, ${otherDepts[1]?.name || otherDepts[1]?.short_code}`
+            : `${sec1}, ME`;
+        const exampleRow1 = `Example Name,EMP001,"${deptName}",Professor,"Networking, Linux",9876543210,EX,"${sec1}"`;
+        const exampleRow2 = `Example Teacher 2,EMP002,"${deptName}",Assistant Professor,"Data Structures, Python",9876543211,ET2,"${sec2}"`;
+        const csvContent = `${headers}\n${exampleRow1}\n${exampleRow2}\n`;
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -1126,7 +1131,7 @@ const Teachers = () => {
                                         <h6 className="fw-bold mb-1">Download Template</h6>
                                         <p className="small mb-1">Please use the standard Excel/CSV template for bulk uploading teachers.</p>
                                         <p className="small mb-2 text-dark"><strong>Multiple Expertises:</strong> You can include multiple comma-separated expertises in quotes (e.g. <code>"Networking, Linux"</code>).</p>
-                                        <p className="small mb-2 fw-medium text-primary">Note: The "Department" specified in the sheet will be assigned as the Primary Department. You can also optionally include a <code>Secondary Departments</code> column (comma-separated department codes) or edit later.</p>
+                                        <p className="small mb-2 fw-medium text-primary">Note: The "Department" specified in the sheet will be assigned as the Primary Department. You can include one or multiple comma-separated department names or short codes in <code>Secondary Departments</code> (e.g. <code>"CT, Electrical"</code>).</p>
                                         <button onClick={handleDownloadTemplate} className="btn btn-sm btn-outline-info bg-white">
                                             <i className="bi bi-download me-1"></i> Download Template
                                         </button>
