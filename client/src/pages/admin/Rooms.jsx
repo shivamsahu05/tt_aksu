@@ -109,13 +109,14 @@ const Rooms = () => {
 
     const openEditModal = (room) => {
         setEditItem(room);
+        const roomIsLab = Number(room.is_lab) === 1 || room.is_lab === true || room.room_type === 'lab';
         reset({
             room_number: room.room_number,
             building: room.building || '',
             capacity: room.capacity,
-            is_lab: room.is_lab === 1,
-            is_smart_room: room.is_smart_room === 1,
-            is_active: room.is_active === 1,
+            is_lab: roomIsLab,
+            is_smart_room: Number(room.is_smart_room) === 1 || room.is_smart_room === true,
+            is_active: Number(room.is_active) === 1 || room.is_active === true,
             department_id: room.department_id || '',
             incharge_ids: room.incharges || []
         });

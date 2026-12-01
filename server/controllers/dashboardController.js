@@ -120,16 +120,45 @@ export const getDashboardStats = async (req, res, next) => {
         const [labCount] = await db.query('SELECT COUNT(*) as count FROM rooms WHERE room_type = "lab" AND is_active = 1' + deptFilter);
         totalLabRooms = labCount[0].count;
 
-        // Occupied Theory Rooms = Count of distinct home_room_ids in sections
-        // We join rooms to ensure we only count active rooms (and optionally filter by department)
+        // Occupied Theory Rooms = Count of distinct home_room_ids in active-session sections
+        // We join active rooms & active sessions to stay accurate across semesters
         const [occR] = await db.query(`
             SELECT COUNT(DISTINCT s.home_room_id) as count 
             FROM sections s
+            JOIN classes c ON s.class_id = c.id
+            JOIN academic_sessions sess ON c.session_id = sess.id
             JOIN rooms r ON s.home_room_id = r.id
             WHERE r.is_active = 1
+              AND r.room_type != 'lab'
+              AND sess.is_active = 1
             ${req.departmentId ? ' AND r.department_id = ' + db.escape(req.departmentId) : ''}
         `);
         occupiedRoomsCount = occR[0].count;
+
+        // Available / Free Theory Rooms = Active theory rooms not assigned in active session
+        const [availR] = await db.query(`
+            SELECT COUNT(*) as count
+            FROM rooms r
+            WHERE r.room_type != 'lab'
+              AND r.is_active = 1
+              ${req.departmentId ? ' AND r.department_id = ' + db.escape(req.departmentId) : ''}
+              AND r.id NOT IN (
+                  SELECT sec.home_room_id
+                  FROM sections sec
+                  JOIN classes c ON sec.class_id = c.id
+                  JOIN academic_sessions sess ON c.session_id = sess.id
+                  WHERE sec.home_room_id IS NOT NULL AND sess.is_active = 1
+              )
+              AND r.id NOT IN (
+                  SELECT ss.room_id
+                  FROM section_subjects ss
+                  JOIN sections sec ON ss.section_id = sec.id
+                  JOIN classes c ON sec.class_id = c.id
+                  JOIN academic_sessions sess ON c.session_id = sess.id
+                  WHERE ss.room_id IS NOT NULL AND sess.is_active = 1
+              )
+        `);
+        const availableRoomsCount = availR[0].count;
 
         const [freeT] = await db.query(`
             SELECT id, full_name, short_name, employee_code, department_id FROM teachers WHERE is_active = 1 ${deptFilter} AND id NOT IN (
@@ -203,6 +232,7 @@ export const getDashboardStats = async (req, res, next) => {
                     rooms: roomCount[0].count,
                     theory_rooms: totalTheoryRooms,
                     lab_rooms: totalLabRooms,
+                    available_rooms: availableRoomsCount,
                     free_teachers: freeTeachersCount,
                     occupied_rooms: occupiedRoomsCount,
                     delegated_users: delegatedUsersCount,

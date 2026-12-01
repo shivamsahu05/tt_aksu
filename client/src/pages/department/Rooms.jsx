@@ -39,9 +39,20 @@ const Rooms = () => {
     const [departments, setDepartments] = useState([]);
     const [teachers, setTeachers] = useState([]);
 
-    const { register, handleSubmit, reset, watch, control, formState: { errors, isSubmitting } } = useForm();
+    const { register, handleSubmit, reset, watch, control, formState: { errors, isSubmitting } } = useForm({
+        defaultValues: {
+            room_number: '',
+            building: '',
+            capacity: 30,
+            is_lab: false,
+            is_smart_room: false,
+            is_active: true,
+            department_id: '',
+            incharge_ids: []
+        }
+    });
 
-    const isLab = watch('is_lab');
+    const isLab = Boolean(watch('is_lab'));
     const selectedDeptId = watch('department_id') || (isDeptAdmin ? user?.department_id : '');
 
     const fetchBuildings = async () => {
@@ -112,13 +123,14 @@ const Rooms = () => {
 
     const openEditModal = (room) => {
         setEditItem(room);
+        const roomIsLab = Number(room.is_lab) === 1 || room.is_lab === true || room.room_type === 'lab';
         reset({
             room_number: room.room_number,
             building: room.building || '',
             capacity: room.capacity,
-            is_lab: room.is_lab === 1,
-            is_smart_room: room.is_smart_room === 1,
-            is_active: room.is_active === 1,
+            is_lab: roomIsLab,
+            is_smart_room: Number(room.is_smart_room) === 1 || room.is_smart_room === true,
+            is_active: Number(room.is_active) === 1 || room.is_active === true,
             department_id: room.department_id || '',
             incharge_ids: room.incharges || []
         });
