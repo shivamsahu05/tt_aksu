@@ -266,7 +266,18 @@ const possibleDistPaths = getExtensiveSearchDirs();
 
 possibleDistPaths.forEach(dir => {
     try {
-        app.use(express.static(dir));
+        app.use(express.static(dir, {
+            setHeaders: (res, filePath) => {
+                const lower = filePath.toLowerCase();
+                if (lower.endsWith('index.html')) {
+                    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+                    res.setHeader('Pragma', 'no-cache');
+                    res.setHeader('Expires', '0');
+                } else if (lower.includes(`${path.sep}assets${path.sep}`) || lower.includes('/assets/')) {
+                    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+                }
+            }
+        }));
     } catch (e) {}
 });
 
@@ -293,7 +304,14 @@ const findSPAIndexPath = () => {
     return null;
 };
 
+const STATIC_ASSET_EXT_RE = /\.(js|mjs|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|json|csv|xlsx|pdf|txt|xml)$/i;
+
 app.get(/^(.*)$/, (req, res) => {
+    // Never serve index.html for missing JS/CSS/static assets (prevents strict MIME type errors on stale chunks)
+    if (req.path.startsWith('/assets/') || req.path.startsWith('/templates/') || STATIC_ASSET_EXT_RE.test(req.path)) {
+        return res.status(404).type('text/plain').send('Asset not found');
+    }
+
     const sendFallback = () => {
         if (!res.headersSent) {
             res.status(200).send(`<!DOCTYPE html>

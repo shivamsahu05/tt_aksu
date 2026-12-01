@@ -379,7 +379,13 @@ export const bulkUploadTeachers = async (req, res, next) => {
         };
 
         const isDeptAdmin = req.user?.role === 'DEPARTMENT_ADMIN';
-        const scopedDeptId = isDeptAdmin ? Number(req.departmentId || req.user?.department_id) : null;
+        let scopedDeptId = isDeptAdmin ? Number(req.departmentId || req.user?.department_id || (Array.isArray(req.user?.accessible_departments) ? req.user.accessible_departments[0] : 0)) : null;
+        if (isDeptAdmin && !scopedDeptId && req.user?.id) {
+            const [[uRow]] = await db.query('SELECT department_id, accessible_departments FROM users WHERE id = ? LIMIT 1', [req.user.id]);
+            let acc = [];
+            try { acc = uRow?.accessible_departments ? (typeof uRow.accessible_departments === 'string' ? JSON.parse(uRow.accessible_departments) : uRow.accessible_departments) : []; } catch {}
+            scopedDeptId = Number(uRow?.department_id || (Array.isArray(acc) ? acc[0] : 0) || 0) || null;
+        }
         if (isDeptAdmin && !scopedDeptId) {
             if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
             return res.status(400).json({ success: false, message: 'Department admin account is not linked to a department.' });

@@ -9,56 +9,74 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/common/ProtectedRoute';
 import AppShell from './components/layout/AppShell';
 
+const lazyWithRetry = (componentImport) =>
+  React.lazy(async () => {
+    const reloadKey = 'tt_chunk_reload_at';
+    try {
+      return await componentImport();
+    } catch (error) {
+      const msg = `${error?.name || ''} ${error?.message || ''}`;
+      const isChunkError = /Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError|Loading chunk .* failed/i.test(msg);
+      const lastReload = Number(sessionStorage.getItem(reloadKey) || 0);
+      if (isChunkError && Date.now() - lastReload > 10000) {
+        sessionStorage.setItem(reloadKey, Date.now().toString());
+        window.location.reload();
+        return new Promise(() => {});
+      }
+      throw error;
+    }
+  });
+
 // --- Admin Pages ---
-const AdminDashboard = React.lazy(() => import('./pages/admin/Dashboard'));
-const AdminDepartments = React.lazy(() => import('./pages/admin/Departments'));
-const AdminSessions = React.lazy(() => import('./pages/admin/Sessions'));
-const AdminTimeSlots = React.lazy(() => import('./pages/admin/TimeSlots'));
-const AdminRooms = React.lazy(() => import('./pages/admin/Rooms'));
-const AdminSmartRoomAllocator = React.lazy(() => import('./pages/admin/SmartRoomAllocator'));
-const AdminTeachers = React.lazy(() => import('./pages/admin/Teachers'));
-const AdminSubjects = React.lazy(() => import('./pages/admin/Subjects'));
-const AdminClasses = React.lazy(() => import('./pages/admin/Classes'));
-const AdminAllocations = React.lazy(() => import('./pages/admin/Allocations'));
-const AdminTimetableManager = React.lazy(() => import('./pages/admin/TimetableManager'));
-const AdminTimetableReports = React.lazy(() => import('./pages/admin/TimetableReports'));
-const AdminDailyTimetable = React.lazy(() => import('./pages/admin/DailyTimetable'));
-const AdminTimetableAnalysis = React.lazy(() => import('./pages/admin/TimetableAnalysis'));
-const UserManagement = React.lazy(() => import('./pages/admin/UserManagement'));
-const AdminLeaveApprovals = React.lazy(() => import('./pages/admin/LeaveApprovals'));
-const AdminReplacementManager = React.lazy(() => import('./pages/admin/ReplacementManager'));
-const Settings = React.lazy(() => import('./pages/admin/Settings'));
-const AuditLogs = React.lazy(() => import('./pages/admin/AuditLogs'));
-const InternalTests = React.lazy(() => import('./pages/admin/InternalTests'));
-const LibraryAllotments = React.lazy(() => import('./pages/admin/LibraryAllotments'));
-const Holidays = React.lazy(() => import('./pages/admin/Holidays'));
+const AdminDashboard = lazyWithRetry(() => import('./pages/admin/Dashboard'));
+const AdminDepartments = lazyWithRetry(() => import('./pages/admin/Departments'));
+const AdminSessions = lazyWithRetry(() => import('./pages/admin/Sessions'));
+const AdminTimeSlots = lazyWithRetry(() => import('./pages/admin/TimeSlots'));
+const AdminRooms = lazyWithRetry(() => import('./pages/admin/Rooms'));
+const AdminSmartRoomAllocator = lazyWithRetry(() => import('./pages/admin/SmartRoomAllocator'));
+const AdminTeachers = lazyWithRetry(() => import('./pages/admin/Teachers'));
+const AdminSubjects = lazyWithRetry(() => import('./pages/admin/Subjects'));
+const AdminClasses = lazyWithRetry(() => import('./pages/admin/Classes'));
+const AdminAllocations = lazyWithRetry(() => import('./pages/admin/Allocations'));
+const AdminTimetableManager = lazyWithRetry(() => import('./pages/admin/TimetableManager'));
+const AdminTimetableReports = lazyWithRetry(() => import('./pages/admin/TimetableReports'));
+const AdminDailyTimetable = lazyWithRetry(() => import('./pages/admin/DailyTimetable'));
+const AdminTimetableAnalysis = lazyWithRetry(() => import('./pages/admin/TimetableAnalysis'));
+const UserManagement = lazyWithRetry(() => import('./pages/admin/UserManagement'));
+const AdminLeaveApprovals = lazyWithRetry(() => import('./pages/admin/LeaveApprovals'));
+const AdminReplacementManager = lazyWithRetry(() => import('./pages/admin/ReplacementManager'));
+const Settings = lazyWithRetry(() => import('./pages/admin/Settings'));
+const AuditLogs = lazyWithRetry(() => import('./pages/admin/AuditLogs'));
+const InternalTests = lazyWithRetry(() => import('./pages/admin/InternalTests'));
+const LibraryAllotments = lazyWithRetry(() => import('./pages/admin/LibraryAllotments'));
+const Holidays = lazyWithRetry(() => import('./pages/admin/Holidays'));
 
 // --- Department Admin Pages ---
-const DeptDashboard = React.lazy(() => import('./pages/department/Dashboard'));
-const DeptTeachers = React.lazy(() => import('./pages/department/Teachers'));
-const DeptSubjects = React.lazy(() => import('./pages/department/Subjects'));
-const DeptClasses = React.lazy(() => import('./pages/department/Classes'));
-const DeptRooms = React.lazy(() => import('./pages/department/Rooms'));
-const DeptSmartRoomAllocator = React.lazy(() => import('./pages/department/SmartRoomAllocator'));
-const DeptAllocations = React.lazy(() => import('./pages/department/Allocations'));
-const DeptTimetableManager = React.lazy(() => import('./pages/department/TimetableManager'));
-const DeptTimetableReports = React.lazy(() => import('./pages/department/TimetableReports'));
-const DeptDailyTimetable = React.lazy(() => import('./pages/department/DailyTimetable'));
-const DeptTimetableAnalysis = React.lazy(() => import('./pages/department/TimetableAnalysis'));
-const DeptLeaveApprovals = React.lazy(() => import('./pages/department/LeaveApprovals'));
-const DeptReplacementManager = React.lazy(() => import('./pages/department/ReplacementManager'));
-const DeptTimeSlots = React.lazy(() => import('./pages/department/TimeSlots'));
+const DeptDashboard = lazyWithRetry(() => import('./pages/department/Dashboard'));
+const DeptTeachers = lazyWithRetry(() => import('./pages/department/Teachers'));
+const DeptSubjects = lazyWithRetry(() => import('./pages/department/Subjects'));
+const DeptClasses = lazyWithRetry(() => import('./pages/department/Classes'));
+const DeptRooms = lazyWithRetry(() => import('./pages/department/Rooms'));
+const DeptSmartRoomAllocator = lazyWithRetry(() => import('./pages/department/SmartRoomAllocator'));
+const DeptAllocations = lazyWithRetry(() => import('./pages/department/Allocations'));
+const DeptTimetableManager = lazyWithRetry(() => import('./pages/department/TimetableManager'));
+const DeptTimetableReports = lazyWithRetry(() => import('./pages/department/TimetableReports'));
+const DeptDailyTimetable = lazyWithRetry(() => import('./pages/department/DailyTimetable'));
+const DeptTimetableAnalysis = lazyWithRetry(() => import('./pages/department/TimetableAnalysis'));
+const DeptLeaveApprovals = lazyWithRetry(() => import('./pages/department/LeaveApprovals'));
+const DeptReplacementManager = lazyWithRetry(() => import('./pages/department/ReplacementManager'));
+const DeptTimeSlots = lazyWithRetry(() => import('./pages/department/TimeSlots'));
 
 // --- Faculty Pages ---
-const FacultyDashboard = React.lazy(() => import('./pages/faculty/FacultyDashboard'));
-const MyTimetable = React.lazy(() => import('./pages/faculty/MyTimetable'));
-const LeaveApplication = React.lazy(() => import('./pages/faculty/LeaveApplication'));
+const FacultyDashboard = lazyWithRetry(() => import('./pages/faculty/FacultyDashboard'));
+const MyTimetable = lazyWithRetry(() => import('./pages/faculty/MyTimetable'));
+const LeaveApplication = lazyWithRetry(() => import('./pages/faculty/LeaveApplication'));
 
 // --- Auth ---
-const Login = React.lazy(() => import('./pages/auth/Login'));
+const Login = lazyWithRetry(() => import('./pages/auth/Login'));
 
 // --- Shared Pages ---
-const Messages = React.lazy(() => import('./pages/shared/Messages'));
+const Messages = lazyWithRetry(() => import('./pages/shared/Messages'));
 
 const DashboardRedirect = () => {
     const { user } = useAuth();
