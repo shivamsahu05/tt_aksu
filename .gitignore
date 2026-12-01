@@ -23,7 +23,8 @@ jspm_packages/
 # Excel_sheets_format/
 Excel_sheets_format_final/
 Updated_Excel_format/
-
+AKS_Data_Filling_file/
+aks_testing_tt/
 *.sql
 
 # Optional npm cache directory

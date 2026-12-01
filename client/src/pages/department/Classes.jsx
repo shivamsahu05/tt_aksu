@@ -47,8 +47,9 @@ const Classes = () => {
     const [availableElectives, setAvailableElectives] = useState([]);
     const [selectedElectives, setSelectedElectives] = useState([]);
 
-    const { register, control, handleSubmit, reset, watch, formState: { errors, isSubmitting } } = useForm({
+    const { register, control, handleSubmit, reset, setValue, watch, formState: { errors, isSubmitting } } = useForm({
         defaultValues: {
+            term_type: 'semester',
             sections: [{ section_name: 'A', student_strength: 0, home_room_id: '' }]
         }
     });
@@ -110,6 +111,7 @@ const Classes = () => {
     const watchDept = watch('department_id');
     const watchProgram = watch('program_name');
     const watchSemester = watch('semester');
+    const watchTermType = watch('term_type') || 'semester';
 
     useEffect(() => {
         const fetchElectives = async () => {
@@ -142,6 +144,7 @@ const Classes = () => {
             department_id: isDeptAdmin ? user.department_id : '',
             session_id: sessionFilter || '',
             program_name: '',
+            term_type: 'semester',
             semester: '',
             is_active: true,
             sections: [{ section_name: 'A', student_strength: 0, home_room_id: '', mode: 'Offline' }]
@@ -161,7 +164,8 @@ const Classes = () => {
                     department_id: fullClass.department_id,
                     session_id: fullClass.session_id,
                     program_name: fullClass.program_name,
-                    semester: fullClass.semester,
+                    term_type: fullClass.term_type || 'semester',
+                    semester: fullClass.semester ? fullClass.semester.toString() : '',
                     is_active: fullClass.is_active !== undefined ? Boolean(fullClass.is_active) : true,
                     sections: fullClass.sections.length > 0
                         ? fullClass.sections.map(s => ({
@@ -186,7 +190,8 @@ const Classes = () => {
                 ...data,
                 department_id: parseInt(data.department_id),
                 session_id: parseInt(data.session_id),
-                semester: parseInt(data.semester),
+                term_type: data.term_type === 'yearly' ? 'yearly' : 'semester',
+                semester: data.semester ? parseInt(data.semester) : null,
                 sections: data.sections.map(s => ({
                     ...s,
                     student_strength: s.student_strength ? parseInt(s.student_strength) : 0,
@@ -387,7 +392,9 @@ const Classes = () => {
     };
 
     const formSessionId = watch('session_id');
-    const availableSemesters = getSemestersForSession(formSessionId);
+    const availableSemesters = watchTermType === 'yearly'
+        ? [1, 2, 3, 4, 5, 6]
+        : getSemestersForSession(formSessionId);
     const filterSemesters = getSemestersForSession(sessionFilter);
 
     const columns = [
@@ -407,7 +414,7 @@ const Classes = () => {
         },
         { label: 'Program Name' },
         { label: 'Department' },
-        { label: 'Semester' },
+        { label: 'Semester / Year' },
         { label: 'Sections' },
         { label: 'Academic Session' },
         { label: 'Actions', className: 'text-end pe-4' }
@@ -457,7 +464,7 @@ const Classes = () => {
                         program_name: cls.program_name,
                         department_code: cls.department_code || cls.department_name,
                         session_name: cls.session_name,
-                        semester: cls.semester,
+                        semester: cls.semester ? (cls.term_type === 'yearly' ? `Year ${cls.semester}` : cls.semester) : '',
                         building_name: cls.building_name || '',
                         section_names: isTemplate ? '' : secNames.join(', '),
                         student_strengths: isTemplate ? '' : secStrengths.join(', '),
@@ -682,7 +689,19 @@ const Classes = () => {
                                 <div className="fw-medium text-dark">{cls.department_code}</div>
                             </td>
                             <td>
-                                <div className="fw-medium text-primary bg-primary bg-opacity-10 rounded-pill px-3 py-1 d-inline-block">Sem {cls.semester}</div>
+                                {!cls.semester ? (
+                                    <span className="badge bg-warning bg-opacity-25 text-dark border border-warning rounded-pill px-3 py-1">
+                                        <i className="bi bi-exclamation-circle me-1"></i>Not Set (Edit)
+                                    </span>
+                                ) : cls.term_type === 'yearly' ? (
+                                    <div className="fw-medium text-success bg-success bg-opacity-10 border border-success border-opacity-25 rounded-pill px-3 py-1 d-inline-block">
+                                        Year {cls.semester}
+                                    </div>
+                                ) : (
+                                    <div className="fw-medium text-primary bg-primary bg-opacity-10 rounded-pill px-3 py-1 d-inline-block">
+                                        Sem {cls.semester}
+                                    </div>
+                                )}
                             </td>
                             <td>
                                 <div className="d-flex align-items-center flex-wrap gap-1">
@@ -707,7 +726,7 @@ const Classes = () => {
                             <td className="pe-4">
                                 <ActionButtons
                                     onEdit={() => openEditModal(cls)}
-                                    onDelete={() => handleDelete(cls.id, `${cls.program_name} Sem ${cls.semester}`)}
+                                    onDelete={() => handleDelete(cls.id, `${cls.program_name} ${cls.semester ? (cls.term_type === 'yearly' ? `Year ${cls.semester}` : `Sem ${cls.semester}`) : '(Year/Sem Not Set)'}`)}
                                 />
                             </td>
                         </tr>
@@ -756,26 +775,45 @@ const Classes = () => {
                     )}
                 </div>
 
-                <div className="row mb-4">
-                    <div className="col-md-8 mb-3">
+                <div className="row mb-3">
+                    <div className="col-md-5 mb-3">
                         <label className="form-label fw-semibold small">Program Name <span className="text-danger">*</span></label>
                         <input
                             type="text"
                             className={`form-control ${errors.program_name ? 'is-invalid' : ''}`}
-                            placeholder="e.g., BTech CSE (AI/DS)"
+                            placeholder="e.g., BTech CSE or D.Pharm"
                             {...register('program_name', { required: 'Program name is required' })}
                         />
                         {errors.program_name && <div className="invalid-feedback">{errors.program_name.message}</div>}
                     </div>
+                    <div className="col-md-3 mb-3">
+                        <label className="form-label fw-semibold small">Course System <span className="text-danger">*</span></label>
+                        <select
+                            className="form-select"
+                            {...register('term_type')}
+                            onChange={(e) => {
+                                const nextType = e.target.value;
+                                setValue('term_type', nextType);
+                                setValue('semester', '');
+                            }}
+                        >
+                            <option value="semester">Semester Wise</option>
+                            <option value="yearly">Yearly Wise</option>
+                        </select>
+                    </div>
                     <div className="col-md-4 mb-3">
-                        <label className="form-label fw-semibold small">Semester <span className="text-danger">*</span></label>
+                        <label className="form-label fw-semibold small">
+                            {watchTermType === 'yearly' ? 'Year' : 'Semester'} <span className="text-danger">*</span>
+                        </label>
                         <select
                             className={`form-select ${errors.semester ? 'is-invalid' : ''}`}
-                            {...register('semester', { required: 'Semester is required' })}
+                            {...register('semester', { required: `${watchTermType === 'yearly' ? 'Year' : 'Semester'} is required` })}
                         >
                             <option value="">Select...</option>
                             {availableSemesters.map(s => (
-                                <option key={s} value={s}>Semester {s}</option>
+                                <option key={s} value={s}>
+                                    {watchTermType === 'yearly' ? `Year ${s}` : `Semester ${s}`}
+                                </option>
                             ))}
                         </select>
                         {errors.semester && <div className="invalid-feedback">{errors.semester.message}</div>}
@@ -913,6 +951,13 @@ const Classes = () => {
                     <a href="/templates/class_upload_template.csv" download className="btn btn-sm btn-outline-success rounded-pill px-4">
                         <i className="bi bi-download me-2"></i> Download Template
                     </a>
+                </div>
+
+                <div className="alert alert-success py-2 small mb-3 d-flex align-items-start gap-2 border-0 bg-success bg-opacity-10 text-success-emphasis">
+                    <i className="bi bi-calendar2-week mt-1"></i>
+                    <div>
+                        <strong>Note (Semester / Yearly Programs):</strong> In the <strong>Semester</strong> column, enter <code>1, 3, 5...</code> for Semester courses or <strong><code>Year 1</code>, <code>Year 2</code></strong> (e.g. <code>Y1</code>, <code>1st Year</code>) for Yearly courses. If left blank, the class will still be imported so you can set Year/Semester manually later via <strong>Edit</strong>.
+                    </div>
                 </div>
 
                 <div className="alert alert-info py-2 small mb-4 d-flex align-items-start gap-2 border-0 bg-primary bg-opacity-10 text-primary-emphasis">

@@ -17,7 +17,7 @@ export const getAllocations = async (req, res, next) => {
                    s.full_name as subject_name, s.short_code as subject_code, s.subject_type, s.total_credits, s.l_credit, s.t_credit, s.p_credit, s.is_nptel, s.nptel_mode, s.department_id as subject_department_id,
                    t.full_name as teacher_name, t.employee_code, t.photo,
                    sec.section_name,
-                   c.program_name, c.semester,
+                   c.program_name, c.semester, c.term_type,
                    sess.name as session_name
             FROM section_subjects ss
             JOIN subjects s ON ss.subject_id = s.id
@@ -147,7 +147,7 @@ export const getAllocationMatrix = async (req, res, next) => {
 
         // 1. Fetch classes and sections for this department
         const [sectionsData] = await db.query(`
-            SELECT c.id as class_id, c.program_name, c.semester, sec.id as section_id, sec.section_name,
+            SELECT c.id as class_id, c.program_name, c.semester, c.term_type, sec.id as section_id, sec.section_name,
                    c.class_teacher_id, t.full_name as class_teacher_name
             FROM classes c
             LEFT JOIN teachers t ON c.class_teacher_id = t.id
@@ -189,6 +189,7 @@ export const getAllocationMatrix = async (req, res, next) => {
                     class_id: row.class_id,
                     program_name: row.program_name,
                     semester: row.semester,
+                    term_type: row.term_type || 'semester',
                     class_teacher_id: row.class_teacher_id,
                     class_teacher_name: row.class_teacher_name,
                     sections: []
@@ -481,7 +482,7 @@ export const electivePreview = async (req, res, next) => {
 
         // Get all classes for this dept+session with their selected electives
         const [classesData] = await db.query(`
-            SELECT c.id as class_id, c.program_name, c.semester,
+            SELECT c.id as class_id, c.program_name, c.semester, c.term_type,
                    ce.subject_id as selected_elective_id,
                    s.full_name as elective_name, s.short_code as elective_code
             FROM classes c
@@ -557,7 +558,7 @@ export const bulkTemplate = async (req, res, next) => {
 
         // Fetch sections
         const [sectionsData] = await db.query(`
-            SELECT c.id as class_id, c.program_name, c.semester,
+            SELECT c.id as class_id, c.program_name, c.semester, c.term_type,
                    sec.id as section_id, sec.section_name
             FROM classes c
             JOIN sections sec ON c.id = sec.class_id
@@ -688,7 +689,7 @@ export const bulkUpload = async (req, res, next) => {
 
         // Load mappings
         const [sectionsData] = await db.query(`
-            SELECT c.id as class_id, c.program_name, c.semester,
+            SELECT c.id as class_id, c.program_name, c.semester, c.term_type,
                    sec.id as section_id, sec.section_name
             FROM classes c
             JOIN sections sec ON c.id = sec.class_id

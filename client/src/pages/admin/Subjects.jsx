@@ -478,11 +478,12 @@ const Subjects = () => {
 
     const classOptions = [];
     const seen = new Set();
-    classes.filter(c => c.session_id === Number(sessionFilter) && (!deptFilter || c.department_id === Number(deptFilter))).forEach(c => {
-        const key = `${c.semester}-${c.program_name}`;
+    classes.filter(c => c.session_id === Number(sessionFilter) && (!deptFilter || c.department_id === Number(deptFilter)) && c.semester).forEach(c => {
+        const termType = c.term_type || 'semester';
+        const key = `${termType}-${c.semester}-${c.program_name}`;
         if (!seen.has(key)) {
             seen.add(key);
-            classOptions.push({ semester: c.semester, program_name: c.program_name });
+            classOptions.push({ semester: c.semester, program_name: c.program_name, term_type: termType });
         }
     });
     classOptions.sort((a, b) => a.semester - b.semester || a.program_name.localeCompare(b.program_name));
@@ -953,7 +954,7 @@ const Subjects = () => {
                         <select className="form-select form-select-sm bg-light rounded-pill border-0 px-3 w-auto" value={classFilter} onChange={handleClassFilter}>
                             <option value="">All Active Classes</option>
                             {classOptions.map((cls, idx) => (
-                                <option key={idx} value={JSON.stringify(cls)}>Semester {cls.semester} - {cls.program_name}</option>
+                                <option key={idx} value={JSON.stringify(cls)}>{cls.term_type === 'yearly' ? 'Year' : 'Semester'} {cls.semester} - {cls.program_name}</option>
                             ))}
                         </select>
                     </div>
@@ -1098,15 +1099,25 @@ const Subjects = () => {
                             )}
                         </select>
                     </div>
-                    <div className="col-md-6 mb-3">
-                        <label className="form-label fw-semibold small">Semester</label>
-                        <select className="form-select" {...register('semester')}>
-                            <option value="">Any / Elective</option>
-                            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(s => (
-                                <option key={s} value={s}>Semester {s}</option>
-                            ))}
-                        </select>
-                    </div>
+                    {(() => {
+                        const isProgYearly = classes.some(c =>
+                            (!watch('department_id') || c.department_id === Number(watch('department_id'))) &&
+                            c.program_name === watch('program_name') &&
+                            c.term_type === 'yearly'
+                        );
+                        const termNums = isProgYearly ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+                        return (
+                            <div className="col-md-6 mb-3">
+                                <label className="form-label fw-semibold small">{isProgYearly ? 'Year' : 'Semester / Year'}</label>
+                                <select className="form-select" {...register('semester')}>
+                                    <option value="">Any / Elective</option>
+                                    {termNums.map(s => (
+                                        <option key={s} value={s}>{isProgYearly ? 'Year' : 'Semester'} {s}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        );
+                    })()}
                 </div>
 
                 {(() => {
@@ -1428,7 +1439,7 @@ const Subjects = () => {
                                 >
                                     <option value="">-- All Classes of Selected Department --</option>
                                     {classOptions.map((cls, idx) => (
-                                        <option key={idx} value={JSON.stringify(cls)}>Semester {cls.semester} - {cls.program_name}</option>
+                                        <option key={idx} value={JSON.stringify(cls)}>{cls.term_type === 'yearly' ? 'Year' : 'Semester'} {cls.semester} - {cls.program_name}</option>
                                     ))}
                                 </select>
                             </div>
@@ -1441,7 +1452,7 @@ const Subjects = () => {
                                         <div className="small">
                                             Are you absolutely sure you want to delete subjects for
                                             <strong> {deleteDeptFilter === 'all' ? 'All Departments' : departments.find(d => d.id === parseInt(deleteDeptFilter))?.name}</strong>
-                                            {deleteClassFilter ? ` (${JSON.parse(deleteClassFilter).program_name} - Semester ${JSON.parse(deleteClassFilter).semester})` : ''}?
+                                            {deleteClassFilter ? (() => { const d = JSON.parse(deleteClassFilter); return ` (${d.program_name} - ${d.term_type === 'yearly' ? 'Year' : 'Semester'} ${d.semester})`; })() : ''}?
                                         </div>
                                     </div>
                                 </div>

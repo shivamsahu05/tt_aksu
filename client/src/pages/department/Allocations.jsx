@@ -256,7 +256,7 @@ const Allocations = () => {
                     withSelected.forEach(cls => {
                         const electiveList = cls.selected_electives.map(e => `<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:12px;font-size:12px;margin:2px;display:inline-block;">${e.name} (${e.code})</span>`).join(' ');
                         popupHtml += `<div style="margin-bottom:6px;padding:6px 10px;background:#f9fafb;border-radius:6px;">
-                            <b>${cls.program_name}</b> <span style="color:#6b7280;">Sem ${cls.semester}</span><br/>
+                            <b>${cls.program_name}</b> <span style="color:#6b7280;">${cls.term_type === 'yearly' ? 'Year' : 'Sem'} ${cls.semester || 'Not Set'}</span><br/>
                             ${electiveList}
                         </div>`;
                     });
@@ -269,7 +269,7 @@ const Allocations = () => {
                     withNone.forEach(cls => {
                         const notSelectedList = cls.not_selected_electives.map(e => `<span style="background:#fee2e2;color:#991b1b;padding:2px 8px;border-radius:12px;font-size:12px;margin:2px;display:inline-block;">${e.name} (${e.code})</span>`).join(' ');
                         popupHtml += `<div style="margin-bottom:6px;padding:6px 10px;background:#f9fafb;border-radius:6px;">
-                            <b>${cls.program_name}</b> <span style="color:#6b7280;">Sem ${cls.semester}</span><br/>
+                            <b>${cls.program_name}</b> <span style="color:#6b7280;">${cls.term_type === 'yearly' ? 'Year' : 'Sem'} ${cls.semester || 'Not Set'}</span><br/>
                             <span style="font-size:12px;color:#6b7280;">Available but not selected: </span>${notSelectedList || '<span style="color:#6b7280;font-size:12px;">None</span>'}
                         </div>`;
                     });
@@ -688,7 +688,7 @@ const Allocations = () => {
                                 <option value="all">All Classes (Combined Stats)</option>
                                 <option value="all_detailed">All Classes (Detailed Matrix)</option>
                                 {matrixData.map((c, i) => (
-                                    <option key={c.class_id} value={i}>{c.program_name} (Sem {c.semester})</option>
+                                    <option key={c.class_id} value={i}>{c.program_name} ({c.term_type === 'yearly' ? 'Year' : 'Sem'} {c.semester || 'Not Set'})</option>
                                 ))}
                             </select>
                         </div>
@@ -840,8 +840,8 @@ const Allocations = () => {
                                 <span className="fw-bold text-dark fs-6 text-nowrap">
                                     {matrixData[currentClassIndex].program_name}
                                 </span>
-                                <span className="badge bg-primary rounded-pill px-3 py-1">
-                                    Semester {matrixData[currentClassIndex].semester}
+                                <span className={`badge ${matrixData[currentClassIndex].term_type === 'yearly' ? 'bg-success' : 'bg-primary'} rounded-pill px-3 py-1`}>
+                                    {matrixData[currentClassIndex].term_type === 'yearly' ? 'Year' : 'Semester'} {matrixData[currentClassIndex].semester || 'Not Set'}
                                 </span>
                                 <span className="badge bg-white text-dark border rounded-pill px-2 py-1 small">
                                     {currentClassIndex + 1} of {matrixData.length}
@@ -947,7 +947,7 @@ const Allocations = () => {
                                     <i className="bi bi-mortarboard-fill fs-5"></i>
                                 </div>
                                 <div>
-                                    <h5 className="mb-0 fw-bold text-dark">{classItem.program_name} <span className="text-muted fw-normal ms-2">Semester {classItem.semester}</span></h5>
+                                    <h5 className="mb-0 fw-bold text-dark">{classItem.program_name} <span className="text-muted fw-normal ms-2">{classItem.term_type === 'yearly' ? 'Year' : 'Semester'} {classItem.semester || 'Not Set'}</span></h5>
                                     {classItem.class_teacher_name && (
                                         <div className="small text-primary fw-semibold mt-1">
                                             <i className="bi bi-person-badge me-1"></i> Class Teacher: {classItem.class_teacher_name}
@@ -1107,16 +1107,21 @@ const Allocations = () => {
                             <div className="modal-body py-4">
                                 {(() => {
                                     const groupedBySemester = matrixData.reduce((acc, c, originalIdx) => {
-                                        const sem = c.semester;
+                                        const sem = c.semester ? `${c.term_type === 'yearly' ? 'Year' : 'Semester'} ${c.semester}` : 'Not Set';
                                         if (!acc[sem]) acc[sem] = [];
                                         acc[sem].push({ ...c, originalIdx });
                                         return acc;
                                     }, {});
-                                    const sortedSemesters = Object.keys(groupedBySemester).sort((a, b) => parseInt(a) - parseInt(b));
+                                    const sortedSemesters = Object.keys(groupedBySemester).sort((a, b) => {
+                                        const orderA = a.startsWith('Year') ? 1 : 0;
+                                        const orderB = b.startsWith('Year') ? 1 : 0;
+                                        if (orderA !== orderB) return orderA - orderB;
+                                        return (parseInt(a.replace(/\D/g, ''), 10) || 0) - (parseInt(b.replace(/\D/g, ''), 10) || 0);
+                                    });
                                     
                                     return sortedSemesters.map(sem => (
                                         <div key={sem} className="mb-4">
-                                            <h6 className="fw-bold text-primary mb-3 ps-2 border-start border-primary border-4">Semester {sem}</h6>
+                                            <h6 className="fw-bold text-primary mb-3 ps-2 border-start border-primary border-4">{sem}</h6>
                                             <div className="list-group list-group-flush border rounded-4 overflow-hidden">
                                                 {groupedBySemester[sem].map((c) => {
                                                     const idx = c.originalIdx;
@@ -1420,7 +1425,7 @@ const Allocations = () => {
                                                             </div>
                                                             <div className="d-flex align-items-center gap-2 mt-3 p-2 bg-light rounded-3 border">
                                                                 <i className="bi bi-mortarboard text-secondary"></i>
-                                                                <span className="fw-semibold">{alloc.program_name} Sem {alloc.semester}</span>
+                                                                <span className="fw-semibold">{alloc.program_name} {alloc.term_type === 'yearly' ? 'Year' : 'Sem'} {alloc.semester || 'Not Set'}</span>
                                                                 <span className="badge bg-secondary text-white ms-auto">Section {alloc.section_name}</span>
                                                             </div>
                                                         </div>

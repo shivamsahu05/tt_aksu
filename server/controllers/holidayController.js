@@ -3,14 +3,143 @@ import fs from 'fs';
 import path from 'path';
 import xlsx from 'xlsx';
 
+const MONTH_MAP = {
+    jan: 1, january: 1,
+    feb: 2, february: 2,
+    mar: 3, march: 3,
+    apr: 4, april: 4,
+    may: 5,
+    jun: 6, june: 6,
+    jul: 7, july: 7,
+    aug: 8, august: 8,
+    sep: 9, sept: 9, september: 9,
+    oct: 10, october: 10,
+    nov: 11, november: 11,
+    dec: 12, december: 12
+};
+
+// Normalize date values (YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY, DD-MMM-YYYY, or Excel serial) to YYYY-MM-DD without timezone drift
+const normalizeDateString = (rawVal) => {
+    if (rawVal === undefined || rawVal === null) return null;
+    const str = String(rawVal).trim();
+    if (!str) return null;
+
+    let y, m, d;
+
+    // 1. Excel serial number
+    if (/^\d+(\.\d+)?$/.test(str)) {
+        const excelDate = xlsx.SSF.parse_date_code(Number(str));
+        if (!excelDate || !excelDate.y || !excelDate.m || !excelDate.d) return null;
+        y = excelDate.y;
+        m = excelDate.m;
+        d = excelDate.d;
+    } else {
+        // 2. YYYY-MM-DD or YYYY/MM/DD
+        let match = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+        if (match) {
+            y = parseInt(match[1], 10);
+            m = parseInt(match[2], 10);
+            d = parseInt(match[3], 10);
+        } else {
+            // 3. DD-MM-YYYY or DD/MM/YYYY
+            match = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+            if (match) {
+                const p1 = parseInt(match[1], 10);
+                const p2 = parseInt(match[2], 10);
+                y = parseInt(match[3], 10);
+                if (p2 > 12 && p1 <= 12) {
+                    // MM/DD/YYYY fallback
+                    m = p1;
+                    d = p2;
+                } else {
+                    // Standard DD/MM/YYYY
+                    d = p1;
+                    m = p2;
+                }
+            } else {
+                // 4. DD-MMM-YYYY / DD MMM YYYY / DD-MMM-YY
+                match = str.match(/^(\d{1,2})[\s\-]+([A-Za-z]{3,9})[\s\-]+(\d{2,4})$/);
+                if (match) {
+                    d = parseInt(match[1], 10);
+                    m = MONTH_MAP[match[2].toLowerCase()];
+                    y = parseInt(match[3], 10);
+                    if (y < 100) y += 2000;
+                }
+            }
+        }
+    }
+
+    if (!y || !m || !d) return null;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+        return null;
+    }
+
+    return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+};
+
+// Expand an inclusive YYYY-MM-DD range into an array of YYYY-MM-DD strings
+const expandDateRange = (fromStr, toStr) => {
+    const [y1, m1, d1] = fromStr.split('-').map(Number);
+    const [y2, m2, d2] = toStr.split('-').map(Number);
+    const startMs = Date.UTC(y1, m1 - 1, d1);
+    const endMs = Date.UTC(y2, m2 - 1, d2);
+
+    if (endMs < startMs) {
+        return { error: 'To Date cannot be earlier than From Date.' };
+    }
+
+    const diffDays = Math.round((endMs - startMs) / 86400000) + 1;
+    if (diffDays > 366) {
+        return { error: 'Holiday date range cannot exceed 366 days at once.' };
+    }
+
+    const dates = [];
+    for (let ms = startMs; ms <= endMs; ms += 86400000) {
+        const dt = new Date(ms);
+        const yyyy = String(dt.getUTCFullYear()).padStart(4, '0');
+        const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+        const dd = String(dt.getUTCDate()).padStart(2, '0');
+        dates.push(`${yyyy}-${mm}-${dd}`);
+    }
+    return { dates };
+};
+
+// RFC-4180 CSV line parser that respects quoted fields containing commas
+const parseCsvLine = (line) => {
+    const result = [];
+    let current = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+            if (inQuotes && line[i + 1] === '"') {
+                current += '"';
+                i++;
+            } else {
+                inQuotes = !inQuotes;
+            }
+        } else if (ch === ',' && !inQuotes) {
+            result.push(current.trim());
+            current = '';
+        } else {
+            current += ch;
+        }
+    }
+    result.push(current.trim());
+    return result;
+};
+
 // @route   GET /api/holidays
 // Fetch holidays with optional filters: session_id, year, department_id
 export const getHolidays = async (req, res) => {
     try {
-        const { session_id, year, department_id, search } = req.query;
+        const { session_id, year, department_id, search, is_active } = req.query;
 
         let query = `
             SELECT h.*, 
+                   DATE_FORMAT(h.holiday_date, '%Y-%m-%d') as holiday_date,
                    s.name as session_name,
                    d.name as department_name, 
                    d.short_code as department_code,
@@ -55,6 +184,11 @@ export const getHolidays = async (req, res) => {
             params.push(`%${search}%`, `%${search}%`);
         }
 
+        if (is_active !== undefined && is_active !== '') {
+            query += ' AND h.is_active = ?';
+            params.push(parseInt(is_active, 10) ? 1 : 0);
+        }
+
         query += ' ORDER BY h.holiday_date ASC';
 
         const [holidays] = await db.query(query, params);
@@ -67,18 +201,34 @@ export const getHolidays = async (req, res) => {
 };
 
 // @route   POST /api/holidays
-// Create a new holiday
+// Create a new holiday (supports single date or from_date -> to_date range)
 export const createHoliday = async (req, res) => {
     try {
-        let { name, session_id, year, holiday_date, department_id, description } = req.body;
+        let { name, session_id, year, holiday_date, from_date, to_date, department_id, description, is_active } = req.body;
+        const activeVal = is_active !== undefined ? (is_active === false || is_active === 0 || is_active === '0' ? 0 : 1) : 1;
 
         if (!name || !name.trim()) {
             return res.status(400).json({ success: false, message: 'Holiday name is required.' });
         }
 
-        if (!holiday_date) {
-            return res.status(400).json({ success: false, message: 'Holiday date is required.' });
+        const rawFrom = from_date || holiday_date;
+        const rawTo = to_date || rawFrom;
+
+        if (!rawFrom) {
+            return res.status(400).json({ success: false, message: 'Holiday From Date is required.' });
         }
+
+        const normalizedFrom = normalizeDateString(rawFrom);
+        const normalizedTo = normalizeDateString(rawTo);
+        if (!normalizedFrom || !normalizedTo) {
+            return res.status(400).json({ success: false, message: 'Invalid holiday date format. Please use YYYY-MM-DD.' });
+        }
+
+        const rangeResult = expandDateRange(normalizedFrom, normalizedTo);
+        if (rangeResult.error) {
+            return res.status(400).json({ success: false, message: rangeResult.error });
+        }
+        const dates = rangeResult.dates;
 
         // Default or sanitize session_id
         if (!session_id) {
@@ -88,14 +238,6 @@ export const createHoliday = async (req, res) => {
             } else {
                 return res.status(400).json({ success: false, message: 'Academic session is required.' });
             }
-        }
-
-        // Default year from holiday_date
-        if (!year) {
-            const dateParts = holiday_date.split('-');
-            year = parseInt(dateParts[0]) || new Date().getFullYear();
-        } else {
-            year = parseInt(year) || new Date().getFullYear();
         }
 
         // Department scoping - ensure null for global/empty, never NaN
@@ -109,9 +251,9 @@ export const createHoliday = async (req, res) => {
             finalDeptId = req.departmentId || req.user.department_id || null;
         }
 
-        // Check duplicate
-        let dupQuery = 'SELECT id FROM holidays WHERE session_id = ? AND holiday_date = ?';
-        let dupParams = [session_id, holiday_date];
+        // Check existing duplicates across all dates in range
+        let dupQuery = 'SELECT DATE_FORMAT(holiday_date, "%Y-%m-%d") as holiday_date FROM holidays WHERE session_id = ? AND holiday_date IN (?)';
+        let dupParams = [session_id, dates];
         if (finalDeptId === null) {
             dupQuery += ' AND department_id IS NULL';
         } else {
@@ -120,24 +262,48 @@ export const createHoliday = async (req, res) => {
         }
 
         const [existing] = await db.query(dupQuery, dupParams);
-        if (existing.length > 0) {
-            return res.status(400).json({ 
-                success: false, 
-                message: 'A holiday is already declared for this date and department scope.' 
+        const existingSet = new Set(existing.map(r => r.holiday_date));
+        const datesToInsert = dates.filter(d => !existingSet.has(d));
+
+        if (datesToInsert.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: dates.length === 1
+                    ? 'A holiday is already declared for this date and department scope.'
+                    : 'Holidays are already declared for all dates in this range and department scope.'
             });
         }
 
         const createdBy = req.user ? req.user.id : null;
+        const trimmedName = name.trim();
+        const trimmedDesc = description?.trim() || null;
 
-        const [result] = await db.query(`
-            INSERT INTO holidays (name, session_id, year, department_id, holiday_date, description, created_by)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        `, [name.trim(), session_id, year, finalDeptId, holiday_date, description?.trim() || null, createdBy]);
+        const insertValues = datesToInsert.map(d => {
+            const rowYear = parseInt(d.split('-')[0], 10) || parseInt(year, 10) || new Date().getFullYear();
+            return [trimmedName, session_id, rowYear, finalDeptId, d, trimmedDesc, activeVal, createdBy];
+        });
+
+        const [result] = await db.query(
+            'INSERT INTO holidays (name, session_id, year, department_id, holiday_date, description, is_active, created_by) VALUES ?',
+            [insertValues]
+        );
+
+        const skippedCount = dates.length - datesToInsert.length;
+        let msg = datesToInsert.length === 1
+            ? 'Holiday created successfully'
+            : `${datesToInsert.length} holiday days created successfully (${normalizedFrom} to ${normalizedTo})`;
+        if (skippedCount > 0) {
+            msg += ` — ${skippedCount} duplicate date(s) skipped`;
+        }
 
         res.status(201).json({
             success: true,
-            message: 'Holiday created successfully',
-            data: { id: result.insertId }
+            message: msg,
+            data: {
+                id: result.insertId,
+                inserted: datesToInsert.length,
+                skipped: skippedCount
+            }
         });
     } catch (error) {
         console.error('Error creating holiday:', error);
@@ -146,11 +312,11 @@ export const createHoliday = async (req, res) => {
 };
 
 // @route   PUT /api/holidays/:id
-// Update an existing holiday
+// Update an existing holiday (if a To Date > From Date range is supplied, updates current row and adds remaining days)
 export const updateHoliday = async (req, res) => {
     try {
         const { id } = req.params;
-        let { name, session_id, year, holiday_date, department_id, description } = req.body;
+        let { name, session_id, year, holiday_date, from_date, to_date, department_id, description, is_active } = req.body;
 
         const [rows] = await db.query('SELECT * FROM holidays WHERE id = ?', [id]);
         if (rows.length === 0) {
@@ -164,7 +330,7 @@ export const updateHoliday = async (req, res) => {
             if (current.department_id === null) {
                 return res.status(403).json({ success: false, message: 'Department admin cannot edit university-wide holidays.' });
             }
-            if (current.department_id !== userDeptId) {
+            if (Number(current.department_id) !== Number(userDeptId)) {
                 return res.status(403).json({ success: false, message: 'Unauthorized to edit holidays of other departments.' });
             }
             department_id = userDeptId;
@@ -174,16 +340,27 @@ export const updateHoliday = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Holiday name is required.' });
         }
 
-        if (!holiday_date) {
-            return res.status(400).json({ success: false, message: 'Holiday date is required.' });
+        const rawFrom = from_date || holiday_date;
+        const rawTo = to_date || rawFrom;
+
+        if (!rawFrom) {
+            return res.status(400).json({ success: false, message: 'Holiday From Date is required.' });
         }
 
-        if (!year) {
-            const dateParts = holiday_date.split('-');
-            year = parseInt(dateParts[0]) || current.year;
-        } else {
-            year = parseInt(year) || current.year;
+        const normalizedFrom = normalizeDateString(rawFrom);
+        const normalizedTo = normalizeDateString(rawTo);
+        if (!normalizedFrom || !normalizedTo) {
+            return res.status(400).json({ success: false, message: 'Invalid holiday date format. Please use YYYY-MM-DD.' });
         }
+
+        const rangeResult = expandDateRange(normalizedFrom, normalizedTo);
+        if (rangeResult.error) {
+            return res.status(400).json({ success: false, message: rangeResult.error });
+        }
+        const dates = rangeResult.dates;
+
+        const primaryYear = parseInt(normalizedFrom.split('-')[0], 10) || parseInt(year, 10) || current.year;
+        const targetSessionId = session_id || current.session_id;
 
         let finalDeptId = null;
         if (department_id !== undefined && department_id !== null && department_id !== '' && department_id !== 'null' && department_id !== 'global') {
@@ -191,9 +368,9 @@ export const updateHoliday = async (req, res) => {
             finalDeptId = isNaN(parsed) ? null : parsed;
         }
 
-        // Check duplicate excluding this ID
+        // Check duplicate excluding this ID for primary date
         let dupQuery = 'SELECT id FROM holidays WHERE session_id = ? AND holiday_date = ? AND id != ?';
-        let dupParams = [session_id || current.session_id, holiday_date, id];
+        let dupParams = [targetSessionId, normalizedFrom, id];
         if (finalDeptId === null) {
             dupQuery += ' AND department_id IS NULL';
         } else {
@@ -203,27 +380,75 @@ export const updateHoliday = async (req, res) => {
 
         const [dup] = await db.query(dupQuery, dupParams);
         if (dup.length > 0) {
-            return res.status(400).json({ 
-                success: false, 
-                message: 'Another holiday already exists for this date and department scope.' 
+            return res.status(400).json({
+                success: false,
+                message: 'Another holiday already exists for this date and department scope.'
             });
         }
 
+        const trimmedName = name.trim();
+        const trimmedDesc = description?.trim() || null;
+        const activeVal = is_active !== undefined
+            ? (is_active === false || is_active === 0 || is_active === '0' ? 0 : 1)
+            : (current.is_active !== undefined ? current.is_active : 1);
+
         await db.query(`
             UPDATE holidays 
-            SET name = ?, session_id = ?, year = ?, department_id = ?, holiday_date = ?, description = ?
+            SET name = ?, session_id = ?, year = ?, department_id = ?, holiday_date = ?, description = ?, is_active = ?
             WHERE id = ?
         `, [
-            name.trim(),
-            session_id || current.session_id,
-            year,
+            trimmedName,
+            targetSessionId,
+            primaryYear,
             finalDeptId,
-            holiday_date,
-            description?.trim() || null,
+            normalizedFrom,
+            trimmedDesc,
+            activeVal,
             id
         ]);
 
-        res.json({ success: true, message: 'Holiday updated successfully' });
+        // If extended into a multi-day range, add the remaining dates (skipping any duplicates)
+        let extraInserted = 0;
+        if (dates.length > 1) {
+            const extraDates = dates.slice(1);
+            let extraDupQuery = 'SELECT DATE_FORMAT(holiday_date, "%Y-%m-%d") as holiday_date FROM holidays WHERE session_id = ? AND holiday_date IN (?)';
+            let extraDupParams = [targetSessionId, extraDates];
+            if (finalDeptId === null) {
+                extraDupQuery += ' AND department_id IS NULL';
+            } else {
+                extraDupQuery += ' AND department_id = ?';
+                extraDupParams.push(finalDeptId);
+            }
+            const [existingExtra] = await db.query(extraDupQuery, extraDupParams);
+            const existingSet = new Set(existingExtra.map(r => r.holiday_date));
+            const extraToInsert = extraDates.filter(d => !existingSet.has(d));
+
+            if (extraToInsert.length > 0) {
+                const createdBy = req.user ? req.user.id : current.created_by;
+                const extraValues = extraToInsert.map(d => [
+                    trimmedName,
+                    targetSessionId,
+                    parseInt(d.split('-')[0], 10) || primaryYear,
+                    finalDeptId,
+                    d,
+                    trimmedDesc,
+                    activeVal,
+                    createdBy
+                ]);
+                await db.query(
+                    'INSERT INTO holidays (name, session_id, year, department_id, holiday_date, description, is_active, created_by) VALUES ?',
+                    [extraValues]
+                );
+                extraInserted = extraToInsert.length;
+            }
+        }
+
+        res.json({
+            success: true,
+            message: extraInserted > 0
+                ? `Holiday updated and ${extraInserted} additional day(s) added (${normalizedFrom} to ${normalizedTo})`
+                : 'Holiday updated successfully'
+        });
     } catch (error) {
         console.error('Error updating holiday:', error);
         res.status(500).json({ success: false, message: error.message || 'Server error while updating holiday' });
@@ -247,7 +472,7 @@ export const deleteHoliday = async (req, res) => {
             if (current.department_id === null) {
                 return res.status(403).json({ success: false, message: 'Department admin cannot delete university-wide holidays.' });
             }
-            if (current.department_id !== userDeptId) {
+            if (Number(current.department_id) !== Number(userDeptId)) {
                 return res.status(403).json({ success: false, message: 'Unauthorized to delete holidays of other departments.' });
             }
         }
@@ -260,8 +485,46 @@ export const deleteHoliday = async (req, res) => {
     }
 };
 
+// @route   PATCH /api/holidays/:id/toggle
+// Toggle Active / Inactive status of a holiday
+export const toggleHolidayStatus = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const [rows] = await db.query('SELECT * FROM holidays WHERE id = ?', [id]);
+        if (rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Holiday not found' });
+        }
+        const current = rows[0];
+
+        if (req.user && req.user.role === 'DEPARTMENT_ADMIN') {
+            const userDeptId = req.departmentId || req.user.department_id;
+            if (current.department_id === null) {
+                return res.status(403).json({ success: false, message: 'Department admin cannot modify university-wide holidays.' });
+            }
+            if (Number(current.department_id) !== Number(userDeptId)) {
+                return res.status(403).json({ success: false, message: 'Unauthorized to modify holidays of other departments.' });
+            }
+        }
+
+        const nextStatus = req.body?.is_active !== undefined
+            ? (req.body.is_active === false || req.body.is_active === 0 || req.body.is_active === '0' ? 0 : 1)
+            : (current.is_active === 0 ? 1 : 0);
+
+        await db.query('UPDATE holidays SET is_active = ? WHERE id = ?', [nextStatus, id]);
+
+        res.json({
+            success: true,
+            is_active: nextStatus,
+            message: nextStatus ? 'Holiday activated successfully' : 'Holiday marked inactive successfully'
+        });
+    } catch (error) {
+        console.error('Error toggling holiday status:', error);
+        res.status(500).json({ success: false, message: 'Server error while updating holiday status' });
+    }
+};
+
 // @route   GET /api/holidays/check
-// Check if a specific date is a holiday
+// Check if a specific date is an active holiday
 export const checkHoliday = async (req, res) => {
     try {
         const { date, session_id, department_id } = req.query;
@@ -270,11 +533,11 @@ export const checkHoliday = async (req, res) => {
         }
 
         let query = `
-            SELECT h.*, s.name as session_name, d.name as department_name
+            SELECT h.*, DATE_FORMAT(h.holiday_date, '%Y-%m-%d') as holiday_date, s.name as session_name, d.name as department_name
             FROM holidays h
             JOIN academic_sessions s ON h.session_id = s.id
             LEFT JOIN departments d ON h.department_id = d.id
-            WHERE h.holiday_date = ?
+            WHERE h.holiday_date = ? AND h.is_active = 1
         `;
         const params = [date];
 
@@ -314,18 +577,38 @@ export const checkHoliday = async (req, res) => {
 };
 
 // @route   GET /api/holidays/download-template
-// Download a CSV template for bulk holiday upload
+// Download a CSV template for bulk holiday upload (role-aware & supports From-To date ranges)
 export const downloadHolidayTemplate = async (req, res) => {
     try {
-        const csvContent = [
-            // Header row
-            'name,holiday_date,department_scope,description',
-            // Example rows
-            'Diwali Vacation,2026-10-20,University-wide,Festival holiday for all departments',
-            'Republic Day,2026-01-26,University-wide,National holiday',
-            'Department Seminar,2026-11-15,Department-only,CSE department annual seminar day',
-        ].join('\r\n');
+        const [departments] = await db.query('SELECT id, name, short_code FROM departments ORDER BY name ASC');
+        const isDeptAdmin = req.user?.role === 'DEPARTMENT_ADMIN';
+        const userDeptId = req.departmentId || req.user?.department_id;
 
+        let csvLines;
+        if (isDeptAdmin) {
+            const myDept = departments.find(d => Number(d.id) === Number(userDeptId));
+            const deptLabel = myDept ? (myDept.short_code || myDept.name) : 'Department-only';
+            csvLines = [
+                'name,from_date,to_date,department_scope,description',
+                `Department Seminar,2026-11-15,2026-11-15,${deptLabel},Single day seminar for ${myDept ? myDept.name : 'your department'}`,
+                `Department Workshop,2026-12-10,2026-12-12,${deptLabel},3-day workshop (From-To date range)`,
+                `Guest Lecture,2026-09-05,,${deptLabel},Optional to_date (leave blank for single day)`
+            ];
+        } else {
+            const sampleDept = departments[0];
+            const sampleDeptCode = sampleDept ? (sampleDept.short_code || sampleDept.name) : 'CSAE';
+            const allCodesText = departments.length > 0
+                ? departments.map(d => d.short_code || d.name).join(' / ')
+                : 'Department Short Code';
+            csvLines = [
+                'name,from_date,to_date,department_scope,description',
+                'Diwali Vacation,2026-10-18,2026-10-22,University-wide,5-day festival vacation for all departments',
+                'Republic Day,2026-01-26,2026-01-26,University-wide,Single day national holiday',
+                `Department Seminar,2026-11-15,,${sampleDeptCode},Department holiday (use University-wide or dept code: ${allCodesText})`
+            ];
+        }
+
+        const csvContent = csvLines.join('\r\n');
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', 'attachment; filename="holidays_bulk_template.csv"');
         res.send('\uFEFF' + csvContent); // BOM for Excel UTF-8 compatibility
@@ -336,7 +619,7 @@ export const downloadHolidayTemplate = async (req, res) => {
 };
 
 // @route   POST /api/holidays/bulk-upload
-// Bulk upload holidays from CSV or XLSX file
+// Bulk upload holidays from CSV or XLSX file (supports single dates, From-To ranges, and per-row department_scope)
 export const bulkUploadHolidays = async (req, res) => {
     const uploadedFilePath = req.file?.path;
 
@@ -358,13 +641,56 @@ export const bulkUploadHolidays = async (req, res) => {
             }
         }
 
-        // Determine department scope for bulk (null = university-wide)
-        let bulkDeptId = null;
-        if (req.user?.role === 'DEPARTMENT_ADMIN') {
-            bulkDeptId = req.departmentId || req.user.department_id || null;
-        } else if (department_id && department_id !== '' && department_id !== 'null' && department_id !== 'global') {
-            const parsed = parseInt(department_id);
-            bulkDeptId = isNaN(parsed) ? null : parsed;
+        // Load departments for department_scope lookup
+        const [allDepartments] = await db.query('SELECT id, name, short_code FROM departments');
+        const deptById = new Map();
+        const deptByKey = new Map();
+        for (const d of allDepartments) {
+            deptById.set(Number(d.id), d);
+            if (d.short_code) deptByKey.set(d.short_code.trim().toLowerCase(), d);
+            if (d.name) deptByKey.set(d.name.trim().toLowerCase(), d);
+            if (d.name && d.short_code) {
+                deptByKey.set(`${d.name.trim().toLowerCase()} (${d.short_code.trim().toLowerCase()})`, d);
+            }
+        }
+
+        const findDepartmentByText = (rawText) => {
+            const clean = String(rawText || '').trim().toLowerCase();
+            if (!clean) return null;
+            if (deptByKey.has(clean)) return deptByKey.get(clean);
+            // Try matching short_code inside parentheses e.g. "Computer Science (CSAE)"
+            const parenMatch = clean.match(/\(([^)]+)\)\s*$/);
+            if (parenMatch && deptByKey.has(parenMatch[1].trim())) {
+                return deptByKey.get(parenMatch[1].trim());
+            }
+            return null;
+        };
+
+        const isDeptAdmin = req.user?.role === 'DEPARTMENT_ADMIN';
+        const myDeptId = isDeptAdmin ? Number(req.departmentId || req.user?.department_id) : null;
+        if (isDeptAdmin && !myDeptId) {
+            return res.status(400).json({ success: false, message: 'Department admin account is not linked to a department.' });
+        }
+        const myDept = myDeptId ? deptById.get(myDeptId) : null;
+
+        // Determine Super Admin dropdown override mode:
+        // 'auto' or '' => read per-row department_scope from file
+        // 'global' or 'null' => force University-wide (null) for all rows
+        // numeric id => force specific department_id for all rows
+        let overrideMode = 'auto';
+        let forcedDeptId = null;
+        if (isDeptAdmin) {
+            overrideMode = 'dept_admin';
+            forcedDeptId = myDeptId;
+        } else if (department_id === 'global' || department_id === 'null') {
+            overrideMode = 'forced';
+            forcedDeptId = null;
+        } else if (department_id && department_id !== 'auto' && department_id !== '') {
+            const parsed = parseInt(department_id, 10);
+            if (!isNaN(parsed)) {
+                overrideMode = 'forced';
+                forcedDeptId = parsed;
+            }
         }
 
         // Parse the file (CSV or XLSX)
@@ -372,35 +698,37 @@ export const bulkUploadHolidays = async (req, res) => {
         let rows = [];
 
         if (ext === '.csv') {
-            // Parse CSV manually
             const fileContent = fs.readFileSync(uploadedFilePath, 'utf-8').replace(/^\uFEFF/, ''); // strip BOM
             const lines = fileContent.split(/\r?\n/).filter(l => l.trim());
             if (lines.length < 2) {
                 return res.status(400).json({ success: false, message: 'CSV file is empty or has no data rows.' });
             }
 
-            // Detect header
-            const headerLine = lines[0];
-            const headers = headerLine.split(',').map(h => h.trim().toLowerCase().replace(/"/g, ''));
+            // Detect header using RFC-4180 CSV parser
+            const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase().replace(/^"|"$/g, '').trim());
 
-            const nameIdx = headers.findIndex(h => h === 'name' || h === 'holiday name' || h === 'title');
-            const dateIdx = headers.findIndex(h => h === 'holiday_date' || h === 'date' || h === 'holiday date');
-            const descIdx = headers.findIndex(h => h === 'description' || h === 'remarks' || h === 'note');
+            const nameIdx = headers.findIndex(h => ['name', 'holiday_name', 'holiday name', 'title'].includes(h));
+            const fromIdx = headers.findIndex(h => ['from_date', 'from date', 'start_date', 'start date', 'from', 'holiday_date', 'holiday date', 'date'].includes(h));
+            const toIdx = headers.findIndex(h => ['to_date', 'to date', 'end_date', 'end date', 'to'].includes(h));
+            const scopeIdx = headers.findIndex(h => ['department_scope', 'department scope', 'department', 'dept', 'scope', 'department_code', 'dept_code'].includes(h));
+            const descIdx = headers.findIndex(h => ['description', 'remarks', 'note', 'notes'].includes(h));
 
-            if (nameIdx === -1 || dateIdx === -1) {
-                return res.status(400).json({ 
-                    success: false, 
-                    message: 'Invalid template format. CSV must have "name" and "holiday_date" columns.' 
+            if (nameIdx === -1 || fromIdx === -1) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid template format. CSV must have "name" and "from_date" (or "holiday_date") columns.'
                 });
             }
 
             for (let i = 1; i < lines.length; i++) {
-                const cols = lines[i].split(',').map(c => c.trim().replace(/^"|"$/g, ''));
+                const cols = parseCsvLine(lines[i]);
                 const name = cols[nameIdx] || '';
-                const dateRaw = cols[dateIdx] || '';
+                const fromRaw = cols[fromIdx] || '';
+                const toRaw = toIdx >= 0 ? (cols[toIdx] || '') : '';
+                const scopeRaw = scopeIdx >= 0 ? (cols[scopeIdx] || '') : '';
                 const desc = descIdx >= 0 ? (cols[descIdx] || '') : '';
-                if (name && dateRaw) {
-                    rows.push({ name, holiday_date: dateRaw, description: desc });
+                if (name || fromRaw) {
+                    rows.push({ name, from_date: fromRaw, to_date: toRaw || fromRaw, department_scope: scopeRaw, description: desc });
                 }
             }
         } else {
@@ -411,7 +739,6 @@ export const bulkUploadHolidays = async (req, res) => {
             const jsonData = xlsx.utils.sheet_to_json(sheet, { defval: '' });
 
             for (const row of jsonData) {
-                // Normalize column names case-insensitively
                 const getVal = (...keys) => {
                     for (const k of keys) {
                         const found = Object.keys(row).find(r => r.toLowerCase().trim() === k.toLowerCase());
@@ -420,22 +747,14 @@ export const bulkUploadHolidays = async (req, res) => {
                     return '';
                 };
 
-                const name = getVal('name', 'holiday name', 'title');
-                let dateRaw = getVal('holiday_date', 'date', 'holiday date');
-                const desc = getVal('description', 'remarks', 'note');
+                const name = getVal('name', 'holiday_name', 'holiday name', 'title');
+                const fromRaw = getVal('from_date', 'from date', 'start_date', 'start date', 'from', 'holiday_date', 'holiday date', 'date');
+                const toRaw = getVal('to_date', 'to date', 'end_date', 'end date', 'to');
+                const scopeRaw = getVal('department_scope', 'department scope', 'department', 'dept', 'scope', 'department_code', 'dept_code');
+                const desc = getVal('description', 'remarks', 'note', 'notes');
 
-                // Handle Excel serial dates
-                if (dateRaw && !isNaN(Number(dateRaw))) {
-                    const excelDate = xlsx.SSF.parse_date_code(Number(dateRaw));
-                    if (excelDate) {
-                        const mm = String(excelDate.m).padStart(2, '0');
-                        const dd = String(excelDate.d).padStart(2, '0');
-                        dateRaw = `${excelDate.y}-${mm}-${dd}`;
-                    }
-                }
-
-                if (name && dateRaw) {
-                    rows.push({ name, holiday_date: dateRaw, description: desc });
+                if (name || fromRaw) {
+                    rows.push({ name, from_date: fromRaw, to_date: toRaw || fromRaw, department_scope: scopeRaw, description: desc });
                 }
             }
         }
@@ -444,62 +763,166 @@ export const bulkUploadHolidays = async (req, res) => {
             return res.status(400).json({ success: false, message: 'No valid rows found in the uploaded file.' });
         }
 
-        // Process rows
+        const isUniversalScopeText = (txt) => ['university-wide', 'university wide', 'university', 'all', 'all departments', 'global'].includes(txt);
+        const isGenericDeptText = (txt) => ['department-only', 'department only', 'department', 'dept', 'self', 'my department'].includes(txt);
+
+        // Process rows (expand each From-To range into daily entries)
         const results = { inserted: 0, skipped: 0, errors: [] };
         const createdBy = req.user ? req.user.id : null;
+        const filterYear = year && parseInt(year, 10) ? parseInt(year, 10) : null;
 
         for (const row of rows) {
             try {
-                // Normalize date to YYYY-MM-DD
-                let holidayDate = row.holiday_date.trim();
-                // Handle DD-MM-YYYY or DD/MM/YYYY formats
-                const ddmmyyyy = holidayDate.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-                if (ddmmyyyy) {
-                    holidayDate = `${ddmmyyyy[3]}-${ddmmyyyy[2].padStart(2, '0')}-${ddmmyyyy[1].padStart(2, '0')}`;
+                if (!row.name || !row.name.trim()) {
+                    results.errors.push({ row: row.from_date || 'Unnamed Row', reason: 'Holiday name is required.' });
+                    results.skipped++;
+                    continue;
                 }
-
-                // Validate date
-                const dateObj = new Date(holidayDate);
-                if (isNaN(dateObj.getTime())) {
-                    results.errors.push({ row: row.name, reason: `Invalid date format: "${row.holiday_date}"` });
+                if (!row.from_date) {
+                    results.errors.push({ row: row.name, reason: 'From Date is missing.' });
                     results.skipped++;
                     continue;
                 }
 
-                const normalizedDate = dateObj.toISOString().split('T')[0];
-                const rowYear = parseInt(normalizedDate.split('-')[0]);
+                // Resolve target department_id for this row
+                let rowDeptId = null;
+                const scopeText = String(row.department_scope || '').trim();
+                const scopeLower = scopeText.toLowerCase();
 
-                // Filter by year if provided
-                if (year && parseInt(year) && rowYear !== parseInt(year)) {
+                if (overrideMode === 'dept_admin') {
+                    if (!scopeText || isGenericDeptText(scopeLower)) {
+                        rowDeptId = myDeptId;
+                    } else if (isUniversalScopeText(scopeLower)) {
+                        results.errors.push({
+                            row: row.name,
+                            reason: `Department Admin cannot upload University-wide holidays (use "${myDept?.short_code || 'Department-only'}").`
+                        });
+                        results.skipped++;
+                        continue;
+                    } else {
+                        const matched = findDepartmentByText(scopeText);
+                        if (matched && Number(matched.id) === myDeptId) {
+                            rowDeptId = myDeptId;
+                        } else if (matched) {
+                            results.errors.push({
+                                row: row.name,
+                                reason: `Unauthorized: You can only upload holidays for ${myDept?.short_code || myDept?.name || 'your department'}, not "${scopeText}".`
+                            });
+                            results.skipped++;
+                            continue;
+                        } else {
+                            results.errors.push({
+                                row: row.name,
+                                reason: `Invalid department_scope "${scopeText}" for your department (${myDept?.short_code || myDept?.name}).`
+                            });
+                            results.skipped++;
+                            continue;
+                        }
+                    }
+                } else if (overrideMode === 'forced') {
+                    rowDeptId = forcedDeptId;
+                } else {
+                    // Super Admin Auto mode: interpret per-row department_scope
+                    if (!scopeText || isUniversalScopeText(scopeLower)) {
+                        rowDeptId = null;
+                    } else if (isGenericDeptText(scopeLower)) {
+                        results.errors.push({
+                            row: row.name,
+                            reason: 'Ambiguous scope "Department-only": please write the department code/name (e.g. CSAE, AGST) in department_scope, or select a specific Department Scope in the upload dialog.'
+                        });
+                        results.skipped++;
+                        continue;
+                    } else {
+                        const matched = findDepartmentByText(scopeText);
+                        if (!matched) {
+                            results.errors.push({
+                                row: row.name,
+                                reason: `Department "${scopeText}" not found. Use "University-wide" or a valid department code (${allDepartments.map(d => d.short_code).filter(Boolean).join(', ')}).`
+                            });
+                            results.skipped++;
+                            continue;
+                        }
+                        rowDeptId = Number(matched.id);
+                    }
+                }
+
+                const normalizedFrom = normalizeDateString(row.from_date);
+                const normalizedTo = normalizeDateString(row.to_date || row.from_date);
+
+                if (!normalizedFrom) {
+                    results.errors.push({ row: row.name, reason: `Invalid From Date format: "${row.from_date}"` });
                     results.skipped++;
-                    results.errors.push({ row: row.name, reason: `Year mismatch: date ${normalizedDate} is year ${rowYear}, expected ${year}` });
+                    continue;
+                }
+                if (!normalizedTo) {
+                    results.errors.push({ row: row.name, reason: `Invalid To Date format: "${row.to_date}"` });
+                    results.skipped++;
                     continue;
                 }
 
-                // Check duplicate
-                let dupQuery = 'SELECT id FROM holidays WHERE session_id = ? AND holiday_date = ?';
-                let dupParams = [resolvedSessionId, normalizedDate];
-                if (bulkDeptId === null) {
+                const rangeResult = expandDateRange(normalizedFrom, normalizedTo);
+                if (rangeResult.error) {
+                    results.errors.push({ row: row.name, reason: `${rangeResult.error} (${normalizedFrom} to ${normalizedTo})` });
+                    results.skipped++;
+                    continue;
+                }
+
+                // Filter dates by selected year if provided
+                const validDatesForYear = [];
+                for (const d of rangeResult.dates) {
+                    const rowYear = parseInt(d.split('-')[0], 10);
+                    if (filterYear && rowYear !== filterYear) {
+                        results.skipped++;
+                        results.errors.push({ row: row.name, reason: `Year mismatch: date ${d} is year ${rowYear}, expected ${filterYear}` });
+                    } else {
+                        validDatesForYear.push(d);
+                    }
+                }
+
+                if (validDatesForYear.length === 0) continue;
+
+                // Check existing duplicates for this row's dates & resolved department scope
+                let dupQuery = 'SELECT DATE_FORMAT(holiday_date, "%Y-%m-%d") as holiday_date FROM holidays WHERE session_id = ? AND holiday_date IN (?)';
+                let dupParams = [resolvedSessionId, validDatesForYear];
+                if (rowDeptId === null) {
                     dupQuery += ' AND department_id IS NULL';
                 } else {
                     dupQuery += ' AND department_id = ?';
-                    dupParams.push(bulkDeptId);
+                    dupParams.push(rowDeptId);
                 }
 
                 const [existing] = await db.query(dupQuery, dupParams);
-                if (existing.length > 0) {
-                    results.skipped++;
-                    results.errors.push({ row: row.name, reason: `Duplicate: holiday on ${normalizedDate} already exists.` });
-                    continue;
+                const existingSet = new Set(existing.map(r => r.holiday_date));
+
+                const datesToInsert = [];
+                for (const d of validDatesForYear) {
+                    if (existingSet.has(d)) {
+                        results.skipped++;
+                        results.errors.push({ row: row.name, reason: `Duplicate: holiday on ${d} already exists.` });
+                    } else {
+                        datesToInsert.push(d);
+                    }
                 }
 
-                // Insert
-                await db.query(
-                    'INSERT INTO holidays (name, session_id, year, department_id, holiday_date, description, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                    [row.name.trim(), resolvedSessionId, rowYear, bulkDeptId, normalizedDate, row.description?.trim() || null, createdBy]
-                );
-                results.inserted++;
+                if (datesToInsert.length > 0) {
+                    const trimmedName = row.name.trim();
+                    const trimmedDesc = row.description?.trim() || null;
+                    const insertValues = datesToInsert.map(d => [
+                        trimmedName,
+                        resolvedSessionId,
+                        parseInt(d.split('-')[0], 10),
+                        rowDeptId,
+                        d,
+                        trimmedDesc,
+                        createdBy
+                    ]);
 
+                    await db.query(
+                        'INSERT INTO holidays (name, session_id, year, department_id, holiday_date, description, created_by) VALUES ?',
+                        [insertValues]
+                    );
+                    results.inserted += datesToInsert.length;
+                }
             } catch (rowError) {
                 results.skipped++;
                 results.errors.push({ row: row.name || 'Unknown', reason: rowError.message });
@@ -511,7 +934,7 @@ export const bulkUploadHolidays = async (req, res) => {
             if (fs.existsSync(uploadedFilePath)) fs.unlinkSync(uploadedFilePath);
         } catch (_) {}
 
-        const message = `Bulk upload complete. ${results.inserted} holiday(s) added, ${results.skipped} skipped.`;
+        const message = `Bulk upload complete. ${results.inserted} holiday day(s) added, ${results.skipped} skipped.`;
         res.json({ success: true, message, data: results });
 
     } catch (error) {

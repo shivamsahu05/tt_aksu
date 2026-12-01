@@ -4,21 +4,183 @@ import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
 import ActionButtons from '../../components/common/ActionButtons';
+import StatusBadge from '../../components/common/StatusBadge';
 import FormModal from '../../components/common/FormModal';
 import { toast } from 'react-toastify';
 import Swal from 'sweetalert2';
+
+// Calendar-style Year Picker with decade navigation, direct typing, and optional "All Years"
+const YearPicker = ({ value, onChange, allowAll = false, size = 'md', required = false }) => {
+    const currentYear = new Date().getFullYear();
+    const numericVal = value ? parseInt(value, 10) : null;
+    const [open, setOpen] = useState(false);
+    const [decadeStart, setDecadeStart] = useState(() => {
+        const base = numericVal && !isNaN(numericVal) ? numericVal : currentYear;
+        return Math.floor(base / 12) * 12;
+    });
+    const wrapperRef = useRef(null);
+
+    useEffect(() => {
+        if (numericVal && !isNaN(numericVal)) {
+            setDecadeStart(Math.floor(numericVal / 12) * 12);
+        }
+    }, [numericVal]);
+
+    useEffect(() => {
+        if (!open) return;
+        const handleClickOutside = (e) => {
+            if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
+                setOpen(false);
+            }
+        };
+        const handleEsc = (e) => {
+            if (e.key === 'Escape') setOpen(false);
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        document.addEventListener('keydown', handleEsc);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            document.removeEventListener('keydown', handleEsc);
+        };
+    }, [open]);
+
+    const yearsGrid = Array.from({ length: 12 }, (_, idx) => decadeStart + idx);
+    const inputGroupClass = size === 'sm' ? 'input-group input-group-sm' : 'input-group';
+
+    return (
+        <div ref={wrapperRef} className="position-relative">
+            <div className={inputGroupClass}>
+                {allowAll ? (
+                    <button
+                        type="button"
+                        className="form-select text-start d-flex align-items-center justify-content-between bg-white"
+                        onClick={() => setOpen(prev => !prev)}
+                        style={{ cursor: 'pointer' }}
+                    >
+                        <span className={value ? 'text-dark fw-medium' : 'text-muted'}>
+                            {value ? value : 'All Years'}
+                        </span>
+                    </button>
+                ) : (
+                    <input
+                        type="number"
+                        className="form-control"
+                        min="2000"
+                        max="2100"
+                        value={value}
+                        onChange={(e) => onChange(e.target.value)}
+                        required={required}
+                    />
+                )}
+                <button
+                    type="button"
+                    className="btn btn-outline-secondary d-flex align-items-center"
+                    onClick={() => setOpen(prev => !prev)}
+                    title="Open Year Calendar"
+                >
+                    <i className="bi bi-calendar3"></i>
+                </button>
+            </div>
+
+            {open && (
+                <div
+                    className="card border shadow-lg rounded-3 position-absolute mt-1 p-2 bg-white"
+                    style={{ width: '248px', zIndex: 1080, left: 0 }}
+                >
+                    <div className="d-flex align-items-center justify-content-between mb-2 px-1">
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-light border px-2 py-0"
+                            onClick={() => setDecadeStart(prev => prev - 12)}
+                            title="Previous 12 years"
+                        >
+                            <i className="bi bi-chevron-left"></i>
+                        </button>
+                        <span className="fw-bold small text-dark">
+                            {decadeStart} – {decadeStart + 11}
+                        </span>
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-light border px-2 py-0"
+                            onClick={() => setDecadeStart(prev => prev + 12)}
+                            title="Next 12 years"
+                        >
+                            <i className="bi bi-chevron-right"></i>
+                        </button>
+                    </div>
+
+                    <div className="row g-1 mb-2">
+                        {yearsGrid.map(yr => {
+                            const isSelected = numericVal === yr;
+                            const isCurrent = currentYear === yr;
+                            return (
+                                <div key={yr} className="col-4">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            onChange(yr);
+                                            setOpen(false);
+                                        }}
+                                        className={`btn btn-sm w-100 fw-semibold ${
+                                            isSelected
+                                                ? 'btn-primary text-white'
+                                                : isCurrent
+                                                    ? 'btn-outline-primary'
+                                                    : 'btn-light text-dark'
+                                        }`}
+                                        style={{ fontSize: '12px', padding: '5px 0' }}
+                                    >
+                                        {yr}
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </div>
+
+                    <div className="d-flex gap-1 border-top pt-2">
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-outline-primary flex-grow-1"
+                            style={{ fontSize: '11px' }}
+                            onClick={() => {
+                                onChange(currentYear);
+                                setOpen(false);
+                            }}
+                        >
+                            This Year ({currentYear})
+                        </button>
+                        {allowAll && (
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary flex-grow-1"
+                                style={{ fontSize: '11px' }}
+                                onClick={() => {
+                                    onChange('');
+                                    setOpen(false);
+                                }}
+                            >
+                                All Years
+                            </button>
+                        )}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+};
 
 const Holidays = () => {
     const { user } = useAuth();
     const isDepartmentAdmin = user?.role === 'DEPARTMENT_ADMIN';
     const deptId = user?.department_id;
-
     const [holidays, setHolidays] = useState([]);
     const [departments, setDepartments] = useState([]);
+    const myDepartment = departments.find(d => Number(d.id) === Number(deptId));
     const [sessions, setSessions] = useState([]);
     const [selectedSession, setSelectedSession] = useState('');
     const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
     const [filterDepartment, setFilterDepartment] = useState('');
+    const [filterStatus, setFilterStatus] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
 
     const [loading, setLoading] = useState(true);
@@ -30,7 +192,7 @@ const Holidays = () => {
     // Bulk upload state
     const [bulkModalOpen, setBulkModalOpen] = useState(false);
     const [bulkFile, setBulkFile] = useState(null);
-    const [bulkDeptScope, setBulkDeptScope] = useState('');
+    const [bulkDeptScope, setBulkDeptScope] = useState('auto');
     const [bulkUploading, setBulkUploading] = useState(false);
     const [bulkResult, setBulkResult] = useState(null);
     const fileInputRef = useRef(null);
@@ -40,9 +202,11 @@ const Holidays = () => {
         name: '',
         session_id: '',
         year: new Date().getFullYear(),
-        holiday_date: '',
+        from_date: '',
+        to_date: '',
         department_id: '',
-        description: ''
+        description: '',
+        is_active: true
     });
 
     useEffect(() => {
@@ -57,7 +221,7 @@ const Holidays = () => {
 
     useEffect(() => {
         setPage(1);
-    }, [filterDepartment, selectedSession, selectedYear, searchQuery]);
+    }, [filterDepartment, filterStatus, selectedSession, selectedYear, searchQuery]);
 
     const fetchInitialData = async () => {
         setLoading(true);
@@ -109,15 +273,18 @@ const Holidays = () => {
 
     const handleOpenModal = () => {
         setIsEditMode(false);
-        const todayStr = new Date().toISOString().split('T')[0];
+        const now = new Date();
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
         setFormData({
             id: '',
             name: '',
             session_id: selectedSession,
-            year: selectedYear || new Date().getFullYear(),
-            holiday_date: todayStr,
+            year: selectedYear || now.getFullYear(),
+            from_date: todayStr,
+            to_date: todayStr,
             department_id: isDepartmentAdmin ? deptId : '',
-            description: ''
+            description: '',
+            is_active: true
         });
         setModalOpen(true);
     };
@@ -133,17 +300,28 @@ const Holidays = () => {
             name: holiday.name || '',
             session_id: holiday.session_id,
             year: holiday.year || (formattedDate ? parseInt(formattedDate.split('-')[0]) : new Date().getFullYear()),
-            holiday_date: formattedDate,
+            from_date: formattedDate,
+            to_date: formattedDate,
             department_id: holiday.department_id || '',
-            description: holiday.description || ''
+            description: holiday.description || '',
+            is_active: holiday.is_active !== undefined ? Boolean(holiday.is_active) : true
         });
         setModalOpen(true);
     };
 
+    const parseLocalYmd = (dateStr) => {
+        if (!dateStr) return null;
+        const clean = String(dateStr).substring(0, 10);
+        const parts = clean.split('-').map(Number);
+        if (parts.length !== 3 || parts.some(isNaN)) return new Date(dateStr);
+        return new Date(parts[0], parts[1] - 1, parts[2]);
+    };
+
     const handleDelete = async (holiday) => {
+        const displayDate = parseLocalYmd(holiday.holiday_date)?.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) || holiday.holiday_date;
         const result = await Swal.fire({
             title: 'Delete Holiday?',
-            text: `Are you sure you want to remove "${holiday.name}" (${new Date(holiday.holiday_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })})?`,
+            text: `Are you sure you want to remove "${holiday.name}" (${displayDate})?`,
             icon: 'warning',
             showCancelButton: true,
             confirmButtonColor: '#ef4444',
@@ -164,41 +342,68 @@ const Holidays = () => {
         }
     };
 
-    const handleDateChange = (e) => {
+    const handleFromDateChange = (e) => {
         const dateVal = e.target.value;
-        const yearVal = dateVal ? parseInt(dateVal.split('-')[0]) : formData.year;
-        setFormData({
-            ...formData,
-            holiday_date: dateVal,
+        const yearVal = dateVal ? parseInt(dateVal.split('-')[0], 10) : formData.year;
+        setFormData(prev => ({
+            ...prev,
+            from_date: dateVal,
+            to_date: (!prev.to_date || prev.to_date < dateVal) ? dateVal : prev.to_date,
             year: yearVal
-        });
+        }));
+    };
+
+    const handleToDateChange = (e) => {
+        setFormData(prev => ({
+            ...prev,
+            to_date: e.target.value
+        }));
+    };
+
+    const getSelectedDayCount = () => {
+        if (!formData.from_date) return 0;
+        const toVal = formData.to_date || formData.from_date;
+        const [y1, m1, d1] = formData.from_date.split('-').map(Number);
+        const [y2, m2, d2] = toVal.split('-').map(Number);
+        if (!y1 || !m1 || !d1 || !y2 || !m2 || !d2) return 0;
+        const startMs = Date.UTC(y1, m1 - 1, d1);
+        const endMs = Date.UTC(y2, m2 - 1, d2);
+        return Math.round((endMs - startMs) / 86400000) + 1;
     };
 
     const handleSubmit = async (e) => {
         if (e && e.preventDefault) e.preventDefault();
         if (!formData.name.trim()) return toast.warning('Please enter a holiday name');
-        if (!formData.holiday_date) return toast.warning('Please select holiday date');
+        if (!formData.from_date) return toast.warning('Please select From Date');
+        const effectiveToDate = formData.to_date || formData.from_date;
+        if (effectiveToDate < formData.from_date) {
+            return toast.warning('To Date cannot be earlier than From Date');
+        }
         if (!formData.session_id) return toast.warning('Please select an academic session');
 
         setSubmitting(true);
         try {
             const payload = {
                 ...formData,
-                year: parseInt(formData.year) || new Date().getFullYear(),
-                department_id: isDepartmentAdmin ? deptId : (formData.department_id ? parseInt(formData.department_id) : null)
+                from_date: formData.from_date,
+                to_date: effectiveToDate,
+                holiday_date: formData.from_date,
+                year: parseInt(formData.year, 10) || new Date().getFullYear(),
+                department_id: isDepartmentAdmin ? deptId : (formData.department_id ? parseInt(formData.department_id, 10) : null),
+                is_active: formData.is_active ? 1 : 0
             };
 
             if (isEditMode) {
                 const res = await api.put(`/holidays/${formData.id}`, payload);
                 if (res.data.success) {
-                    toast.success('Holiday updated successfully');
+                    toast.success(res.data.message || 'Holiday updated successfully');
                     setModalOpen(false);
                     fetchHolidays();
                 }
             } else {
                 const res = await api.post('/holidays', payload);
                 if (res.data.success) {
-                    toast.success('Holiday created successfully');
+                    toast.success(res.data.message || 'Holiday created successfully');
                     setModalOpen(false);
                     fetchHolidays();
                 }
@@ -232,7 +437,7 @@ const Holidays = () => {
 
     const handleOpenBulkModal = () => {
         setBulkFile(null);
-        setBulkDeptScope('');
+        setBulkDeptScope('auto');
         setBulkResult(null);
         setBulkModalOpen(true);
         if (fileInputRef.current) fileInputRef.current.value = '';
@@ -293,15 +498,31 @@ const Holidays = () => {
         }
     };
 
+    // Toggle holiday Active/Inactive status
+    const handleToggleStatus = async (holiday) => {
+        try {
+            const res = await api.patch(`/holidays/${holiday.id}/toggle`);
+            if (res.data.success) {
+                toast.success(res.data.message);
+                setHolidays(prev => prev.map(h => h.id === holiday.id ? { ...h, is_active: res.data.is_active } : h));
+            }
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Failed to update holiday status');
+        }
+    };
+
     // Derived Statistics
-    const today = new Date().toISOString().split('T')[0];
+    const nowLocal = new Date();
+    const today = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
     const totalCount = holidays.length;
     const universalCount = holidays.filter(h => !h.department_id).length;
     const deptSpecificCount = holidays.filter(h => h.department_id).length;
-    const upcomingCount = holidays.filter(h => h.holiday_date && h.holiday_date.substring(0, 10) >= today).length;
+    const upcomingCount = holidays.filter(h => h.is_active !== 0 && h.holiday_date && h.holiday_date.substring(0, 10) >= today).length;
 
-    // Filtered items in local memory for search
+    // Filtered items in local memory for search & status
     const filteredHolidays = holidays.filter(h => {
+        if (filterStatus === 'active' && h.is_active === 0) return false;
+        if (filterStatus === 'inactive' && h.is_active !== 0) return false;
         if (!searchQuery) return true;
         const q = searchQuery.toLowerCase();
         return (
@@ -325,9 +546,9 @@ const Holidays = () => {
                 const item = row || (typeof val === 'object' && val !== null ? val : {});
                 const dateVal = typeof val === 'string' ? val : (item.holiday_date || '');
                 if (!dateVal) return '-';
-                const dateObj = new Date(dateVal);
-                const dayName = isNaN(dateObj.getTime()) ? '' : dateObj.toLocaleDateString('en-IN', { weekday: 'short' });
-                const dateStr = isNaN(dateObj.getTime()) ? dateVal : dateObj.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+                const dateObj = parseLocalYmd(dateVal);
+                const dayName = isNaN(dateObj?.getTime()) ? '' : dateObj.toLocaleDateString('en-IN', { weekday: 'short' });
+                const dateStr = isNaN(dateObj?.getTime()) ? dateVal : dateObj.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
                 const isPast = typeof dateVal === 'string' && dateVal.substring(0, 10) < today;
 
                 return (
@@ -411,13 +632,23 @@ const Holidays = () => {
             }
         },
         {
+            header: 'Status',
+            label: 'Status',
+            accessor: 'is_active',
+            render: (val, row) => {
+                const item = row || (typeof val === 'object' && val !== null ? val : {});
+                const isActive = item.is_active !== 0;
+                return <StatusBadge active={isActive} />;
+            }
+        },
+        {
             header: 'Actions',
             label: 'Actions',
             accessor: 'id',
             render: (val, row) => {
                 const item = row || (typeof val === 'object' && val !== null ? val : {});
                 // If department admin, cannot modify university-wide holidays
-                const canModify = !isDepartmentAdmin || (item.department_id === deptId);
+                const canModify = !isDepartmentAdmin || (Number(item.department_id) === Number(deptId));
 
                 if (!canModify) {
                     return (
@@ -427,18 +658,24 @@ const Holidays = () => {
                     );
                 }
 
+                const isActive = item.is_active !== 0;
                 return (
                     <ActionButtons
                         onEdit={() => handleEdit(item)}
                         onDelete={() => handleDelete(item)}
+                        customButtons={[
+                            {
+                                onClick: () => handleToggleStatus(item),
+                                icon: isActive ? 'bi-pause-circle' : 'bi-play-circle',
+                                title: isActive ? 'Mark Inactive' : 'Mark Active',
+                                color: isActive ? 'warning' : 'success'
+                            }
+                        ]}
                     />
                 );
             }
         }
     ];
-
-    const currentYear = new Date().getFullYear();
-    const yearOptions = [currentYear - 1, currentYear, currentYear + 1, currentYear + 2];
 
     return (
         <div className="container-fluid py-4 px-3 px-md-4">
@@ -570,19 +807,15 @@ const Holidays = () => {
                         </div>
                         <div className="col-12 col-sm-6 col-md-2">
                             <label className="form-label small fw-semibold text-muted mb-1">Year</label>
-                            <select
-                                className="form-select form-select-sm"
+                            <YearPicker
                                 value={selectedYear}
-                                onChange={(e) => setSelectedYear(e.target.value)}
-                            >
-                                <option value="">All Years</option>
-                                {yearOptions.map(yr => (
-                                    <option key={yr} value={yr}>{yr}</option>
-                                ))}
-                            </select>
+                                onChange={(yr) => setSelectedYear(yr)}
+                                allowAll={true}
+                                size="sm"
+                            />
                         </div>
                         {!isDepartmentAdmin && (
-                            <div className="col-12 col-sm-6 col-md-3">
+                            <div className="col-12 col-sm-6 col-md-2">
                                 <label className="form-label small fw-semibold text-muted mb-1">Department Scope</label>
                                 <select
                                     className="form-select form-select-sm"
@@ -597,7 +830,19 @@ const Holidays = () => {
                                 </select>
                             </div>
                         )}
-                        <div className="col-12 col-sm-6 col-md-4 ms-auto">
+                        <div className="col-12 col-sm-6 col-md-2">
+                            <label className="form-label small fw-semibold text-muted mb-1">Status</label>
+                            <select
+                                className="form-select form-select-sm"
+                                value={filterStatus}
+                                onChange={(e) => setFilterStatus(e.target.value)}
+                            >
+                                <option value="">All Status</option>
+                                <option value="active">Active Only</option>
+                                <option value="inactive">Inactive Only</option>
+                            </select>
+                        </div>
+                        <div className={`col-12 col-sm-6 ${isDepartmentAdmin ? 'col-md-5' : 'col-md-3'} ms-auto`}>
                             <label className="form-label small fw-semibold text-muted mb-1">Search Holiday</label>
                             <form onSubmit={handleSearchSubmit} className="input-group input-group-sm">
                                 <input
@@ -661,31 +906,60 @@ const Holidays = () => {
                     />
                 </div>
 
-                <div className="row g-3 mb-3">
-                    <div className="col-md-7">
-                        <label className="form-label fw-semibold">Holiday Date <span className="text-danger">*</span></label>
+                <div className="row g-3 mb-2">
+                    <div className="col-md-6">
+                        <label className="form-label fw-semibold">From Date <span className="text-danger">*</span></label>
                         <input
                             type="date"
                             className="form-control"
-                            value={formData.holiday_date}
-                            onChange={handleDateChange}
+                            value={formData.from_date}
+                            onChange={handleFromDateChange}
                             required
                         />
                     </div>
-                    <div className="col-md-5">
-                        <label className="form-label fw-semibold">Year <span className="text-danger">*</span></label>
+                    <div className="col-md-6">
+                        <label className="form-label fw-semibold">To Date <span className="text-danger">*</span></label>
                         <input
-                            type="number"
+                            type="date"
                             className="form-control"
-                            value={formData.year}
-                            onChange={(e) => setFormData({ ...formData, year: e.target.value })}
+                            value={formData.to_date}
+                            min={formData.from_date || undefined}
+                            onChange={handleToDateChange}
                             required
                         />
                     </div>
                 </div>
 
+                {(() => {
+                    const dayCount = getSelectedDayCount();
+                    if (!formData.from_date) return null;
+                    if (dayCount < 1) {
+                        return (
+                            <div className="mb-3 small text-danger fw-medium">
+                                <i className="bi bi-exclamation-triangle-fill me-1"></i>
+                                To Date cannot be earlier than From Date.
+                            </div>
+                        );
+                    }
+                    return (
+                        <div className="mb-3">
+                            <span className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 px-2 py-1 fw-medium">
+                                <i className="bi bi-calendar-range me-1"></i>
+                                {dayCount === 1
+                                    ? 'Single Day Holiday (1 day)'
+                                    : `${dayCount} Days Holiday Range (${formData.from_date} to ${formData.to_date})`}
+                            </span>
+                            {isEditMode && dayCount > 1 && (
+                                <span className="text-muted small ms-2">
+                                    Updates current date &amp; adds remaining days.
+                                </span>
+                            )}
+                        </div>
+                    );
+                })()}
+
                 <div className="row g-3 mb-3">
-                    <div className="col-md-6">
+                    <div className="col-md-8">
                         <label className="form-label fw-semibold">Academic Session <span className="text-danger">*</span></label>
                         <select
                             className="form-select"
@@ -699,35 +973,44 @@ const Holidays = () => {
                             ))}
                         </select>
                     </div>
-
-                    <div className="col-md-6">
-                        <label className="form-label fw-semibold">Applicable Scope</label>
-                        {isDepartmentAdmin ? (
-                            <input
-                                type="text"
-                                className="form-control bg-light"
-                                value={departments.find(d => d.id === deptId)?.name || 'My Department'}
-                                disabled
-                            />
-                        ) : (
-                            <select
-                                className="form-select"
-                                value={formData.department_id}
-                                onChange={(e) => setFormData({ ...formData, department_id: e.target.value })}
-                            >
-                                <option value="">All Departments (University-wide)</option>
-                                {departments.map(d => (
-                                    <option key={d.id} value={d.id}>{d.name}</option>
-                                ))}
-                            </select>
-                        )}
-                        <div className="form-text small">
-                            {isDepartmentAdmin ? "Applies to your department." : "Leave as 'All Departments' for university holidays."}
-                        </div>
+                    <div className="col-md-4">
+                        <label className="form-label fw-semibold">Year <span className="text-danger">*</span></label>
+                        <YearPicker
+                            value={formData.year}
+                            onChange={(yr) => setFormData({ ...formData, year: yr })}
+                            allowAll={false}
+                            required={true}
+                        />
                     </div>
                 </div>
 
-                <div className="mb-2">
+                <div className="mb-3">
+                    <label className="form-label fw-semibold">Applicable Scope</label>
+                    {isDepartmentAdmin ? (
+                        <input
+                            type="text"
+                            className="form-control bg-light"
+                            value={myDepartment ? `${myDepartment.name} (${myDepartment.short_code})` : 'My Department'}
+                            disabled
+                        />
+                    ) : (
+                        <select
+                            className="form-select"
+                            value={formData.department_id}
+                            onChange={(e) => setFormData({ ...formData, department_id: e.target.value })}
+                        >
+                            <option value="">All Departments (University-wide)</option>
+                            {departments.map(d => (
+                                <option key={d.id} value={d.id}>{d.name}</option>
+                            ))}
+                        </select>
+                    )}
+                    <div className="form-text small">
+                        {isDepartmentAdmin ? "Applies to your department." : "Leave as 'All Departments' for university holidays."}
+                    </div>
+                </div>
+
+                <div className="mb-3">
                     <label className="form-label fw-semibold">Description / Remarks (Optional)</label>
                     <textarea
                         className="form-control"
@@ -736,6 +1019,24 @@ const Holidays = () => {
                         value={formData.description}
                         onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     ></textarea>
+                </div>
+
+                <div className="card bg-light border-0 rounded-4">
+                    <div className="card-body py-2 px-3">
+                        <div className="form-check form-switch mb-0 d-flex align-items-center justify-content-between">
+                            <label className="form-check-label fw-semibold small m-0" htmlFor="isHolidayActiveSwitch" style={{ cursor: 'pointer' }}>
+                                Active Holiday <span className="text-muted fw-normal">(Inactive holidays are ignored by timetable &amp; alerts)</span>
+                            </label>
+                            <input
+                                className="form-check-input m-0"
+                                type="checkbox"
+                                id="isHolidayActiveSwitch"
+                                checked={Boolean(formData.is_active)}
+                                onChange={(e) => setFormData({ ...formData, is_active: e.target.checked })}
+                                style={{ cursor: 'pointer' }}
+                            />
+                        </div>
+                    </div>
                 </div>
             </FormModal>
 
@@ -766,7 +1067,23 @@ const Holidays = () => {
                                         <div className="flex-grow-1">
                                             <div className="fw-semibold text-success-emphasis mb-1">Download & Fill Template</div>
                                             <div className="text-muted small mb-2">
-                                                Use our pre-formatted CSV template. Columns: <code>name</code>, <code>holiday_date</code> (YYYY-MM-DD), <code>department_scope</code>, <code>description</code>
+                                                Use our pre-formatted CSV template. Columns: <code>name</code>, <code>from_date</code> (YYYY-MM-DD), <code>to_date</code> (YYYY-MM-DD, optional for single day), <code>department_scope</code>, <code>description</code>.
+                                                <div className="mt-1 text-success-emphasis">
+                                                    <i className="bi bi-info-circle me-1"></i>
+                                                    Date ranges (<code>from_date</code> to <code>to_date</code>) automatically create holidays for every day in the range.
+                                                </div>
+                                                {isDepartmentAdmin ? (
+                                                    <div className="mt-1 text-primary fw-medium">
+                                                        <i className="bi bi-building me-1"></i>
+                                                        Your uploaded holidays will apply only to <strong>{myDepartment ? `${myDepartment.name} (${myDepartment.short_code})` : 'your department'}</strong>.
+                                                    </div>
+                                                ) : (
+                                                    departments.length > 0 && (
+                                                        <div className="mt-1 text-muted">
+                                                            <strong>Valid <code>department_scope</code> values:</strong> <code>University-wide</code> or dept code: {departments.map(d => <code key={d.id} className="me-1">{d.short_code}</code>)}
+                                                        </div>
+                                                    )
+                                                )}
                                             </div>
                                             <button className="btn btn-success btn-sm d-inline-flex align-items-center gap-2" onClick={handleDownloadTemplate} style={{ borderRadius: '8px', fontWeight: 600 }}>
                                                 <i className="bi bi-download"></i> Download CSV Template
@@ -777,7 +1094,7 @@ const Holidays = () => {
 
                                 {/* Step 2 - Configure scope */}
                                 <div className="row g-3 mb-4">
-                                    <div className="col-12 col-md-6">
+                                    <div className="col-12 col-md-5">
                                         <label className="form-label fw-semibold small">Academic Session <span className="text-danger">*</span></label>
                                         <select className="form-select form-select-sm" value={selectedSession} onChange={(e) => setSelectedSession(e.target.value)}>
                                             {sessions.map(s => (
@@ -788,22 +1105,43 @@ const Holidays = () => {
                                     </div>
                                     <div className="col-12 col-md-3">
                                         <label className="form-label fw-semibold small">Year Filter (Optional)</label>
-                                        <select className="form-select form-select-sm" value={selectedYear} onChange={(e) => setSelectedYear(e.target.value)}>
-                                            <option value="">All Years</option>
-                                            {yearOptions.map(yr => <option key={yr} value={yr}>{yr}</option>)}
-                                        </select>
+                                        <YearPicker
+                                            value={selectedYear}
+                                            onChange={(yr) => setSelectedYear(yr)}
+                                            allowAll={true}
+                                            size="sm"
+                                        />
                                         <div className="form-text">Only rows matching this year will be imported.</div>
                                     </div>
-                                    {!isDepartmentAdmin && (
-                                        <div className="col-12 col-md-3">
-                                            <label className="form-label fw-semibold small">Department Scope</label>
-                                            <select className="form-select form-select-sm" value={bulkDeptScope} onChange={(e) => setBulkDeptScope(e.target.value)}>
-                                                <option value="">University-wide</option>
-                                                {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
-                                            </select>
-                                            <div className="form-text">Applies to all uploaded rows.</div>
-                                        </div>
-                                    )}
+                                    <div className="col-12 col-md-4">
+                                        <label className="form-label fw-semibold small">Department Scope</label>
+                                        {isDepartmentAdmin ? (
+                                            <>
+                                                <input
+                                                    type="text"
+                                                    className="form-control form-control-sm bg-light"
+                                                    value={myDepartment ? `${myDepartment.name} (${myDepartment.short_code})` : 'My Department'}
+                                                    disabled
+                                                />
+                                                <div className="form-text">Locked to your department.</div>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <select className="form-select form-select-sm" value={bulkDeptScope} onChange={(e) => setBulkDeptScope(e.target.value)}>
+                                                    <option value="auto">Use CSV/File Scope (Auto)</option>
+                                                    <option value="global">Force University-wide (All Rows)</option>
+                                                    {departments.map(d => (
+                                                        <option key={d.id} value={d.id}>Force: {d.name} ({d.short_code})</option>
+                                                    ))}
+                                                </select>
+                                                <div className="form-text">
+                                                    {bulkDeptScope === 'auto'
+                                                        ? 'Reads department_scope column per row.'
+                                                        : 'Overrides department_scope for all rows.'}
+                                                </div>
+                                            </>
+                                        )}
+                                    </div>
                                 </div>
 
                                 {/* Step 3 - Upload file */}

@@ -569,6 +569,10 @@ const autoPatchDb = async () => {
             } catch (fkErr) {}
             console.log('holidays table patched successfully.');
         }
+        if (!hCols.some(col => col.Field === 'is_active')) {
+            await db.query('ALTER TABLE holidays ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER description');
+            console.log('Added is_active column to holidays table.');
+        }
     } catch (e) {
         console.error('Error patching holidays:', e.message);
     }
@@ -586,6 +590,27 @@ const autoPatchDb = async () => {
         }
     } catch (e) {
         console.error('Error checking users OTP columns:', e.message);
+    }
+
+    // Patch 4b: Classes yearly support (term_type + nullable semester + updated uq_class)
+    try {
+        const [cCols] = await db.query("SHOW COLUMNS FROM classes");
+        if (!cCols.some(col => col.Field === 'term_type')) {
+            await db.query("ALTER TABLE classes ADD COLUMN term_type ENUM('semester', 'yearly') NOT NULL DEFAULT 'semester' AFTER semester");
+            console.log('Added term_type column to classes table.');
+        }
+        const semCol = cCols.find(col => col.Field === 'semester');
+        if (semCol && semCol.Null === 'NO') {
+            await db.query('ALTER TABLE classes MODIFY COLUMN semester TINYINT(3) UNSIGNED NULL');
+            console.log('Made classes.semester nullable.');
+        }
+        const [cIdx] = await db.query("SHOW INDEX FROM classes WHERE Key_name = 'uq_class'");
+        if (cIdx.length > 0 && !cIdx.some(i => i.Column_name === 'term_type')) {
+            await db.query('ALTER TABLE classes DROP INDEX uq_class, ADD UNIQUE KEY uq_class (department_id, session_id, program_name, semester, term_type)');
+            console.log('Updated uq_class unique key to include term_type.');
+        }
+    } catch (e) {
+        console.error('Error patching classes yearly support:', e.message);
     }
 
     // Patch 5: SMS & WhatsApp Logs table for automated pre-class alerts & OTP delivery logs

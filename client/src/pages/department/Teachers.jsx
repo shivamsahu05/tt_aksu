@@ -130,12 +130,13 @@ const Teachers = () => {
 
     const { register, handleSubmit, reset, setValue, watch, formState: { errors, isSubmitting } } = useForm();
     const primaryDeptId = watch('department_id');
+    const myDepartment = departments.find(d => Number(d.id) === Number(user?.department_id));
     const activeDeptId = primaryDeptId || (isDeptAdmin ? user?.department_id : (departments.length > 0 ? departments[0].id : null));
     const currentDeptInfo = getDepartmentSuggestions(activeDeptId, departments);
 
     const fetchDepartments = async () => {
         try {
-            const res = await api.get('/departments?limit=100'); // Get all departments for dropdown
+            const res = await api.get('/departments?limit=100&all=true'); // Get all departments for Primary + Secondary dropdowns
             if (res.data.success) {
                 setDepartments(res.data.data);
             }
@@ -246,8 +247,9 @@ const Teachers = () => {
         setEditItem(null);
         setExpertiseTags([]);
         setTagInput('');
+        const defaultDeptId = isDeptAdmin && user?.department_id ? user.department_id.toString() : '';
         reset({
-            department_id: isDeptAdmin ? user.department_id : '',
+            department_id: defaultDeptId,
             secondary_departments: [],
             full_name: '',
             short_name: '',
@@ -278,7 +280,7 @@ const Teachers = () => {
         setTagInput('');
 
         reset({
-            department_id: teacher.department_id,
+            department_id: teacher.department_id ? teacher.department_id.toString() : '',
             secondary_departments: secondary.map(id => id.toString()),
             full_name: teacher.full_name,
             short_name: teacher.short_name,
@@ -345,8 +347,12 @@ const Teachers = () => {
     };
 
     const handleDownloadTemplate = () => {
-        const headers = "Name,Employee ID,Department,Designation,Expertise,Mobile,Short Name";
-        const exampleRow = 'Example Name,EMP001,Computer Science,Professor,"Networking, Linux",9876543210,EX';
+        const headers = "Name,Employee ID,Department,Designation,Expertise,Mobile,Short Name,Secondary Departments";
+        const deptName = isDeptAdmin
+            ? (myDepartment?.name || departments[0]?.name || 'Computer Science and Engineering')
+            : (departments[0]?.name || 'Computer Science and Engineering');
+        const otherDeptCode = departments.find(d => d.name !== deptName)?.short_code || '';
+        const exampleRow = `Example Name,EMP001,"${deptName}",Professor,"Networking, Linux",9876543210,EX,"${otherDeptCode}"`;
         const csvContent = `${headers}\n${exampleRow}\n`;
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
@@ -473,10 +479,11 @@ const Teachers = () => {
     const onSubmit = async (data) => {
         try {
             const formData = new FormData();
-            if (isDeptAdmin) {
-                formData.append('department_id', user.department_id);
-            } else if (data.department_id) {
-                formData.append('department_id', data.department_id);
+            const effectiveDeptId = isDeptAdmin
+                ? (editItem?.department_id || user?.department_id)
+                : data.department_id;
+            if (effectiveDeptId) {
+                formData.append('department_id', effectiveDeptId);
             }
             formData.append('full_name', data.full_name);
             formData.append('short_name', data.short_name);
@@ -488,8 +495,14 @@ const Teachers = () => {
             if (data.employee_code) formData.append('employee_code', data.employee_code);
             formData.append('is_active', data.is_active ? 1 : 0);
 
-            if (data.secondary_departments && data.secondary_departments.length > 0) {
-                formData.append('secondary_departments', JSON.stringify(data.secondary_departments));
+            const rawSec = Array.isArray(data.secondary_departments)
+                ? data.secondary_departments
+                : (data.secondary_departments ? [data.secondary_departments] : []);
+            const filteredSec = rawSec.filter(id => id && id.toString() !== effectiveDeptId?.toString());
+            if (filteredSec.length > 0) {
+                formData.append('secondary_departments', JSON.stringify(filteredSec));
+            } else if (editItem) {
+                formData.append('secondary_departments', JSON.stringify([]));
             }
 
             if (editItem) {
@@ -506,7 +519,7 @@ const Teachers = () => {
             setShowModal(false);
             fetchTeachers();
         } catch (error) {
-            toast.error(error.response?.data?.message || 'Operation failed');
+            toast.error(error.response?.data?.errors?.[0]?.msg || error.response?.data?.message || 'Operation failed');
         }
     };
 
@@ -523,10 +536,13 @@ const Teachers = () => {
     };
 
     const handleDeleteByDepartment = async () => {
-        // Build checkboxes HTML for each department
-        const deptOptions = departments.map(d =>
+        // Build checkboxes HTML (Dept Admin only sees their own department)
+        const selectableDepts = isDeptAdmin
+            ? departments.filter(d => Number(d.id) === Number(user?.department_id))
+            : departments;
+        const deptOptions = selectableDepts.map(d =>
             `<div class="form-check text-start mb-1">
-                <input class="form-check-input dept-check" type="checkbox" value="${d.id}" id="dept-${d.id}">
+                <input class="form-check-input dept-check" type="checkbox" value="${d.id}" id="dept-${d.id}" ${isDeptAdmin ? 'checked' : ''}>
                 <label class="form-check-label small" for="dept-${d.id}">${d.name} <span class="text-muted">(${d.short_code})</span></label>
             </div>`
         ).join('');
@@ -730,14 +746,16 @@ const Teachers = () => {
                             onChange={handleSearch}
                         />
                     </div>
-                    <div className="w-auto">
-                        <select className="form-select bg-light rounded-pill border-0 px-4" value={deptFilter} onChange={handleDeptFilter}>
-                            <option value="">All Departments</option>
-                            {departments.map(dept => (
-                                <option key={dept.id} value={dept.id}>{dept.name} ({dept.short_code})</option>
-                            ))}
-                        </select>
-                    </div>
+                    {!isDeptAdmin && (
+                        <div className="w-auto">
+                            <select className="form-select bg-light rounded-pill border-0 px-4" value={deptFilter} onChange={handleDeptFilter}>
+                                <option value="">All Departments</option>
+                                {departments.map(dept => (
+                                    <option key={dept.id} value={dept.id}>{dept.name} ({dept.short_code})</option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
                 </div>
 
                 <DataTable
@@ -831,17 +849,34 @@ const Teachers = () => {
                         </div>
                         <div className="col-md-6 mb-3">
                             <label className="form-label fw-semibold small">Primary Department <span className="text-danger">*</span></label>
-                            <select
-                                className={`form-select ${errors.department_id ? 'is-invalid' : ''}`}
-                                {...register('department_id', { required: 'Department is required' })}
-                                disabled={isDeptAdmin}
-                            >
-                                <option value="">Select Department...</option>
-                                {departments.map(dept => (
-                                    <option key={dept.id} value={dept.id}>{dept.name} ({dept.short_code})</option>
-                                ))}
-                            </select>
-                            {errors.department_id && <div className="invalid-feedback">{errors.department_id.message}</div>}
+                            {isDeptAdmin ? (
+                                <>
+                                    <input type="hidden" {...register('department_id')} />
+                                    <input
+                                        type="text"
+                                        className="form-control bg-light fw-medium"
+                                        value={(() => {
+                                            const targetId = editItem?.department_id || user?.department_id;
+                                            const d = departments.find(dept => Number(dept.id) === Number(targetId));
+                                            return d ? `${d.name} (${d.short_code})` : 'Your Department';
+                                        })()}
+                                        readOnly
+                                    />
+                                </>
+                            ) : (
+                                <>
+                                    <select
+                                        className={`form-select ${errors.department_id ? 'is-invalid' : ''}`}
+                                        {...register('department_id', { required: 'Department is required' })}
+                                    >
+                                        <option value="">Select Department...</option>
+                                        {departments.map(dept => (
+                                            <option key={dept.id} value={dept.id}>{dept.name} ({dept.short_code})</option>
+                                        ))}
+                                    </select>
+                                    {errors.department_id && <div className="invalid-feedback">{errors.department_id.message}</div>}
+                                </>
+                            )}
                         </div>
                     </div>
 
@@ -849,20 +884,27 @@ const Teachers = () => {
                         <div className="col-md-6 mb-3">
                             <label className="form-label fw-semibold small">Secondary Departments</label>
                             <div style={{ maxHeight: '185px', overflowY: 'auto', border: '1px solid var(--app-border)', borderRadius: 'var(--radius-md)', padding: '10px' }} className="bg-white">
-                                {departments.filter(dept => dept.id.toString() !== primaryDeptId?.toString()).map(dept => (
-                                    <div key={dept.id} className="form-check mb-1">
-                                        <input
-                                            className="form-check-input"
-                                            type="checkbox"
-                                            value={dept.id}
-                                            id={`sec-dept-${dept.id}`}
-                                            {...register('secondary_departments')}
-                                        />
-                                        <label className="form-check-label small" htmlFor={`sec-dept-${dept.id}`}>
-                                            {dept.name} ({dept.short_code})
-                                        </label>
-                                    </div>
-                                ))}
+                                {(() => {
+                                    const effectivePrimary = primaryDeptId || (isDeptAdmin ? (editItem?.department_id || user?.department_id) : '');
+                                    const secOptions = departments.filter(dept => dept.id.toString() !== effectivePrimary?.toString());
+                                    if (secOptions.length === 0) {
+                                        return <div className="text-muted small py-2">No other departments available.</div>;
+                                    }
+                                    return secOptions.map(dept => (
+                                        <div key={dept.id} className="form-check mb-1">
+                                            <input
+                                                className="form-check-input"
+                                                type="checkbox"
+                                                value={dept.id}
+                                                id={`sec-dept-${dept.id}`}
+                                                {...register('secondary_departments')}
+                                            />
+                                            <label className="form-check-label small" htmlFor={`sec-dept-${dept.id}`}>
+                                                {dept.name} ({dept.short_code})
+                                            </label>
+                                        </div>
+                                    ));
+                                })()}
                             </div>
                             <div className="form-text small mt-1">Select other departments where this teacher teaches.</div>
                         </div>
@@ -1117,7 +1159,13 @@ const Teachers = () => {
                                         <h6 className="fw-bold mb-1">Download Template</h6>
                                         <p className="small mb-1">Please use the standard Excel/CSV template for bulk uploading teachers.</p>
                                         <p className="small mb-2 text-dark"><strong>Multiple Expertises:</strong> You can include multiple comma-separated expertises in quotes (e.g. <code>"Networking, Linux"</code>).</p>
-                                        <p className="small mb-2 fw-medium text-primary">Note: The "Department" specified in the sheet will be assigned as the Primary Department. Secondary Departments must be manually added via the Edit feature after uploading.</p>
+                                        {isDeptAdmin ? (
+                                            <p className="small mb-2 fw-medium text-primary">
+                                                Note: Teachers uploaded here will be assigned to <strong>{myDepartment ? `${myDepartment.name} (${myDepartment.short_code})` : 'your department'}</strong> by default (even if Department is left blank). You can also optionally include a <code>Secondary Departments</code> column (comma-separated codes).
+                                            </p>
+                                        ) : (
+                                            <p className="small mb-2 fw-medium text-primary">Note: The "Department" specified in the sheet will be assigned as the Primary Department. You can also optionally include a "Secondary Departments" column (comma-separated codes) or edit later.</p>
+                                        )}
                                         <button onClick={handleDownloadTemplate} className="btn btn-sm btn-outline-info bg-white">
                                             <i className="bi bi-download me-1"></i> Download Template
                                         </button>

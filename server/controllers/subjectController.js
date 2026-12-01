@@ -727,11 +727,15 @@ export const getOverviewDetails = async (req, res, next) => {
             SELECT 1 FROM class_electives ce JOIN classes c ON ce.class_id = c.id WHERE ce.subject_id = s.id AND c.is_active = 1${sessionFilter}
         ))))`;
         if (req.query.semester_type === 'odd') {
-            whereClause = `WHERE (s.id IS NULL OR (s.is_active = 1 AND (s.semester % 2 != 0 OR s.semester IS NULL) AND (s.is_elective = 0 OR EXISTS (
+            whereClause = `WHERE (s.id IS NULL OR (s.is_active = 1 AND (s.semester % 2 != 0 OR s.semester IS NULL OR EXISTS (
+                SELECT 1 FROM classes yc WHERE yc.is_active = 1 AND yc.term_type = 'yearly' AND yc.semester = s.semester${sessionId ? ` AND yc.session_id = ${sessionId}` : ''} AND (s.program_name IS NULL OR s.program_name = '' OR LOWER(REPLACE(REPLACE(yc.program_name,'.',''),' ','')) = LOWER(REPLACE(REPLACE(s.program_name,'.',''),' ','')))
+            )) AND (s.is_elective = 0 OR EXISTS (
                 SELECT 1 FROM class_electives ce JOIN classes c ON ce.class_id = c.id WHERE ce.subject_id = s.id AND c.is_active = 1${sessionFilter}
             ))))`;
         } else if (req.query.semester_type === 'even') {
-            whereClause = `WHERE (s.id IS NULL OR (s.is_active = 1 AND (s.semester % 2 = 0 OR s.semester IS NULL) AND (s.is_elective = 0 OR EXISTS (
+            whereClause = `WHERE (s.id IS NULL OR (s.is_active = 1 AND (s.semester % 2 = 0 OR s.semester IS NULL OR EXISTS (
+                SELECT 1 FROM classes yc WHERE yc.is_active = 1 AND yc.term_type = 'yearly' AND yc.semester = s.semester${sessionId ? ` AND yc.session_id = ${sessionId}` : ''} AND (s.program_name IS NULL OR s.program_name = '' OR LOWER(REPLACE(REPLACE(yc.program_name,'.',''),' ','')) = LOWER(REPLACE(REPLACE(s.program_name,'.',''),' ','')))
+            )) AND (s.is_elective = 0 OR EXISTS (
                 SELECT 1 FROM class_electives ce JOIN classes c ON ce.class_id = c.id WHERE ce.subject_id = s.id AND c.is_active = 1${sessionFilter}
             ))))`;
         }

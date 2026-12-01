@@ -104,7 +104,7 @@ export const getAllSections = async (req, res, next) => {
         }
         let query = `
             SELECT sec.id, sec.section_name, sec.student_strength, sec.home_room_id, sec.mode, sec.merge_group_id,
-                   c.id as class_id, c.program_name, c.semester, c.department_id, c.session_id, c.building_id as class_building_id,
+                   c.id as class_id, c.program_name, c.semester, c.term_type, c.department_id, c.session_id, c.building_id as class_building_id,
                    d.name as department_name, d.short_code as department_short_code,
                    s.name as session_name,
                    r.room_number, r.capacity, r.building_id as room_building_id,
@@ -183,27 +183,35 @@ export const getClassById = async (req, res, next) => {
 
 // @route   POST /api/classes
 export const createClass = async (req, res, next) => {
+    let connection;
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
             return res.status(400).json({ success: false, errors: errors.array() });
         }
-        const connection = await db.getConnection();
+        connection = await db.getConnection();
 
-        let { department_id, session_id, program_name, semester, sections, elective_subject_ids = [], is_active = 1, building_id } = req.body;
+        let { department_id, session_id, program_name, semester, term_type = 'semester', sections, elective_subject_ids = [], is_active = 1, building_id } = req.body;
         if (req.departmentId) {
             department_id = req.departmentId;
         }
+        const finalTermType = term_type === 'yearly' ? 'yearly' : 'semester';
+        const finalSemester = (semester !== undefined && semester !== null && semester !== '') ? parseInt(semester, 10) : null;
 
         const bldg_id = building_id || null;
 
         await connection.beginTransaction();
 
         // Duplicate checks
-        const [existing] = await connection.query(
-            'SELECT id FROM classes WHERE department_id = ? AND session_id = ? AND program_name = ? AND semester = ?', 
-            [department_id, session_id, program_name, semester]
-        );
+        let dupQuery = 'SELECT id FROM classes WHERE department_id = ? AND session_id = ? AND program_name = ? AND term_type = ?';
+        const dupParams = [department_id, session_id, program_name, finalTermType];
+        if (finalSemester === null) {
+            dupQuery += ' AND semester IS NULL';
+        } else {
+            dupQuery += ' AND semester = ?';
+            dupParams.push(finalSemester);
+        }
+        const [existing] = await connection.query(dupQuery, dupParams);
         
         if (existing.length > 0) {
             await connection.rollback();
@@ -212,8 +220,8 @@ export const createClass = async (req, res, next) => {
 
         // Insert Class
         const [result] = await connection.query(
-            'INSERT INTO classes (department_id, session_id, program_name, semester, is_active, building_id) VALUES (?, ?, ?, ?, ?, ?)',
-            [department_id, session_id, program_name, semester, is_active ? 1 : 0, bldg_id]
+            'INSERT INTO classes (department_id, session_id, program_name, semester, term_type, is_active, building_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [department_id, session_id, program_name, finalSemester, finalTermType, is_active ? 1 : 0, bldg_id]
         );
         const classId = result.insertId;
 
@@ -246,27 +254,30 @@ export const createClass = async (req, res, next) => {
         await connection.commit();
         res.status(201).json({ success: true, message: 'Class and sections created', id: classId });
     } catch (error) {
-        await connection.rollback();
+        if (connection) await connection.rollback().catch(() => {});
         next(error);
     } finally {
-        connection.release();
+        if (connection) connection.release();
     }
 };
 
 // @route   PUT /api/classes/:id
 export const updateClass = async (req, res, next) => {
+    let connection;
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
             return res.status(400).json({ success: false, errors: errors.array() });
         }
-        const connection = await db.getConnection();
+        connection = await db.getConnection();
 
         const { id } = req.params;
-        let { department_id, session_id, program_name, semester, sections = [], elective_subject_ids = [], is_active = 1, building_id } = req.body;
+        let { department_id, session_id, program_name, semester, term_type = 'semester', sections = [], elective_subject_ids = [], is_active = 1, building_id } = req.body;
         if (req.departmentId) {
             department_id = req.departmentId;
         }
+        const finalTermType = term_type === 'yearly' ? 'yearly' : 'semester';
+        const finalSemester = (semester !== undefined && semester !== null && semester !== '') ? parseInt(semester, 10) : null;
 
         const bldg_id = building_id || null;
 
@@ -284,10 +295,15 @@ export const updateClass = async (req, res, next) => {
         }
 
         // Duplicate checks
-        const [existing] = await connection.query(
-            'SELECT id FROM classes WHERE department_id = ? AND session_id = ? AND program_name = ? AND semester = ? AND id != ?', 
-            [department_id, session_id, program_name, semester, id]
-        );
+        let dupQuery = 'SELECT id FROM classes WHERE department_id = ? AND session_id = ? AND program_name = ? AND term_type = ? AND id != ?';
+        const dupParams = [department_id, session_id, program_name, finalTermType, id];
+        if (finalSemester === null) {
+            dupQuery += ' AND semester IS NULL';
+        } else {
+            dupQuery += ' AND semester = ?';
+            dupParams.push(finalSemester);
+        }
+        const [existing] = await connection.query(dupQuery, dupParams);
         
         if (existing.length > 0) {
             await connection.rollback();
@@ -296,8 +312,8 @@ export const updateClass = async (req, res, next) => {
 
         // Update Class
         await connection.query(
-            'UPDATE classes SET department_id = ?, session_id = ?, program_name = ?, semester = ?, is_active = ?, building_id = ? WHERE id = ?',
-            [department_id, session_id, program_name, semester, is_active ? 1 : 0, bldg_id, id]
+            'UPDATE classes SET department_id = ?, session_id = ?, program_name = ?, semester = ?, term_type = ?, is_active = ?, building_id = ? WHERE id = ?',
+            [department_id, session_id, program_name, finalSemester, finalTermType, is_active ? 1 : 0, bldg_id, id]
         );
 
         // Update Sections
@@ -349,10 +365,10 @@ export const updateClass = async (req, res, next) => {
         await connection.commit();
         res.json({ success: true, message: 'Class and sections updated' });
     } catch (error) {
-        await connection.rollback();
+        if (connection) await connection.rollback().catch(() => {});
         next(error);
     } finally {
-        connection.release();
+        if (connection) connection.release();
     }
 };
 
@@ -510,7 +526,8 @@ export const bulkUploadClasses = async (req, res, next) => {
                 const programName = cleanProgramName;
                 const dept        = (row['Department Code'] || '').toString().trim();
                 const sessionName = (row['Session Name'] || '').toString().trim();
-                const semesterStr = (row['Semester'] || '').toString().trim();
+                const semesterStr = (row['Semester'] ?? row['Semester / Year'] ?? row['Year'] ?? '').toString().trim();
+                const termTypeRaw = (row['Course Type'] ?? row['Term Type'] ?? row['System'] ?? '').toString().trim();
                 const buildingRaw = (row['Building'] || '').toString().trim();
                 const sectionRaw  = (row['Section Names'] || '').toString().trim();
                 const strengthRaw = (row['Student Strengths'] || '').toString().trim();
@@ -534,26 +551,60 @@ export const bulkUploadClasses = async (req, res, next) => {
                     continue;
                 }
 
-                if (!programName || !dept || !sessionName || !semesterStr) {
-                    errors.push(`Row ${rowIndex}: Missing required fields (Program Name, Department Code, Session Name, Semester)`);
+                if (!programName || !dept || !sessionName) {
+                    errors.push(`Row ${rowIndex}: Missing required fields (Program Name, Department Code, Session Name)`);
                     continue;
                 }
 
-                // Parse semester (numeric or Roman numeral)
-                let semester = null;
+                // Parse Semester or Yearly value (supports blank Semester for manual assignment later)
                 const romanMap = {
                     'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5,
                     'VI': 6, 'VII': 7, 'VIII': 8, 'IX': 9, 'X': 10
                 };
-                if (romanMap[semesterStr.toUpperCase()]) {
-                    semester = romanMap[semesterStr.toUpperCase()];
-                } else {
-                    semester = parseInt(semesterStr);
-                }
+                const parseNumOrRoman = (token) => {
+                    const clean = (token || '').trim().toUpperCase();
+                    if (romanMap[clean]) return romanMap[clean];
+                    const n = parseInt(clean, 10);
+                    return isNaN(n) ? null : n;
+                };
 
-                if (isNaN(semester) || semester < 1 || semester > 10) {
-                    errors.push(`Row ${rowIndex}: Semester '${semesterStr}' must be 1–10 or Roman numeral I–X`);
-                    continue;
+                let termType = /year|yr|annual/i.test(termTypeRaw) ? 'yearly' : 'semester';
+                let semester = null;
+
+                if (!semesterStr) {
+                    // Blank semester cell -> allow import with semester = null so admin can set manually via Edit
+                    if (!termTypeRaw) termType = 'yearly';
+                } else {
+                    const lowerSem = semesterStr.toLowerCase();
+                    // Detect Year formats: "Year 1", "Year 2", "Yr 1", "Y1", "1st Year", "2 Year", "Year II"
+                    const yearPrefixMatch = semesterStr.match(/^(?:year|yr|y)\s*[-:.]?\s*([0-9]+|[ivx]+)$/i);
+                    const yearSuffixMatch = semesterStr.match(/^(\d+)(?:st|nd|rd|th)?\s*(?:year|yr)$/i);
+                    const semPrefixMatch  = semesterStr.match(/^(?:semester|sem|s)\s*[-:.]?\s*([0-9]+|[ivx]+)$/i);
+
+                    if (yearPrefixMatch) {
+                        termType = 'yearly';
+                        semester = parseNumOrRoman(yearPrefixMatch[1]);
+                    } else if (yearSuffixMatch) {
+                        termType = 'yearly';
+                        semester = parseInt(yearSuffixMatch[1], 10);
+                    } else if (semPrefixMatch) {
+                        termType = 'semester';
+                        semester = parseNumOrRoman(semPrefixMatch[1]);
+                    } else if (lowerSem === 'yearly' || lowerSem === 'year' || lowerSem === 'annual') {
+                        termType = 'yearly';
+                        semester = null;
+                    } else {
+                        semester = parseNumOrRoman(semesterStr);
+                    }
+
+                    if (semester === null && !(lowerSem === 'yearly' || lowerSem === 'year' || lowerSem === 'annual')) {
+                        errors.push(`Row ${rowIndex}: Invalid Semester/Year '${semesterStr}'. Use 1–10 (or I–X), 'Year 1'–'Year 6', or leave blank to set manually.`);
+                        continue;
+                    }
+                    if (semester !== null && (semester < 1 || semester > 10)) {
+                        errors.push(`Row ${rowIndex}: Semester/Year '${semesterStr}' must be between 1 and 10.`);
+                        continue;
+                    }
                 }
 
                 // Department lookup (by short_code or name, normalized)
@@ -602,18 +653,23 @@ export const bulkUploadClasses = async (req, res, next) => {
                 }
 
                 // Duplicate check
-                const [existing] = await connection.query(
-                    'SELECT id FROM classes WHERE department_id = ? AND session_id = ? AND program_name = ? AND semester = ?',
-                    [departmentId, sessionId, programName, semester]
-                );
+                let dupSql = 'SELECT id FROM classes WHERE department_id = ? AND session_id = ? AND program_name = ? AND term_type = ?';
+                const dupArgs = [departmentId, sessionId, programName, termType];
+                if (semester === null) {
+                    dupSql += ' AND semester IS NULL';
+                } else {
+                    dupSql += ' AND semester = ?';
+                    dupArgs.push(semester);
+                }
+                const [existing] = await connection.query(dupSql, dupArgs);
                 
                 if (existing.length > 0 && uploadMode === 'insert') {
-                    errors.push(`Row ${rowIndex}: Class already exists (Program: ${programName}, Dept: ${dept}, Session: ${sessionName}, Sem: ${semester}). Skipped due to Insert Only mode.`);
+                    errors.push(`Row ${rowIndex}: Class already exists (Program: ${programName}, Dept: ${dept}, Session: ${sessionName}, ${termType === 'yearly' ? 'Year' : 'Sem'}: ${semester ?? 'Unset'}). Skipped due to Insert Only mode.`);
                     skippedCount++;
                     continue;
                 }
                 if (existing.length === 0 && uploadMode === 'update') {
-                    errors.push(`Row ${rowIndex}: Class not found (Program: ${programName}, Dept: ${dept}, Session: ${sessionName}, Sem: ${semester}). Skipped due to Update Only mode.`);
+                    errors.push(`Row ${rowIndex}: Class not found (Program: ${programName}, Dept: ${dept}, Session: ${sessionName}, ${termType === 'yearly' ? 'Year' : 'Sem'}: ${semester ?? 'Unset'}). Skipped due to Update Only mode.`);
                     skippedCount++;
                     continue;
                 }
@@ -654,8 +710,8 @@ export const bulkUploadClasses = async (req, res, next) => {
                     updatedCount++;
                 } else {
                     const [result] = await connection.query(
-                        'INSERT INTO classes (department_id, session_id, program_name, semester, building_id) VALUES (?, ?, ?, ?, ?)',
-                        [departmentId, sessionId, programName, semester, buildingId]
+                        'INSERT INTO classes (department_id, session_id, program_name, semester, term_type, building_id) VALUES (?, ?, ?, ?, ?, ?)',
+                        [departmentId, sessionId, programName, semester, termType, buildingId]
                     );
                     const classId = result.insertId;
 

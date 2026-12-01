@@ -599,7 +599,7 @@ const TimetableManager = () => {
                         <label className="form-label text-muted small fw-semibold">Class / Program</label>
                         <select className="form-select" value={selectedClass} onChange={e => setSelectedClass(e.target.value)} disabled={!selectedDepartment || !selectedSession}>
                             <option value="">All Classes</option>
-                            {classes.filter(c => !selectedDepartment || c.department_id?.toString() === selectedDepartment.toString()).map(c => <option key={c.id} value={c.id}>{c.semester} {c.program_name}</option>)}
+                            {classes.filter(c => !selectedDepartment || c.department_id?.toString() === selectedDepartment.toString()).map(c => <option key={c.id} value={c.id}>{c.semester ? (c.term_type === 'yearly' ? `Year ${c.semester}` : c.semester) : 'Unassigned'} {c.program_name}</option>)}
                         </select>
                     </div>
                     <div className="col-12 col-md-5 text-md-end d-flex gap-2 flex-wrap justify-content-md-end">
@@ -825,11 +825,12 @@ const TimetableManager = () => {
                                 classIdToSections[s.class_id].push(s.id);
                             });
                             const getSectionDisplayName = (sec) => {
+                                const termPrefix = sec.semester ? (sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester) : 'Not Set';
                                 const siblings = classIdToSections[sec.class_id] || [];
-                                if (siblings.length <= 1) return `${sec.semester} ${sec.program_name}`;
+                                if (siblings.length <= 1) return `${termPrefix} ${sec.program_name}`;
                                 const sortedSiblings = [...siblings].sort((a, b) => a - b);
                                 const idx = sortedSiblings.indexOf(sec.id);
-                                return `${sec.semester} ${sec.program_name} B${idx + 1}`;
+                                return `${termPrefix} ${sec.program_name} B${idx + 1}`;
                             };
 
                             // --- Build rows: single or merged ---

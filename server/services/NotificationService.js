@@ -649,7 +649,7 @@ export const checkAndSendUpcomingClassAlerts = async (forceTestTime = null) => {
         // ── 1. Holiday Checks ──────────────────────────────────────────────
         // A. Universal Holiday (University-wide)
         const [uniHolidays] = await db.query(
-            'SELECT id, name FROM holidays WHERE holiday_date = ? AND department_id IS NULL',
+            'SELECT id, name FROM holidays WHERE holiday_date = ? AND department_id IS NULL AND is_active = 1',
             [todayDateStr]
         );
         if (uniHolidays.length > 0) {
@@ -660,7 +660,7 @@ export const checkAndSendUpcomingClassAlerts = async (forceTestTime = null) => {
 
         // B. Department-specific Holidays
         const [deptHolidays] = await db.query(
-            'SELECT department_id FROM holidays WHERE holiday_date = ? AND department_id IS NOT NULL',
+            'SELECT department_id FROM holidays WHERE holiday_date = ? AND department_id IS NOT NULL AND is_active = 1',
             [todayDateStr]
         );
         const holidayDeptIds = new Set(deptHolidays.map(h => h.department_id));

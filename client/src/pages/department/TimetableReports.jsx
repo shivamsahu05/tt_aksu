@@ -259,6 +259,19 @@ const TimetableReports = () => {
         pageStyle: () => `@page { size: ${orientationRef.current}; margin: 5mm; }`,
     });
 
+    const getGroupFacultyLegend = (group) => {
+        if (!group?.isMasterGrid) return '';
+        const uniqueTeachersMap = new Map();
+        (group.entries || []).forEach(t => {
+            if (t.teacher_name && t.teacher_short_name) {
+                uniqueTeachersMap.set(t.teacher_short_name, t.teacher_name);
+            }
+        });
+        if (uniqueTeachersMap.size === 0) return '';
+        const teacherList = Array.from(uniqueTeachersMap.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        return 'Faculty Legend: ' + teacherList.map(([short, full]) => `${short} = ${full}`).join('  |  ');
+    };
+
     const handleDownloadPDF = () => {
         const doc = new jsPDF(orientation, 'mm', 'a3');
         const tables = document.querySelectorAll('.report-table');
@@ -291,6 +304,7 @@ const TimetableReports = () => {
                 startY: 32,
                 theme: 'grid',
                 useCss: true,
+                showFoot: 'lastPage',
                 styles: { fontSize: 8, cellPadding: 2, halign: 'center', valign: 'middle' },
                 headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold' },
                 didParseCell: function (data) {
@@ -304,6 +318,25 @@ const TimetableReports = () => {
                     }
                 }
             });
+
+            const legendText = getGroupFacultyLegend(group);
+            if (legendText) {
+                autoTable(doc, {
+                    body: [[legendText]],
+                    startY: (doc.lastAutoTable?.finalY || 32) + 2,
+                    theme: 'grid',
+                    styles: {
+                        fontSize: 8,
+                        fontStyle: 'bold',
+                        halign: 'left',
+                        valign: 'middle',
+                        fillColor: [248, 250, 252],
+                        textColor: [15, 23, 42],
+                        cellPadding: 3
+                    },
+                    margin: { left: 14, right: 14 }
+                });
+            }
         });
 
         doc.save(`Timetable_Report_${reportType}.pdf`);
@@ -344,6 +377,14 @@ const TimetableReports = () => {
             // Add HTML table DOM at A5 (5th row, 0-indexed r: 4)
             XLSX.utils.sheet_add_dom(ws, table, { origin: "A5" });
 
+            const legendText = getGroupFacultyLegend(group);
+            let legendRowIdx = null;
+            if (legendText) {
+                const preRange = XLSX.utils.decode_range(ws['!ref']);
+                legendRowIdx = preRange.e.r + 1;
+                XLSX.utils.sheet_add_aoa(ws, [[legendText]], { origin: { r: legendRowIdx, c: 0 } });
+            }
+
             const range = XLSX.utils.decode_range(ws['!ref']);
 
             // Ensure merges array exists and merge Title & Subtitle across all table columns
@@ -353,6 +394,9 @@ const TimetableReports = () => {
                 { s: { r: 1, c: 0 }, e: { r: 1, c: range.e.c } },
                 { s: { r: 2, c: 0 }, e: { r: 2, c: range.e.c } }
             );
+            if (legendRowIdx !== null) {
+                ws['!merges'].push({ s: { r: legendRowIdx, c: 0 }, e: { r: legendRowIdx, c: range.e.c } });
+            }
 
             // Apply Styles across all rows and columns
             for (let R = range.s.r; R <= range.e.r; ++R) {
@@ -495,7 +539,8 @@ const TimetableReports = () => {
 
         if (reportType === 'class') {
             const sec = targets.find(t => t.id.toString() === selectedTarget);
-            const title = sec ? `Class: ${sec.semester} ${sec.program_name} ${sec.section_name || ''}` : 'Class Timetable';
+            const termLabel = sec?.semester ? (sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester) : 'Not Set';
+            const title = sec ? `Class: ${termLabel} ${sec.program_name} ${sec.section_name || ''}` : 'Class Timetable';
             return [{ title, entries: visibleTimetable }];
         }
 
@@ -508,11 +553,12 @@ const TimetableReports = () => {
                 classIdToSections[sec.class_id].push(sec.id);
             });
             const getSectionDisplayName = (sec) => {
+                const termPrefix = sec.semester ? (sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester) : 'Not Set';
                 const siblings = classIdToSections[sec.class_id] || [];
-                if (siblings.length <= 1) return `${sec.semester} ${sec.program_name}`;
+                if (siblings.length <= 1) return `${termPrefix} ${sec.program_name}`;
                 const sortedSiblings = [...siblings].sort((a, b) => a - b);
                 const idx = sortedSiblings.indexOf(sec.id);
-                return `${sec.semester} ${sec.program_name} B${idx + 1}`;
+                return `${termPrefix} ${sec.program_name} B${idx + 1}`;
             };
             const getShortMergedName = (sectionsArray) => {
                 const names = sectionsArray.map(s => getSectionDisplayName(s));
@@ -589,11 +635,12 @@ const TimetableReports = () => {
                 });
 
                 const getSectionDisplayName = (sec) => {
+                    const termPrefix = sec.semester ? (sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester) : 'Not Set';
                     const siblings = classIdToSections[sec.class_id] || [];
-                    if (siblings.length <= 1) return `${sec.semester} ${sec.program_name}`;
+                    if (siblings.length <= 1) return `${termPrefix} ${sec.program_name}`;
                     const sortedSiblings = [...siblings].sort((a, b) => a - b);
                     const idx = sortedSiblings.indexOf(sec.id);
-                    return `${sec.semester} ${sec.program_name} B${idx + 1}`;
+                    return `${termPrefix} ${sec.program_name} B${idx + 1}`;
                 };
 
                 const getShortMergedName = (sectionsArray) => {
@@ -671,11 +718,12 @@ const TimetableReports = () => {
                 }
             });
             const getSectionTitle = (t) => {
+                const termPrefix = t.semester ? (t.term_type === 'yearly' ? `Year ${t.semester}` : t.semester) : 'Not Set';
                 const siblings = classIdToSections[t.class_id] || [];
-                if (siblings.length <= 1) return `${t.semester} ${t.program_name}`;
+                if (siblings.length <= 1) return `${termPrefix} ${t.program_name}`;
                 const sortedSiblings = [...siblings].sort((a, b) => a - b);
                 const idx = sortedSiblings.indexOf(t.section_id);
-                return `${t.semester} ${t.program_name} B${idx + 1}`;
+                return `${termPrefix} ${t.program_name} B${idx + 1}`;
             };
             const map = new Map();
             visibleTimetable.forEach(t => {
@@ -818,7 +866,7 @@ const TimetableReports = () => {
                                 )}
                                 {targets.map(t => (
                                     <option key={t.id} value={t.id}>
-                                        {['department', 'all_classes', 'all_labs'].includes(reportType) ? t.name : reportType === 'room' ? t.room_number : reportType === 'class' ? `${t.semester} ${t.program_name} ${t.section_name || ''}` : t.full_name}
+                                        {['department', 'all_classes', 'all_labs'].includes(reportType) ? t.name : reportType === 'room' ? t.room_number : reportType === 'class' ? `${t.semester ? (t.term_type === 'yearly' ? `Year ${t.semester}` : t.semester) : 'Not Set'} ${t.program_name} ${t.section_name || ''}` : t.full_name}
                                     </option>
                                 ))}
                             </select>
@@ -1168,36 +1216,18 @@ const TimetableReports = () => {
                                                 })
                                             )}
                                         </tbody>
-                                        {(() => {
-                                            if (!group.isMasterGrid) return null;
-                                            
-                                            const uniqueTeachersMap = new Map();
-                                            (group.entries || []).forEach(t => {
-                                                if (t.teacher_name && t.teacher_short_name) {
-                                                    uniqueTeachersMap.set(t.teacher_short_name, t.teacher_name);
-                                                }
-                                            });
-                                            
-                                            if (uniqueTeachersMap.size === 0) return null;
-                                            
-                                            const teacherList = Array.from(uniqueTeachersMap.entries())
-                                                .sort((a, b) => a[0].localeCompare(b[0]));
-                                                
-                                            const legendText = "Faculty Legend: " + teacherList.map(([short, full]) => `${short} = ${full}`).join('  |  ');
-                                                
-                                            return (
-                                                <tfoot className="d-print-table-row-group">
-                                                    <tr>
-                                                        <td colSpan={100} className="text-start bg-light p-2" style={{ borderTop: '2px solid #dee2e6' }}>
-                                                            <div className="fw-bold text-dark" style={{ fontSize: '11px', whiteSpace: 'normal', wordWrap: 'break-word' }}>
-                                                                {legendText}
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                </tfoot>
-                                            );
-                                        })()}
                                     </table>
+                                    {(() => {
+                                        const legendText = getGroupFacultyLegend(group);
+                                        if (!legendText) return null;
+                                        return (
+                                            <div className="mt-2 p-2 bg-light border rounded" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                                                <div className="fw-bold text-dark" style={{ fontSize: '11px', whiteSpace: 'normal', wordWrap: 'break-word' }}>
+                                                    {legendText}
+                                                </div>
+                                            </div>
+                                        );
+                                    })()}
                                     {(() => {
                                         const nptelSubjects = Array.from(new Set(
                                             (group.entries || [])

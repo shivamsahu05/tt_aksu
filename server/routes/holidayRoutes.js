@@ -7,6 +7,7 @@ import {
     updateHoliday,
     deleteHoliday,
     checkHoliday,
+    toggleHolidayStatus,
     bulkUploadHolidays,
     downloadHolidayTemplate
 } from '../controllers/holidayController.js';
@@ -25,6 +26,7 @@ router.get('/download-template', downloadHolidayTemplate);
 // Manage holidays (Admin & Department Admin)
 router.post('/', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), createHoliday);
 router.put('/:id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), updateHoliday);
+router.patch('/:id/toggle', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), toggleHolidayStatus);
 router.delete('/:id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), deleteHoliday);
 
 // Bulk Upload

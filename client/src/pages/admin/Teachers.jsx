@@ -345,8 +345,10 @@ const Teachers = () => {
     };
 
     const handleDownloadTemplate = () => {
-        const headers = "Name,Employee ID,Department,Designation,Expertise,Mobile,Short Name";
-        const exampleRow = 'Example Name,EMP001,Computer Science,Professor,"Networking, Linux",9876543210,EX';
+        const headers = "Name,Employee ID,Department,Designation,Expertise,Mobile,Short Name,Secondary Departments";
+        const deptName = departments[0]?.name || 'Computer Science and Engineering';
+        const otherDeptCode = departments.find(d => d.name !== deptName)?.short_code || '';
+        const exampleRow = `Example Name,EMP001,"${deptName}",Professor,"Networking, Linux",9876543210,EX,"${otherDeptCode}"`;
         const csvContent = `${headers}\n${exampleRow}\n`;
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
@@ -488,8 +490,15 @@ const Teachers = () => {
             if (data.employee_code) formData.append('employee_code', data.employee_code);
             formData.append('is_active', data.is_active ? 1 : 0);
 
-            if (data.secondary_departments && data.secondary_departments.length > 0) {
-                formData.append('secondary_departments', JSON.stringify(data.secondary_departments));
+            const rawSec = Array.isArray(data.secondary_departments)
+                ? data.secondary_departments
+                : (data.secondary_departments ? [data.secondary_departments] : []);
+            const effectiveDeptId = isDeptAdmin ? (editItem?.department_id || user.department_id) : data.department_id;
+            const filteredSec = rawSec.filter(id => id && id.toString() !== effectiveDeptId?.toString());
+            if (filteredSec.length > 0) {
+                formData.append('secondary_departments', JSON.stringify(filteredSec));
+            } else if (editItem) {
+                formData.append('secondary_departments', JSON.stringify([]));
             }
 
             if (editItem) {
@@ -506,7 +515,7 @@ const Teachers = () => {
             setShowModal(false);
             fetchTeachers();
         } catch (error) {
-            toast.error(error.response?.data?.message || 'Operation failed');
+            toast.error(error.response?.data?.errors?.[0]?.msg || error.response?.data?.message || 'Operation failed');
         }
     };
 
@@ -1117,7 +1126,7 @@ const Teachers = () => {
                                         <h6 className="fw-bold mb-1">Download Template</h6>
                                         <p className="small mb-1">Please use the standard Excel/CSV template for bulk uploading teachers.</p>
                                         <p className="small mb-2 text-dark"><strong>Multiple Expertises:</strong> You can include multiple comma-separated expertises in quotes (e.g. <code>"Networking, Linux"</code>).</p>
-                                        <p className="small mb-2 fw-medium text-primary">Note: The "Department" specified in the sheet will be assigned as the Primary Department. Secondary Departments must be manually added via the Edit feature after uploading.</p>
+                                        <p className="small mb-2 fw-medium text-primary">Note: The "Department" specified in the sheet will be assigned as the Primary Department. You can also optionally include a <code>Secondary Departments</code> column (comma-separated department codes) or edit later.</p>
                                         <button onClick={handleDownloadTemplate} className="btn btn-sm btn-outline-info bg-white">
                                             <i className="bi bi-download me-1"></i> Download Template
                                         </button>

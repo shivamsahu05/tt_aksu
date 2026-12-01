@@ -256,6 +256,7 @@ export const regenerateDailyTimetable = async (req, res, next) => {
             FROM holidays h
             LEFT JOIN departments d ON h.department_id = d.id
             WHERE h.holiday_date = ? 
+              AND h.is_active = 1
               AND (h.session_id = ? OR h.session_id IS NULL)
               AND (h.department_id IS NULL OR h.department_id = ?)
             LIMIT 1
@@ -407,7 +408,7 @@ export const getTimetable = async (req, res, next) => {
                    teach.full_name as teacher_name, teach.short_name as teacher_short_name, teach.department_id,
                    r.room_number, r.room_type, r.building_id as room_building_id, b.name as room_building_name,
                    sec.section_name,
-                   c.id as class_id, c.program_name, c.semester, c.department_id as class_department_id,
+                   c.id as class_id, c.program_name, c.semester, c.term_type, c.department_id as class_department_id,
                    (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
                    COALESCE(c.building_id, d.building_id) as class_building_id,
                    day_join.name as day_name, day_join.day_order,
@@ -736,7 +737,7 @@ export const getDailyTimetable = async (req, res, next) => {
             FROM holidays h
             JOIN academic_sessions s ON h.session_id = s.id
             LEFT JOIN departments d ON h.department_id = d.id
-            WHERE h.holiday_date = ? AND (h.session_id = ? OR h.session_id IS NULL)
+            WHERE h.holiday_date = ? AND h.is_active = 1 AND (h.session_id = ? OR h.session_id IS NULL)
         `;
         const holidayParams = [date, session_id];
         if (targetDeptId) {
@@ -760,7 +761,7 @@ export const getDailyTimetable = async (req, res, next) => {
         // Fetch timetable for that day and session
         let query = `
             SELECT t.id, t.session_id, t.section_id, t.subject_id, t.teacher_id, t.room_id, t.is_online, t.day_id, t.time_slot_id, t.lab_group_id,
-                   c.program_name, c.semester, sec.section_name,
+                   c.program_name, c.semester, c.term_type, sec.section_name,
                    (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
                    sub.full_name as subject_name, sub.short_code as subject_code, sub.subject_type, sub.p_credit, sub.l_credit,
                    tch.full_name as teacher_name, tch.short_name as teacher_short_name,

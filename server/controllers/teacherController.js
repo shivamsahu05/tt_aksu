@@ -183,7 +183,19 @@ export const createTeacher = async (req, res, next) => {
                 department_id, full_name, short_name, designation, expertise, 
                 email, mobile, employee_code, photo, is_active, secondary_departments
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [final_department_id, full_name, short_name, designation, expertise || null, email, mobile, employee_code, photoPath, active, secondaryDeptsJson]
+            [
+                final_department_id,
+                full_name,
+                short_name,
+                designation || null,
+                expertise || null,
+                email || null,
+                mobile || null,
+                employee_code,
+                photoPath,
+                active,
+                secondaryDeptsJson
+            ]
         );
 
         res.status(201).json({ success: true, message: 'Teacher created', id: result.insertId });
@@ -205,14 +217,14 @@ export const updateTeacher = async (req, res, next) => {
         const { id } = req.params;
         const { department_id, full_name, short_name, designation, expertise, email, mobile, employee_code, is_active, secondary_departments } = req.body;
         const active = is_active !== undefined ? is_active : 1;
-        const final_department_id = req.departmentId || department_id;
 
-        // Get existing record to manage old photo
-        const [existingTeacher] = await db.query('SELECT photo FROM teachers WHERE id = ?', [id]);
+        // Get existing record to manage old photo and preserve primary department for Dept Admin
+        const [existingTeacher] = await db.query('SELECT photo, department_id FROM teachers WHERE id = ?', [id]);
         if (existingTeacher.length === 0) {
             if (req.file) fs.unlinkSync(req.file.path);
             return res.status(404).json({ success: false, message: 'Teacher not found' });
         }
+        const final_department_id = req.departmentId ? existingTeacher[0].department_id : (department_id || existingTeacher[0].department_id);
 
         let photoPath = existingTeacher[0].photo;
         if (req.file) {
@@ -244,7 +256,20 @@ export const updateTeacher = async (req, res, next) => {
                 department_id = ?, full_name = ?, short_name = ?, designation = ?, expertise = ?, 
                 email = ?, mobile = ?, employee_code = ?, photo = ?, is_active = ?, secondary_departments = ? 
             WHERE id = ?`,
-            [final_department_id, full_name, short_name, designation, expertise || null, email, mobile, employee_code, photoPath, active, secondaryDeptsJson, id]
+            [
+                final_department_id,
+                full_name,
+                short_name,
+                designation || null,
+                expertise || null,
+                email || null,
+                mobile || null,
+                employee_code,
+                photoPath,
+                active,
+                secondaryDeptsJson,
+                id
+            ]
         );
 
         res.json({ success: true, message: 'Teacher updated' });
@@ -328,10 +353,23 @@ export const bulkUploadTeachers = async (req, res, next) => {
         // Fetch all departments to map IDs
         const [departments] = await db.query('SELECT id, name, short_code FROM departments');
         const deptMap = {};
+        const deptById = {};
         departments.forEach(d => {
-            deptMap[d.name.toLowerCase()] = d.id;
-            deptMap[d.short_code.toLowerCase()] = d.id;
+            deptById[Number(d.id)] = d;
+            if (d.name) deptMap[d.name.trim().toLowerCase()] = d.id;
+            if (d.short_code) deptMap[d.short_code.trim().toLowerCase()] = d.id;
+            if (d.name && d.short_code) {
+                deptMap[`${d.name.trim().toLowerCase()} (${d.short_code.trim().toLowerCase()})`] = d.id;
+            }
         });
+
+        const isDeptAdmin = req.user?.role === 'DEPARTMENT_ADMIN';
+        const scopedDeptId = isDeptAdmin ? Number(req.departmentId || req.user?.department_id) : null;
+        if (isDeptAdmin && !scopedDeptId) {
+            if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+            return res.status(400).json({ success: false, message: 'Department admin account is not linked to a department.' });
+        }
+        const ownDept = scopedDeptId ? deptById[scopedDeptId] : null;
 
         try {
             const workbook = xlsx.readFile(req.file.path);
@@ -346,35 +384,82 @@ export const bulkUploadTeachers = async (req, res, next) => {
         // Track short names used in this batch to avoid intra-batch duplicates
         const usedShortNames = new Set(); 
 
+        const getCol = (row, ...keys) => {
+            for (const k of keys) {
+                const foundKey = Object.keys(row).find(rk => rk.trim().toLowerCase() === k.toLowerCase());
+                if (foundKey !== undefined && row[foundKey] !== undefined && row[foundKey] !== null) {
+                    const val = row[foundKey].toString().trim();
+                    if (val !== '') return val;
+                }
+            }
+            return '';
+        };
+
         for (let i = 0; i < results.length; i++) {
             const row = results[i];
             const rowIndex = i + 2;
             
             try {
-                const name = (row['Name'] || '').toString().trim();
-                const empId = (row['Employee ID'] || '').toString().trim() || null;
-                const dept = (row['Department'] || '').toString().trim();
-                const designation = (row['Designation'] || '').toString().trim();
+                const name = getCol(row, 'Name', 'Full Name', 'Teacher Name');
+                const empId = getCol(row, 'Employee ID', 'Employee Code', 'Emp ID', 'Emp Code') || null;
+                const dept = getCol(row, 'Department', 'Primary Department', 'Dept');
+                const designation = getCol(row, 'Designation');
                 let expertise = null;
-                const expertiseRaw = (row['Expertise'] || '').toString().trim();
+                const expertiseRaw = getCol(row, 'Expertise', 'Specialization');
                 if (expertiseRaw) {
                     const list = expertiseRaw.split(',').map(s => s.trim()).filter(Boolean);
                     expertise = list.length > 0 ? list.join(', ') : null;
                 }
-                const mobile = (row['Mobile'] || '').toString().trim() || null;
-                const shortNameRaw = (row['Short Name'] || '').toString().trim() || null;
+                const mobile = getCol(row, 'Mobile', 'Mobile Number', 'Phone') || null;
+                const email = getCol(row, 'Email', 'Email ID') || null;
+                const shortNameRaw = getCol(row, 'Short Name', 'ShortName') || null;
+                const secDeptRaw = getCol(row, 'Secondary Departments', 'Secondary Dept', 'Secondary Depts');
 
-                if (!name || !dept) {
-                    errors.push(`Row ${rowIndex}: Missing required fields (Name, Department)`);
+                if (!name) {
+                    errors.push(`Row ${rowIndex}: Missing required field (Name)`);
                     continue;
+                }
+
+                let department_id = null;
+                if (isDeptAdmin) {
+                    if (!dept) {
+                        department_id = scopedDeptId;
+                    } else {
+                        const matchedId = deptMap[dept.toLowerCase()];
+                        if (matchedId && Number(matchedId) === scopedDeptId) {
+                            department_id = scopedDeptId;
+                        } else if (matchedId) {
+                            errors.push(`Row ${rowIndex}: Unauthorized department '${dept}'. You can only upload teachers for '${ownDept?.name || scopedDeptId}'`);
+                            continue;
+                        } else {
+                            errors.push(`Row ${rowIndex}: Department '${dept}' not found. Use '${ownDept?.name}' (${ownDept?.short_code}) or leave blank`);
+                            continue;
+                        }
+                    }
+                } else {
+                    if (!dept) {
+                        errors.push(`Row ${rowIndex}: Missing required field (Department)`);
+                        continue;
+                    }
+                    department_id = deptMap[dept.toLowerCase()];
+                    if (!department_id) {
+                        errors.push(`Row ${rowIndex}: Department '${dept}' not found in the system`);
+                        continue;
+                    }
                 }
                 
                 const finalDesignation = designation || 'Faculty';
 
-                const department_id = deptMap[dept.toLowerCase()];
-                if (!department_id) {
-                    errors.push(`Row ${rowIndex}: Department '${dept}' not found in the system`);
-                    continue;
+                let secondaryDeptsJson = null;
+                if (secDeptRaw) {
+                    const secIds = secDeptRaw
+                        .split(',')
+                        .map(s => deptMap[s.trim().toLowerCase()])
+                        .filter(id => id && Number(id) !== Number(department_id))
+                        .map(id => id.toString());
+                    if (secIds.length > 0) {
+                        secondaryDeptsJson = JSON.stringify([...new Set(secIds)]);
+                    }
                 }
 
                 // Duplicate check for Employee ID (if provided)
@@ -422,9 +507,9 @@ export const bulkUploadTeachers = async (req, res, next) => {
                 await db.query(
                     `INSERT INTO teachers (
                         department_id, full_name, short_name, designation, expertise, 
-                        mobile, employee_code, is_active
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                    [department_id, name, finalShortName, finalDesignation, expertise, mobile, empId, 1]
+                        email, mobile, employee_code, is_active, secondary_departments
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [department_id, name, finalShortName, finalDesignation, expertise, email, mobile, empId, 1, secondaryDeptsJson]
                 );
                 
                 successCount++;
@@ -457,8 +542,9 @@ export const deleteTeachersByDepartment = async (req, res, next) => {
     const connection = await db.getConnection();
     try {
         const { department_ids } = req.body; // array of department IDs
+        const targetDeptIds = req.departmentId ? [Number(req.departmentId)] : department_ids;
 
-        if (!department_ids || !Array.isArray(department_ids) || department_ids.length === 0) {
+        if (!targetDeptIds || !Array.isArray(targetDeptIds) || targetDeptIds.length === 0) {
             connection.release();
             return res.status(400).json({ success: false, message: 'At least one department must be selected.' });
         }
@@ -466,7 +552,7 @@ export const deleteTeachersByDepartment = async (req, res, next) => {
         // Fetch all teacher IDs in those departments
         const [teacherRows] = await connection.query(
             'SELECT id, photo FROM teachers WHERE department_id IN (?)',
-            [department_ids]
+            [targetDeptIds]
         );
 
         if (teacherRows.length === 0) {
