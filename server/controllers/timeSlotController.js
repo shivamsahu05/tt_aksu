@@ -5,7 +5,7 @@ import { validationResult } from 'express-validator';
 export const getTimeSlots = async (req, res, next) => {
     try {
         let query = `
-            SELECT ts.*, d.name as department_name 
+            SELECT ts.*, d.name as department_name, d.short_code as department_code
             FROM time_slots ts
             LEFT JOIN departments d ON ts.department_id = d.id
         `;
@@ -14,21 +14,25 @@ export const getTimeSlots = async (req, res, next) => {
         if (req.user.role === 'DEPARTMENT_ADMIN') {
             query += ' WHERE ts.department_id = ? OR ts.department_id IS NULL';
             params.push(req.user.department_id);
+        } else if (req.query.all === 'true') {
+            // Return global slots + all department-specific overrides for full Excel export
         } else if (req.query.department_id && req.query.department_id !== 'common') {
             query += ' WHERE ts.department_id = ? OR ts.department_id IS NULL';
             params.push(req.query.department_id);
         } else {
-            // Admin viewing global slots or all slots
+            // Admin viewing global slots
             query += ' WHERE ts.department_id IS NULL';
         }
 
-        query += ' ORDER BY ts.slot_order ASC';
+        query += req.query.all === 'true'
+            ? ' ORDER BY ts.department_id IS NULL DESC, d.name ASC, ts.slot_order ASC'
+            : ' ORDER BY ts.slot_order ASC';
 
         const [rows] = await db.query(query, params);
 
         let finalRows = rows;
         // If fetching for a specific department (either by role or by query), deduplicate by slot_order
-        if (req.user.role === 'DEPARTMENT_ADMIN' || (req.query.department_id && req.query.department_id !== 'common')) {
+        if (req.query.all !== 'true' && (req.user.role === 'DEPARTMENT_ADMIN' || (req.query.department_id && req.query.department_id !== 'common'))) {
             const deptId = req.user.role === 'DEPARTMENT_ADMIN' ? req.user.department_id : req.query.department_id;
             const slotMap = new Map();
             

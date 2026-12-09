@@ -1,29 +1,5 @@
 import React, { useState, useEffect } from 'react';
-
-
-const renderRoomBadge = (rStr) => {
-    if (!rStr) return null;
-    if (rStr.includes(' - ')) {
-        const parts = rStr.split(' - ');
-        const room = parts[0];
-        const block = parts[1];
-        return (
-            <span className="d-inline-flex align-items-center">
-                [{room}]
-                <span className="badge bg-warning text-dark border border-warning ms-1 px-1 py-0 shadow-sm" style={{ fontSize: '0.65rem', lineHeight: '1.2' }}>{block}</span>
-            </span>
-        );
-    }
-    return <span>[{rStr}]</span>;
-};
-
-const formatRoomName = (entry) => {
-    if (!entry || !entry.room_number) return null;
-    if (entry.room_building_id && entry.class_building_id && entry.room_building_id !== entry.class_building_id) {
-        return `${entry.room_number} - ${entry.room_building_name || 'Other Block'}`;
-    }
-    return entry.room_number;
-};
+import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
 
 
 
@@ -141,6 +117,8 @@ const TimetableManager = () => {
     const [editingEntries, setEditingEntries] = useState([]);
     const [editMeta, setEditMeta] = useState(null);
     const [showGapAnalysisModal, setShowGapAnalysisModal] = useState(false);
+    const [showDeptTtModal, setShowDeptTtModal] = useState(false);
+    const [togglingDeptTtId, setTogglingDeptTtId] = useState(null);
 
     useEffect(() => {
         api.get('/sessions?limit=100').then(res => {
@@ -222,16 +200,50 @@ const TimetableManager = () => {
             finally { setLoading(false); }
         }
 
-        if (selectedDepartment && selectedSession) {
+        if (selectedSession) {
             setLoadingAllocations(true);
             try {
-                const res = await api.get(`/timetable?session_id=${selectedSession}&department_id=${selectedDepartment}&_t=${timestamp}${batchParam}`);
+                const deptParam = selectedDepartment ? `&department_id=${selectedDepartment}` : '';
+                const res = await api.get(`/timetable?session_id=${selectedSession}${deptParam}&_t=${timestamp}${batchParam}`);
                 if (res.data.success) {
                     setDepartmentTimetable(res.data.data);
                     setGenerationInfo(res.data.generationInfo || null);
                 }
             } catch { toast.error('Failed to reload department master timetable'); }
             finally { setLoadingAllocations(false); }
+        }
+    };
+
+    const handleToggleDeptTimetable = async (deptId, nextEnabled, deptName) => {
+        const actionWord = nextEnabled ? 'ON' : 'OFF';
+        const confirmRes = await Swal.fire({
+            title: `Turn Timetable ${actionWord}?`,
+            html: nextEnabled
+                ? `Turn <strong>ON</strong> timetable for <strong>${deptName}</strong>? It will immediately become visible to Department Admin, Faculty, and Notifications.`
+                : `Turn <strong>OFF</strong> timetable for <strong>${deptName}</strong>? It will be turned OFF for Department Admin, Faculty, and Notifications without deleting schedules (Super Admin can still manage and edit it).`,
+            icon: nextEnabled ? 'question' : 'warning',
+            showCancelButton: true,
+            confirmButtonColor: nextEnabled ? '#198754' : '#dc2626',
+            confirmButtonText: `Yes, Turn ${actionWord}`
+        });
+        if (!confirmRes.isConfirmed) return;
+
+        setTogglingDeptTtId(deptId);
+        try {
+            const res = await api.patch(`/departments/${deptId}/timetable-status`, { timetable_enabled: nextEnabled });
+            if (res.data.success) {
+                setDepartments(prev => prev.map(d =>
+                    d.id?.toString() === deptId?.toString()
+                        ? { ...d, timetable_enabled: res.data.timetable_enabled }
+                        : d
+                ));
+                toast.success(res.data.message || `Timetable turned ${actionWord} for ${deptName}`);
+                fetchTimetable();
+            }
+        } catch (error) {
+            toast.error(error.response?.data?.message || `Failed to turn timetable ${actionWord}`);
+        } finally {
+            setTogglingDeptTtId(null);
         }
     };
 
@@ -345,7 +357,7 @@ const TimetableManager = () => {
                     });
                     if (!confirmResult.isConfirmed) return;
                 }
-            } catch (e) {
+            } catch {
                 // If check fails, proceed anyway
             }
 
@@ -356,7 +368,6 @@ const TimetableManager = () => {
             ];
 
             let phaseInterval;
-            let currentPhaseIdx = 0;
 
             Swal.fire({
                 html: `
@@ -439,7 +450,6 @@ const TimetableManager = () => {
                     let msgTimers = [];
 
                     function enterPhase(idx) {
-                        currentPhaseIdx = idx;
                         const p = phases[idx];
                         if (label) { label.innerHTML = `${p.icon} ${p.label}`; label.style.color = p.color; }
                         if (desc) { desc.innerText = p.desc; }
@@ -587,6 +597,22 @@ const TimetableManager = () => {
                         >
                             <i className="bi bi-clock-history me-1"></i> <span className="d-none d-sm-inline">View History</span>
                         </button>
+                        {(() => {
+                            const offCount = departments.filter(d => Number(d.timetable_enabled) === 0).length;
+                            return (
+                                <button
+                                    className={`btn text-nowrap ${offCount > 0 ? 'btn-outline-danger' : 'btn-outline-success'}`}
+                                    onClick={() => setShowDeptTtModal(true)}
+                                    title="Turn Department Timetables ON or OFF"
+                                >
+                                    <i className="bi bi-power me-1"></i>
+                                    <span className="d-none d-sm-inline">TT ON / OFF</span>
+                                    {offCount > 0 && (
+                                        <span className="badge bg-danger text-white ms-1">{offCount} OFF</span>
+                                    )}
+                                </button>
+                            );
+                        })()}
                     </div>
                 }
                 actionButton={{
@@ -773,19 +799,56 @@ const TimetableManager = () => {
                                 const departmentSections = dept.sections;
                                 const deptTimetableIds = new Set(departmentSections.map(s => s.id));
                                 const departmentTimetable = globalDepartmentTimetable.filter(t => deptTimetableIds.has(t.section_id));
+                                const deptObj = departments.find(d => d.id?.toString() === dept.id?.toString());
+                                const isTtEnabled = !deptObj || Number(deptObj.timetable_enabled) !== 0;
+                                const isToggling = togglingDeptTtId?.toString() === dept.id?.toString();
                                 
                                 return (
                                     <div key={dept.id}>
                                     <div style={{
                                         background: 'var(--app-surface)',
-                                        border: '1px solid var(--app-border)',
+                                        border: `1px solid ${isTtEnabled ? 'var(--app-border)' : '#fca5a5'}`,
                                         borderRadius: 'var(--radius-lg)',
                                         boxShadow: 'var(--shadow-sm)',
                                         padding: '0',
                                         overflow: 'hidden'
                                     }}>
                                         <div style={{ padding: '24px 24px 0 24px' }}>
-                                            <h4 className="fw-bold text-primary mb-3">{dept.name}</h4>
+                                            <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                                                <h4 className="fw-bold text-primary mb-0">{dept.name}</h4>
+                                                {deptObj && (
+                                                    <button
+                                                        type="button"
+                                                        className={`btn btn-sm fw-semibold shadow-sm ${isTtEnabled ? 'btn-success' : 'btn-danger'}`}
+                                                        disabled={isToggling}
+                                                        onClick={() => handleToggleDeptTimetable(dept.id, !isTtEnabled, dept.name)}
+                                                        title={isTtEnabled ? 'Click to turn OFF this department timetable' : 'Click to turn ON this department timetable'}
+                                                    >
+                                                        {isToggling ? (
+                                                            <span className="spinner-border spinner-border-sm me-1"></span>
+                                                        ) : (
+                                                            <i className="bi bi-power me-1"></i>
+                                                        )}
+                                                        TT: {isTtEnabled ? 'ON' : 'OFF'}
+                                                    </button>
+                                                )}
+                                            </div>
+                                            {!isTtEnabled && (
+                                                <div className="alert alert-danger d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 mb-3">
+                                                    <div>
+                                                        <i className="bi bi-exclamation-octagon-fill me-2"></i>
+                                                        <strong>Timetable is OFF for {dept.name}.</strong> Turned OFF for Department Admin, Faculty &amp; Notifications (Super Admin can still view and manually edit).
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-sm btn-success fw-semibold"
+                                                        disabled={isToggling}
+                                                        onClick={() => handleToggleDeptTimetable(dept.id, true, dept.name)}
+                                                    >
+                                                        <i className="bi bi-power me-1"></i>Turn TT ON
+                                                    </button>
+                                                </div>
+                                            )}
                                             <h5 className="fw-bold mb-4">
                                                 <i className="bi bi-grid-3x3 me-2 text-primary"></i>
                                                 Department Master Timetable Overview
@@ -941,8 +1004,8 @@ const TimetableManager = () => {
                                                         : getSectionDisplayName(primarySec);
 
                                                     const roomLabel = isMerged
-                                                        ? [...new Set(row.sections.map(s => s.room_number || '-'))].join(' / ')
-                                                        : (primarySec.room_number || '-');
+                                                        ? [...new Set(row.sections.map(s => formatHomeRoomName(s)))].join(' / ')
+                                                        : formatHomeRoomName(primarySec);
 
                                                     const strengthLabel = isMerged
                                                         ? `${row.sections.reduce((sum, s) => sum + (s.student_strength || 0), 0)} / ${Array.from(new Map(row.sections.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || '-'}`
@@ -1037,18 +1100,26 @@ const TimetableManager = () => {
                                                                                             style={{ padding: '1px 4px', fontSize: '10px', zIndex: 10 }}
                                                                                             onClick={() => {
                                                                                                 setEditingEntries([e]);
-                                                                                                setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: cls.section_name });
+                                                                                                setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
                                                                                                 setShowManualEditModal(true);
                                                                                             }}
                                                                                             title="Edit Slot"
                                                                                         >
                                                                                             <i className="bi bi-pencil-fill text-primary"></i>
                                                                                         </button>
-                                                                                        <div className="fw-bold text-truncate" style={{ color: colorStyle.text, fontSize: '12px' }} title={baseName}>
-                                                                                            {displayName}
-                                                                                            {e.room_number && !isLibrary && (isLab || e.room_number !== cls.room_number) && <span className="ms-1" style={{ fontSize: '12px' }}>[{e.room_number}]</span>}
-                                                                                            {tags.length > 0 && <span className="text-primary ms-1">{tagStr}</span>}
-                                                                                        </div>
+                                                                                        {(() => {
+                                                                                            const entryRoomStr = formatRoomName(e);
+                                                                                            const clsHomeRoomStr = formatRoomName(cls);
+                                                                                            return (
+                                                                                                <div className="fw-bold d-flex flex-wrap align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
+                                                                                                    <span>{displayName}</span>
+                                                                                                    {entryRoomStr && !isLibrary && (isLab || entryRoomStr !== clsHomeRoomStr || entryRoomStr.includes(' - ')) && (
+                                                                                                        <span style={{ fontSize: '11px' }}>{renderRoomBadge(entryRoomStr)}</span>
+                                                                                                    )}
+                                                                                                    {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
+                                                                                                </div>
+                                                                                            );
+                                                                                        })()}
                                                                                         {(!isLibrary && !isSL) && (
                                                                                             <div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e.teacher_name}>
                                                                                                 {isRem ? 'Class Teacher' : (isLab ? (e.teacher_name || e.teacher_short_name || 'N/A') : (e.teacher_short_name || 'N/A'))}
@@ -1101,7 +1172,7 @@ const TimetableManager = () => {
                                                                     subjectMap.get(key).push(e);
                                                                 });
 
-                                                                const cards = Array.from(subjectMap.entries()).map(([subjectId, entries], cardIdx) => {
+                                                                const cards = Array.from(subjectMap.entries()).map(([, entries], cardIdx) => {
                                                                     const e0 = entries[0];
                                                                     const isLibrary = isLibraryEntry(e0);
                                                                     const isRem = isRemedialEntry(e0);
@@ -1148,21 +1219,21 @@ const TimetableManager = () => {
                                                                                 style={{ padding: '1px 4px', fontSize: '9px', zIndex: 10 }}
                                                                                 onClick={() => {
                                                                                     setEditingEntries(entries);
-                                                                                    setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: row.sections.map(s => s.section_name).join(', ') });
+                                                                                    setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
                                                                                     setShowManualEditModal(true);
                                                                                 }}
                                                                                 title="Edit Merged Slot"
                                                                             >
                                                                                 <i className="bi bi-pencil-fill text-primary"></i>
                                                                             </button>
-                                                                            <div className="fw-bold text-truncate" style={{ color: colorStyle.text, fontSize: '12px' }} title={baseName}>
-                                                                                {displayName}
+                                                                            <div className="fw-bold d-flex flex-wrap align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
+                                                                                <span>{displayName}</span>
                                                                                 {rooms.length > 0 && shouldShowRoom && !isLibrary && (
-                                                                                    <span className="ms-1" style={{ fontSize: '12px' }}>
+                                                                                    <span style={{ fontSize: '11px' }}>
                                                                                         {isShared ? rooms.map((r, ri) => <React.Fragment key={ri}>{ri > 0 ? ', ' : ''}{renderRoomBadge(r)}</React.Fragment>) : rooms.map((r, ri) => <span key={ri} className="me-1">{renderRoomBadge(r)}</span>)}
                                                                                     </span>
                                                                                 )}
-                                                                                {tags.length > 0 && <span className="text-primary ms-1">{tagStr}</span>}
+                                                                                {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
                                                                             </div>
                                                                             {(!isLibrary && !isSL) && (<div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e0.teacher_name}>{isRem ? 'Class Teacher' : (isLab ? (e0.teacher_name || e0.teacher_short_name || 'N/A') : (e0.teacher_short_name || 'N/A'))}</div>)}
                                                                         </div>
@@ -1176,7 +1247,7 @@ const TimetableManager = () => {
                                                                     </td>
                                                                 );
                                                             })}
-                                                            <td className="align-middle bg-light fw-medium" style={{ fontSize: '0.78rem' }}>{roomLabel.split(' / ').map((rl, idx) => <React.Fragment key={idx}>{idx > 0 ? ' / ' : ''}{rl.includes(' - ') ? renderRoomBadge(rl) : rl}</React.Fragment>)}</td>
+                                                            <td className="align-middle bg-light fw-medium" style={{ fontSize: '0.78rem' }}>{renderHomeRoomLabel(roomLabel)}</td>
                                                             <td className="align-middle bg-light text-muted small" style={{ fontSize: '0.78rem' }}>{strengthLabel}</td>
                                                         </tr>
                                                     );
@@ -1249,7 +1320,9 @@ const TimetableManager = () => {
                 show={showManualEditModal}
                 onHide={() => setShowManualEditModal(false)}
                 entries={editingEntries}
-                meta={editMeta}
+                editMeta={editMeta}
+                timetable={departmentTimetable.length > 0 ? departmentTimetable : timetable}
+                departmentId={selectedDepartment}
                 onSuccess={fetchTimetable}
             />
 
@@ -1278,6 +1351,77 @@ const TimetableManager = () => {
                 departmentId={selectedDepartment}
                 departmentName={departments.find(d => d.id.toString() === selectedDepartment)?.name || ''}
             />
+
+            {showDeptTtModal && (
+                <div className="modal fade show d-block" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1055 }}>
+                    <div className="modal-dialog modal-dialog-centered modal-lg">
+                        <div className="modal-content border-0 shadow-lg">
+                            <div className="modal-header bg-light border-bottom">
+                                <div>
+                                    <h5 className="modal-title fw-bold mb-0">
+                                        <i className="bi bi-power text-primary me-2"></i>
+                                        Department Timetable ON / OFF
+                                    </h5>
+                                    <div className="small text-muted">Turn a department&apos;s timetable OFF temporarily without losing generated schedules.</div>
+                                </div>
+                                <button type="button" className="btn-close" onClick={() => setShowDeptTtModal(false)}></button>
+                            </div>
+                            <div className="modal-body p-3" style={{ maxHeight: '65vh', overflowY: 'auto' }}>
+                                {departments.length === 0 ? (
+                                    <div className="text-center text-muted py-4">No departments found.</div>
+                                ) : (
+                                    <div className="list-group list-group-flush">
+                                        {departments.map(dept => {
+                                            const enabled = Number(dept.timetable_enabled) !== 0;
+                                            const busy = togglingDeptTtId?.toString() === dept.id?.toString();
+                                            return (
+                                                <div key={dept.id} className="list-group-item d-flex justify-content-between align-items-center gap-3 py-2">
+                                                    <div>
+                                                        <div className="fw-bold text-dark">
+                                                            {dept.name}
+                                                            {dept.short_code && (
+                                                                <span className="badge bg-light text-dark border ms-2" style={{ fontSize: '0.72rem' }}>
+                                                                    {dept.short_code}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="small text-muted">
+                                                            {enabled ? 'Active & visible across portals and reports' : 'Turned OFF by Super Admin — hidden from views, reports & alerts'}
+                                                        </div>
+                                                    </div>
+                                                    <div className="d-flex align-items-center gap-2">
+                                                        <span className={`badge rounded-pill ${enabled ? 'bg-success-subtle text-success border border-success' : 'bg-danger-subtle text-danger border border-danger'}`}>
+                                                            {enabled ? 'TT ON' : 'TT OFF'}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            className={`btn btn-sm fw-semibold ${enabled ? 'btn-outline-danger' : 'btn-success'}`}
+                                                            style={{ minWidth: '92px' }}
+                                                            disabled={busy}
+                                                            onClick={() => handleToggleDeptTimetable(dept.id, !enabled, dept.name)}
+                                                        >
+                                                            {busy ? (
+                                                                <span className="spinner-border spinner-border-sm"></span>
+                                                            ) : enabled ? (
+                                                                <><i className="bi bi-power me-1"></i>Turn OFF</>
+                                                            ) : (
+                                                                <><i className="bi bi-power me-1"></i>Turn ON</>
+                                                            )}
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                            <div className="modal-footer bg-light border-top">
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowDeptTtModal(false)}>Close</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

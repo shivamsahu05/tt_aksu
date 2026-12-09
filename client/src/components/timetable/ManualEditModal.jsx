@@ -1,12 +1,77 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import Select from 'react-select';
 import { toast } from 'react-toastify';
 import Swal from 'sweetalert2';
 import api from '../../utils/api';
 
+const DESIGNATION_SHORT_CODES = {
+    'ASSISTANT PROFESSOR': 'AP',
+    'ASSOCIATE PROFESSOR': 'Assoc. Prof',
+    'PROFESSOR': 'Prof',
+    'TEACHING ASSOCIATE': 'TA',
+    'LAB ASSISTANT': 'LA',
+    'LAB INSTRUCTOR': 'LI',
+    'LAB TECHNICIAN': 'LT',
+    'LAB DEMONSTRATOR': 'LD',
+    'GUEST LECTURER': 'GL',
+    'ADJUNCT LECTURER': 'AL',
+    'LECTURER - PART TIME': 'PT Lec',
+    'LECTURER': 'Lec',
+    'HARDWARE NETWORK ENGINEER': 'HNE',
+    'IBM TRAINER': 'IBM',
+    'WORKSHOP INCHARGE': 'WI',
+    'RESEARCH OFFICER': 'RO',
+    'SENIOR FACULTY': 'SF',
+    'ADMINISTRATOR': 'Admin',
+    'DIRECTOR AND HEAD': 'Director & Head',
+    'DIRECTOR': 'Director',
+    'DEAN': 'Dean',
+    'WELDER': 'Welder'
+};
+
+const getDesignationShortCode = (designation) => {
+    if (!designation) return '';
+    const upper = String(designation).trim().toUpperCase();
+    if (DESIGNATION_SHORT_CODES[upper]) return DESIGNATION_SHORT_CODES[upper];
+    const initials = upper
+        .split(/[\s\-/]+/)
+        .filter(w => w && !['OF', 'AND', 'IN', 'THE'].includes(w))
+        .map(w => w[0])
+        .join('');
+    return initials || upper;
+};
+
+const isLabStaffDesignation = (designation) => {
+    if (!designation) return false;
+    return /lab|workshop|technician|demonstrator|hardware|welder/i.test(String(designation));
+};
+
+const selectPortalStyles = {
+    menuPortal: (base) => ({ ...base, zIndex: 1085 }),
+    menu: (base) => ({ ...base, zIndex: 1085 }),
+    control: (base, state) => ({
+        ...base,
+        borderColor: state.isFocused ? '#86b7fe' : '#dee2e6',
+        boxShadow: state.isFocused ? '0 0 0 0.25rem rgba(13, 110, 253, 0.25)' : 'none',
+        minHeight: '40px'
+    }),
+    option: (base, state) => ({
+        ...base,
+        backgroundColor: state.isSelected
+            ? '#eff6ff'
+            : state.isFocused
+                ? '#f8fafc'
+                : 'white',
+        color: '#1e293b',
+        padding: '8px 12px'
+    })
+};
+
 const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmentId, onSuccess }) => {
     const [teachers, setTeachers] = useState([]);
     const [rooms, setRooms] = useState([]);
-    const [subjects, setSubjects] = useState([]);
+    const [allSubjects, setAllSubjects] = useState([]);
+    const [classAllocations, setClassAllocations] = useState([]);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
 
@@ -15,21 +80,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
     const [showMoveSection, setShowMoveSection] = useState(false);
     const [selectedMoveSlot, setSelectedMoveSlot] = useState(null);
 
-    const occupiedRoomIds = new Set();
-    if (show && entries && entries.length > 0 && timetable) {
-        const entry = entries[0];
-        const dayId = selectedMoveSlot ? selectedMoveSlot.day_id : entry.day_id;
-        const slotId = selectedMoveSlot ? selectedMoveSlot.time_slot_id : entry.time_slot_id;
-        
-        timetable.forEach(t => {
-            if (t.day_id === dayId && t.time_slot_id === slotId && t.room_id) {
-                const isCurrentEntry = entries.some(e => e.id === t.id);
-                if (!isCurrentEntry) {
-                    occupiedRoomIds.add(t.room_id);
-                }
-            }
-        });
-    }
+    const [remoteOccupancy, setRemoteOccupancy] = useState({ occupiedRoomIds: [], occupiedTeacherIds: [] });
 
     const [formData, setFormData] = useState({
         teacher_id: '',
@@ -38,14 +89,34 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         is_hidden: false
     });
 
+    const primaryEntry = entries && entries.length > 0 ? entries[0] : null;
+    const classDeptId = primaryEntry?.class_department_id || (departmentId ? Number(departmentId) : null);
+    const classBuildingId = primaryEntry?.class_building_id ? Number(primaryEntry.class_building_id) : null;
+
+    const ignoreIds = useMemo(() => {
+        const ids = (entries || []).map(e => e.id).filter(Boolean);
+        if (primaryEntry?.lab_group_id && timetable) {
+            timetable.forEach(t => {
+                if (t.lab_group_id === primaryEntry.lab_group_id && !ids.includes(t.id)) {
+                    ids.push(t.id);
+                }
+            });
+        }
+        return ids;
+    }, [entries, primaryEntry, timetable]);
+
+    const targetDayId = selectedMoveSlot ? selectedMoveSlot.day_id : primaryEntry?.day_id;
+    const targetSlotId = selectedMoveSlot ? selectedMoveSlot.time_slot_id : primaryEntry?.time_slot_id;
+    const targetSlotId2 = selectedMoveSlot ? selectedMoveSlot.time_slot_id_2 : null;
+
     useEffect(() => {
-        if (show && entries && entries.length > 0) {
+        if (show && primaryEntry) {
             fetchInitialData();
             setFormData({
-                teacher_id: entries[0].teacher_id || '',
-                room_id: entries[0].room_id || '',
-                subject_id: entries[0].subject_id || '',
-                is_hidden: entries[0].is_hidden === 1 || entries[0].is_hidden === true
+                teacher_id: primaryEntry.teacher_id || '',
+                room_id: primaryEntry.room_id || '',
+                subject_id: primaryEntry.subject_id || '',
+                is_hidden: primaryEntry.is_hidden === 1 || primaryEntry.is_hidden === true
             });
             setSuggestions([]);
             setShowMoveSection(false);
@@ -53,13 +124,78 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         }
     }, [show, entries]);
 
+    // Fetch live university-wide occupancy for the active/selected day & slot
+    useEffect(() => {
+        if (!show || !primaryEntry?.session_id || !targetDayId || !targetSlotId) return;
+        let cancelled = false;
+
+        const fetchOccupancy = async () => {
+            try {
+                const ignoreStr = ignoreIds.join(',');
+                const requests = [
+                    api.get(`/timetable/occupancy?session_id=${primaryEntry.session_id}&day_id=${targetDayId}&time_slot_id=${targetSlotId}&ignore_ids=${ignoreStr}`)
+                ];
+                if (targetSlotId2) {
+                    requests.push(
+                        api.get(`/timetable/occupancy?session_id=${primaryEntry.session_id}&day_id=${targetDayId}&time_slot_id=${targetSlotId2}&ignore_ids=${ignoreStr}`)
+                    );
+                }
+                const responses = await Promise.all(requests);
+                if (cancelled) return;
+
+                const roomSet = new Set();
+                const teacherSet = new Set();
+                responses.forEach(res => {
+                    if (res.data?.success && res.data.data) {
+                        (res.data.data.occupiedRoomIds || []).forEach(id => roomSet.add(Number(id)));
+                        (res.data.data.occupiedTeacherIds || []).forEach(id => teacherSet.add(Number(id)));
+                    }
+                });
+                setRemoteOccupancy({
+                    occupiedRoomIds: Array.from(roomSet),
+                    occupiedTeacherIds: Array.from(teacherSet)
+                });
+            } catch {
+                // Local timetable fallback still works if occupancy endpoint fails
+            }
+        };
+
+        fetchOccupancy();
+        return () => { cancelled = true; };
+    }, [show, primaryEntry, targetDayId, targetSlotId, targetSlotId2, ignoreIds]);
+
+    const { occupiedRoomIds, occupiedTeacherIds } = useMemo(() => {
+        const rSet = new Set(remoteOccupancy.occupiedRoomIds);
+        const tSet = new Set(remoteOccupancy.occupiedTeacherIds);
+
+        if (show && primaryEntry && timetable) {
+            const slotIdsToCheck = [targetSlotId, targetSlotId2].filter(Boolean);
+            timetable.forEach(t => {
+                if (t.day_id === targetDayId && slotIdsToCheck.includes(t.time_slot_id)) {
+                    if (!ignoreIds.includes(t.id)) {
+                        if (t.room_id) rSet.add(Number(t.room_id));
+                        if (t.teacher_id) tSet.add(Number(t.teacher_id));
+                    }
+                }
+            });
+        }
+        return { occupiedRoomIds: rSet, occupiedTeacherIds: tSet };
+    }, [show, primaryEntry, timetable, targetDayId, targetSlotId, targetSlotId2, ignoreIds, remoteOccupancy]);
+
     const fetchInitialData = async () => {
+        if (!primaryEntry) return;
         setLoading(true);
         try {
-            const [teacherRes, roomRes, subjectRes] = await Promise.all([
-                api.get(departmentId ? `/teachers?limit=1000&department_id=${departmentId}` : '/teachers?limit=1000'),
-                api.get('/rooms?limit=1000'),
-                api.get(departmentId ? `/subjects?limit=1000&department_id=${departmentId}` : '/subjects?limit=1000')
+            const uniqueSectionIds = [...new Set(entries.map(e => e.section_id).filter(Boolean))];
+            const allocPromises = uniqueSectionIds.map(secId =>
+                api.get(`/allocations?section_id=${secId}&session_id=${primaryEntry.session_id}`)
+            );
+
+            const [teacherRes, roomRes, subjectRes, ...allocResults] = await Promise.all([
+                api.get(classDeptId ? `/teachers?limit=1000&department_id=${classDeptId}` : '/teachers?limit=1000'),
+                api.get('/rooms?limit=1000&for_timetable=true'),
+                api.get('/subjects?limit=1000'),
+                ...allocPromises
             ]);
 
             if (teacherRes.data.success) {
@@ -69,8 +205,16 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                 setRooms(roomRes.data.data.filter(r => r.is_active === 1 || r.is_active === true));
             }
             if (subjectRes.data.success) {
-                setSubjects(subjectRes.data.data.filter(s => s.is_active === 1 || s.is_active === true));
+                setAllSubjects(subjectRes.data.data.filter(s => s.is_active === 1 || s.is_active === true));
             }
+
+            const combinedAllocs = [];
+            allocResults.forEach(r => {
+                if (r.data?.success && Array.isArray(r.data.data)) {
+                    combinedAllocs.push(...r.data.data);
+                }
+            });
+            setClassAllocations(combinedAllocs);
         } catch (error) {
             toast.error('Failed to load required data');
         } finally {
@@ -78,21 +222,32 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         }
     };
 
-    const handleChange = (e) => {
-        const { name, value, type, checked } = e.target;
-        setFormData({ ...formData, [name]: type === 'checkbox' ? checked : value });
-    };
+    const fetchFreeSlots = async (overrideParams = null) => {
+        const subjId = overrideParams?.subject_id ?? formData.subject_id;
+        const teachId = overrideParams?.teacher_id ?? formData.teacher_id;
+        const rmId = overrideParams?.room_id ?? formData.room_id;
 
-    const fetchFreeSlots = async () => {
-        if (!formData.subject_id || !formData.teacher_id) {
-            toast.warning('Select a subject and teacher first.');
+        if (!subjId || !teachId || !primaryEntry) {
+            if (!overrideParams) toast.warning('Select a subject and teacher first.');
             return;
         }
         setLoadingSuggestions(true);
         try {
-            const entry = entries[0];
-            const allocType = (entry.subject_type === 'lab' || (entry.subject_type === 'both' && entry.lab_group_id)) ? 'lab' : 'theory';
-            const res = await api.get(`/timetable/suggestions?session_id=${entry.session_id}&section_id=${entry.section_id}&subject_id=${formData.subject_id}&teacher_id=${formData.teacher_id}&allocation_type=${allocType}&ignore_id=${entry.id}`);
+            const selSubj = allSubjects.find(s => Number(s.id) === Number(subjId));
+            const allocForSubj = classAllocations.find(a => Number(a.subject_id) === Number(subjId));
+            const allocType = (
+                primaryEntry.lab_group_id ||
+                allocForSubj?.allocation_type === 'lab' ||
+                selSubj?.subject_type === 'lab'
+            ) ? 'lab' : 'theory';
+
+            const sectionIdsParam = [...new Set(entries.map(e => e.section_id))].join(',');
+            const ignoreParam = ignoreIds.join(',');
+            const prefRoomParam = rmId ? `&room_id=${rmId}` : '';
+
+            const res = await api.get(
+                `/timetable/suggestions?session_id=${primaryEntry.session_id}&section_id=${primaryEntry.section_id}&section_ids=${sectionIdsParam}&subject_id=${subjId}&teacher_id=${teachId}&allocation_type=${allocType}&ignore_id=${ignoreParam}${prefRoomParam}`
+            );
             if (res.data.success) {
                 setSuggestions(res.data.data || []);
             }
@@ -102,6 +257,304 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             setLoadingSuggestions(false);
         }
     };
+
+    // Keep suggestions in sync when Move panel is open and Subject/Teacher/Room changes
+    useEffect(() => {
+        if (show && showMoveSection && formData.subject_id && formData.teacher_id) {
+            fetchFreeSlots({ subject_id: formData.subject_id, teacher_id: formData.teacher_id });
+        }
+    }, [showMoveSection, formData.subject_id, formData.teacher_id]);
+
+    // Build filtered Subject options: ONLY subjects allocated to this class + special utility slots (REMEDIAL/LIB/SL)
+    const { subjectGroups, flatSubjectOptions } = useMemo(() => {
+        const subjectMap = new Map();
+
+        classAllocations.forEach(alloc => {
+            const key = Number(alloc.subject_id);
+            if (!subjectMap.has(key)) {
+                subjectMap.set(key, {
+                    value: key,
+                    code: alloc.subject_code,
+                    name: alloc.subject_name,
+                    subjectType: alloc.subject_type,
+                    allocationTypes: new Set(),
+                    teachers: new Set(),
+                    isSpecial: false
+                });
+            }
+            const item = subjectMap.get(key);
+            if (alloc.allocation_type) item.allocationTypes.add(alloc.allocation_type);
+            if (alloc.teacher_name) item.teachers.add(alloc.teacher_name);
+        });
+
+        const specialCodes = new Set(['REMEDIAL', 'LIB', 'SL']);
+        const specialOptions = [];
+
+        allSubjects.forEach(sub => {
+            const codeUpper = String(sub.short_code || '').toUpperCase().trim();
+            if (specialCodes.has(codeUpper)) {
+                specialOptions.push({
+                    value: Number(sub.id),
+                    code: sub.short_code,
+                    name: sub.full_name,
+                    subjectType: sub.subject_type,
+                    allocationTypes: new Set([sub.subject_type || 'theory']),
+                    teachers: new Set(),
+                    isSpecial: true,
+                    label: `${sub.short_code} - ${sub.full_name}`
+                });
+            }
+        });
+
+        // Ensure currently selected/existing entry subject is always selectable even if missing from allocations
+        if (primaryEntry?.subject_id && !subjectMap.has(Number(primaryEntry.subject_id)) && !specialOptions.some(o => o.value === Number(primaryEntry.subject_id))) {
+            const found = allSubjects.find(s => Number(s.id) === Number(primaryEntry.subject_id));
+            subjectMap.set(Number(primaryEntry.subject_id), {
+                value: Number(primaryEntry.subject_id),
+                code: found?.short_code || primaryEntry.subject_code || 'SUB',
+                name: found?.full_name || primaryEntry.subject_name || 'Current Subject',
+                subjectType: found?.subject_type || primaryEntry.subject_type || 'theory',
+                allocationTypes: new Set([primaryEntry.allocation_type || primaryEntry.subject_type || 'theory']),
+                teachers: new Set(),
+                isSpecial: false
+            });
+        }
+
+        const classOpts = Array.from(subjectMap.values())
+            .map(item => ({
+                ...item,
+                allocTypesArr: Array.from(item.allocationTypes),
+                teachersArr: Array.from(item.teachers),
+                label: `${item.code} - ${item.name}`
+            }))
+            .sort((a, b) => String(a.code || '').localeCompare(String(b.code || '')));
+
+        const groups = [];
+        if (classOpts.length > 0) {
+            groups.push({ label: `Class Subjects (${classOpts.length})`, options: classOpts });
+        }
+        if (specialOptions.length > 0) {
+            groups.push({ label: 'Special Periods (Remedial / Library / Self Learning)', options: specialOptions });
+        }
+        return { subjectGroups: groups, flatSubjectOptions: [...classOpts, ...specialOptions] };
+    }, [classAllocations, allSubjects, primaryEntry]);
+
+    // Determine lab vs theory teacher roles, subject-aware ordering, & distinct colors
+    const { teacherGroups, teacherLookupMap } = useMemo(() => {
+        const selectedSubjObj = flatSubjectOptions.find(s => Number(s.value) === Number(formData.subject_id));
+        const isSelectedSubjectLab = Boolean(
+            selectedSubjObj?.allocTypesArr?.includes('lab') && !selectedSubjObj?.allocTypesArr?.includes('theory')
+            || selectedSubjObj?.subjectType === 'lab'
+            || (!selectedSubjObj && primaryEntry?.lab_group_id)
+        );
+
+        const labInchargeIds = new Set();
+        const teacherLabNamesMap = new Map();
+        rooms.forEach(r => {
+            if (r.room_type === 'lab' && Array.isArray(r.incharges)) {
+                r.incharges.forEach(inc => {
+                    if (inc.teacher_id) {
+                        const tid = Number(inc.teacher_id);
+                        labInchargeIds.add(tid);
+                        if (r.lab_type) {
+                            if (!teacherLabNamesMap.has(tid)) teacherLabNamesMap.set(tid, new Set());
+                            teacherLabNamesMap.get(tid).add(r.lab_type);
+                        }
+                    }
+                });
+            }
+        });
+
+        const roomById = new Map(rooms.map(r => [Number(r.id), r]));
+        const classLabTeacherIds = new Set();
+        const classTheoryTeacherIds = new Set();
+        const selectedSubjTeacherIds = new Set();
+        const selectedSubjLabTeacherIds = new Set();
+        const allClassTeacherIds = new Set();
+
+        classAllocations.forEach(a => {
+            if (!a.teacher_id) return;
+            const tid = Number(a.teacher_id);
+            allClassTeacherIds.add(tid);
+            if (a.allocation_type === 'lab') {
+                classLabTeacherIds.add(tid);
+                const allocRoom = a.room_id ? roomById.get(Number(a.room_id)) : null;
+                if (allocRoom?.lab_type) {
+                    if (!teacherLabNamesMap.has(tid)) teacherLabNamesMap.set(tid, new Set());
+                    teacherLabNamesMap.get(tid).add(allocRoom.lab_type);
+                }
+            } else {
+                classTheoryTeacherIds.add(tid);
+            }
+
+            if (formData.subject_id && Number(a.subject_id) === Number(formData.subject_id)) {
+                selectedSubjTeacherIds.add(tid);
+                if (a.allocation_type === 'lab') selectedSubjLabTeacherIds.add(tid);
+            }
+        });
+
+        const ownDeptOpts = [];
+        const visitingDeptOpts = [];
+        const lookupMap = new Map();
+
+        teachers.forEach(t => {
+            const tid = Number(t.id);
+            const isOwnDept = classDeptId ? Number(t.department_id) === Number(classDeptId) : true;
+            let secondaryDeptIds = [];
+            try {
+                if (typeof t.secondary_departments === 'string' && t.secondary_departments.trim()) {
+                    secondaryDeptIds = JSON.parse(t.secondary_departments).map(Number);
+                } else if (Array.isArray(t.secondary_departments)) {
+                    secondaryDeptIds = t.secondary_departments.map(Number);
+                }
+            } catch {
+                secondaryDeptIds = [];
+            }
+
+            const isVisitingOwnDept = !isOwnDept && classDeptId && secondaryDeptIds.includes(Number(classDeptId));
+            const isAssignedInClass = allClassTeacherIds.has(tid) || (primaryEntry?.teacher_id && Number(primaryEntry.teacher_id) === tid);
+
+            // Strictly include ONLY teachers of this department or other-dept teachers assigned/mapped to this department
+            if (classDeptId && !isOwnDept && !isVisitingOwnDept && !isAssignedInClass) {
+                return;
+            }
+
+            const desigCode = getDesignationShortCode(t.designation);
+            const isLabDesignation = isLabStaffDesignation(t.designation);
+            const isAssignedToSubj = selectedSubjTeacherIds.has(tid);
+            const isBusy = occupiedTeacherIds.has(tid);
+            const labNames = teacherLabNamesMap.has(tid) ? Array.from(teacherLabNamesMap.get(tid)) : [];
+
+            const option = {
+                value: tid,
+                teacher: t,
+                desigCode,
+                isOwnDept,
+                isVisitingOwnDept,
+                isLabDesignation,
+                isAssignedToSubj,
+                isBusy,
+                labNames,
+                label: `${t.short_name || ''} ${t.full_name} ${desigCode} ${t.designation || ''} ${t.department_code || ''} ${labNames.join(' ')}`
+            };
+
+            lookupMap.set(tid, option);
+
+            // Exclude busy/unavailable teachers from selectable dropdown options
+            if (isBusy) return;
+
+            if (isOwnDept) ownDeptOpts.push(option);
+            else visitingDeptOpts.push(option);
+        });
+
+        const sortBySubjectMode = (a, b) => {
+            if (a.isAssignedToSubj !== b.isAssignedToSubj) return a.isAssignedToSubj ? -1 : 1;
+            if (isSelectedSubjectLab) {
+                // Lab subject: Lab Staff (LA/LI/etc.) on TOP, Teaching Faculty (AP/Prof/TA) below
+                if (a.isLabDesignation !== b.isLabDesignation) return a.isLabDesignation ? -1 : 1;
+            } else {
+                // Theory subject: Teaching Faculty (AP/Prof/TA) on TOP, Lab Staff (LA/LI/etc.) below
+                if (a.isLabDesignation !== b.isLabDesignation) return a.isLabDesignation ? 1 : -1;
+            }
+            return String(a.teacher.full_name || '').localeCompare(String(b.teacher.full_name || ''));
+        };
+
+        ownDeptOpts.sort(sortBySubjectMode);
+        visitingDeptOpts.sort((a, b) => {
+            const modeCmp = sortBySubjectMode(a, b);
+            if (modeCmp !== 0) return modeCmp;
+            return String(a.teacher.department_code || 'ZZZ').localeCompare(String(b.teacher.department_code || 'ZZZ'));
+        });
+
+        const groups = [];
+        if (ownDeptOpts.length > 0) {
+            groups.push({
+                label: `Own Department — ${isSelectedSubjectLab ? 'Lab Staff (LA/LI) First' : 'Teaching Faculty (AP/TA/Prof) First'} (${ownDeptOpts.length})`,
+                options: ownDeptOpts
+            });
+        }
+        if (visitingDeptOpts.length > 0) {
+            groups.push({
+                label: `Other Primary Dept (Secondary / Visiting Teachers) (${visitingDeptOpts.length})`,
+                options: visitingDeptOpts
+            });
+        }
+        return { teacherGroups: groups, teacherLookupMap: lookupMap };
+    }, [teachers, rooms, classAllocations, classDeptId, formData.subject_id, occupiedTeacherIds, primaryEntry, flatSubjectOptions]);
+
+    // Build color-coded Room options grouped cleanly by Block (ONLY Free / Available rooms)
+    const { roomGroups, roomLookupMap } = useMemo(() => {
+        const selectedSubjObj = flatSubjectOptions.find(s => Number(s.value) === Number(formData.subject_id));
+        const isLabSlot = Boolean(
+            primaryEntry?.lab_group_id ||
+            selectedSubjObj?.allocTypesArr?.includes('lab') ||
+            selectedSubjObj?.subjectType === 'lab'
+        );
+
+        const sameBlockOpts = [];
+        const otherBlockOpts = [];
+        const lookupMap = new Map();
+        let classBlockName = '';
+
+        rooms.forEach(r => {
+            const rid = Number(r.id);
+            const isSameBlock = classBuildingId ? Number(r.building_id) === classBuildingId : true;
+            if (isSameBlock && r.building) classBlockName = r.building;
+
+            const isOccupied = occupiedRoomIds.has(rid);
+            const isShared = !r.department_id;
+            const isLabRoom = r.room_type === 'lab';
+            const isOwnDept = classDeptId && r.department_id && Number(r.department_id) === Number(classDeptId);
+
+            const option = {
+                value: rid,
+                room: r,
+                isSameBlock,
+                isOccupied,
+                isShared,
+                isLabRoom,
+                isOwnDept,
+                label: `${r.room_number} ${r.building || ''} ${r.room_type} ${r.lab_type || ''} ${isShared ? 'Shared' : (r.department_code || '')}`
+            };
+
+            lookupMap.set(rid, option);
+
+            // Exclude occupied/unavailable rooms from selectable dropdown options
+            if (isOccupied) return;
+
+            if (isSameBlock) sameBlockOpts.push(option);
+            else otherBlockOpts.push(option);
+        });
+
+        const sortRooms = (a, b) => {
+            const aTypeMatch = isLabSlot ? (a.isLabRoom || a.room.room_type === 'both') : !a.isLabRoom;
+            const bTypeMatch = isLabSlot ? (b.isLabRoom || b.room.room_type === 'both') : !b.isLabRoom;
+            if (aTypeMatch !== bTypeMatch) return aTypeMatch ? -1 : 1;
+            if (a.isShared !== b.isShared) return a.isShared ? -1 : 1;
+            if (a.isOwnDept !== b.isOwnDept) return a.isOwnDept ? -1 : 1;
+            const bldgCmp = String(a.room.building || '').localeCompare(String(b.room.building || ''));
+            if (bldgCmp !== 0) return bldgCmp;
+            return String(a.room.room_number || '').localeCompare(String(b.room.room_number || ''));
+        };
+
+        sameBlockOpts.sort(sortRooms);
+        otherBlockOpts.sort(sortRooms);
+
+        const groups = [];
+        if (sameBlockOpts.length > 0) {
+            groups.push({
+                label: `${classBlockName || 'Class Block'} Available Rooms (${sameBlockOpts.length})`,
+                options: sameBlockOpts
+            });
+        }
+        if (otherBlockOpts.length > 0) {
+            groups.push({
+                label: `Other Blocks — Available Labs & Shared Rooms (${otherBlockOpts.length})`,
+                options: otherBlockOpts
+            });
+        }
+        return { roomGroups: groups, roomLookupMap: lookupMap };
+    }, [rooms, classBuildingId, classDeptId, occupiedRoomIds, flatSubjectOptions, formData.subject_id, primaryEntry]);
 
     const handleSubmit = async () => {
         if (!formData.teacher_id || !formData.room_id || !formData.subject_id) {
@@ -128,6 +581,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
     const performUpdate = async (force = false) => {
         setSaving(true);
         try {
+            const peerIds = entries.map(e => e.id).filter(Boolean);
             for (const entry of entries) {
                 const payload = {
                     subject_id: formData.subject_id,
@@ -136,7 +590,8 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                     day_id: selectedMoveSlot ? selectedMoveSlot.day_id : entry.day_id,
                     time_slot_id: selectedMoveSlot ? selectedMoveSlot.time_slot_id : entry.time_slot_id,
                     force: force,
-                    is_hidden: formData.is_hidden
+                    is_hidden: formData.is_hidden,
+                    peer_ids: peerIds
                 };
 
                 await api.put(`/timetable/${entry.id}`, payload);
@@ -146,10 +601,9 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             if (onSuccess) onSuccess();
         } catch (error) {
             if (error.response?.status === 409 && error.response?.data?.isConflict && !force) {
-                // Second Confirmation for Conflicts
                 const conflictResult = await Swal.fire({
                     title: 'Conflict Detected!',
-                    text: error.response.data.message + " Do you want to force this change anyway?",
+                    text: error.response.data.message + ' Do you want to force this change anyway?',
                     icon: 'error',
                     showCancelButton: true,
                     confirmButtonColor: '#d33',
@@ -169,31 +623,42 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
 
     if (!show) return null;
 
+    const selectedSubjectOption = flatSubjectOptions.find(o => Number(o.value) === Number(formData.subject_id)) || null;
+    const selectedTeacherOption = teacherLookupMap.get(Number(formData.teacher_id)) || null;
+    const selectedRoomOption = roomLookupMap.get(Number(formData.room_id)) || null;
+
     return (
         <div className="modal fade show d-block" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}>
-            <div className="modal-dialog modal-dialog-centered">
+            <div className="modal-dialog modal-dialog-centered modal-lg">
                 <div className="modal-content border-0 shadow-lg">
-                    <div className="modal-header bg-light border-bottom-0 flex-column align-items-start">
-                        <div className="d-flex justify-content-between w-100">
-                            <h5 className="modal-title fw-bold text-dark mb-1">
+                    <div className="modal-header bg-light border-bottom flex-column align-items-start py-3">
+                        <div className="d-flex justify-content-between align-items-center w-100">
+                            <h5 className="modal-title fw-bold text-dark mb-0">
                                 <i className="bi bi-pencil-square text-primary me-2"></i>
                                 Manual Edit Slot
                             </h5>
                             <button type="button" className="btn-close" onClick={onHide}></button>
                         </div>
                         {editMeta && (
-                            <div className="text-muted small mt-1 d-flex gap-3 w-100">
-                                <span><i className="bi bi-calendar-day me-1"></i>{editMeta.day}</span>
-                                <span><i className="bi bi-clock me-1"></i>{editMeta.time}</span>
-                                <span className="text-truncate" style={{ maxWidth: '200px' }} title={editMeta.class}><i className="bi bi-people me-1"></i>{editMeta.class}</span>
+                            <div className="text-muted small mt-2 d-flex flex-wrap gap-3 w-100">
+                                <span className="badge bg-white text-dark border fw-medium px-2 py-1">
+                                    <i className="bi bi-calendar-day text-primary me-1"></i>{editMeta.day}
+                                </span>
+                                <span className="badge bg-white text-dark border fw-medium px-2 py-1">
+                                    <i className="bi bi-clock text-primary me-1"></i>{editMeta.time}
+                                </span>
+                                <span className="badge bg-white text-dark border fw-medium px-2 py-1 text-truncate" style={{ maxWidth: '280px' }} title={editMeta.class}>
+                                    <i className="bi bi-people text-primary me-1"></i>{editMeta.class}
+                                </span>
                             </div>
                         )}
                     </div>
+
                     <div className="modal-body p-4">
                         {loading ? (
                             <div className="text-center py-4">
                                 <div className="spinner-border text-primary" role="status"></div>
-                                <div className="mt-2 text-muted">Loading options...</div>
+                                <div className="mt-2 text-muted">Loading class subjects, faculty & rooms...</div>
                             </div>
                         ) : (
                             <div className="row g-3">
@@ -201,117 +666,261 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                     <div className="col-12">
                                         <div className="alert alert-info py-2 mb-0" style={{ fontSize: '13px' }}>
                                             <i className="bi bi-info-circle me-2"></i>
-                                            Editing a merged group ({entries.length} sections). All will be updated.
+                                            Editing a merged group ({entries.length} sections). All sections in this group will be updated together.
                                         </div>
                                     </div>
                                 )}
-                                <div className="col-12">
-                                    <label className="form-label fw-medium text-secondary small">Subject</label>
-                                    <select className="form-select" name="subject_id" value={formData.subject_id} onChange={handleChange}>
-                                        <option value="">Select Subject</option>
-                                        {subjects.map(s => (
-                                            <option key={s.id} value={s.id}>{s.subject_code} - {s.full_name}</option>
-                                        ))}
-                                    </select>
-                                </div>
-                                <div className="col-12">
-                                    <label className="form-label fw-medium text-secondary small">Teacher</label>
-                                    <select className="form-select" name="teacher_id" value={formData.teacher_id} onChange={handleChange}>
-                                        <option value="">Select Teacher</option>
-                                        {teachers.map(t => (
-                                            <option key={t.id} value={t.id}>{t.short_name} ({t.full_name}) - {t.department_code || 'General'}</option>
-                                        ))}
-                                    </select>
-                                </div>
-                                <div className="col-12">
-                                    <label className="form-label fw-medium text-secondary small">Room</label>
-                                    <select className="form-select" name="room_id" value={formData.room_id} onChange={handleChange}>
-                                        <option value="">Select Room</option>
-                                        {(() => {
-                                            const groupedRooms = {};
-                                            const generalRooms = [];
-                                            
-                                            // Filter rooms based on the class's building constraints
-                                            const entryBuildingId = entries && entries.length > 0 ? entries[0].class_building_id : null;
-                                            const filteredRooms = entryBuildingId ? rooms.filter(r => r.building_id === entryBuildingId) : rooms;
 
-                                            filteredRooms.forEach(r => {
-                                                if (r.department_code) {
-                                                    if (!groupedRooms[r.department_code]) {
-                                                        groupedRooms[r.department_code] = { department_id: r.department_id, rooms: [] };
-                                                    }
-                                                    groupedRooms[r.department_code].rooms.push(r);
-                                                } else {
-                                                    generalRooms.push(r);
-                                                }
-                                            });
-
-                                            const sortedDeptCodes = Object.keys(groupedRooms).sort((a, b) => {
-                                                if (departmentId) {
-                                                    if (groupedRooms[a].department_id == departmentId) return -1;
-                                                    if (groupedRooms[b].department_id == departmentId) return 1;
-                                                }
-                                                return a.localeCompare(b);
-                                            });
-
-                                            return (
-                                                <>
-                                                    {sortedDeptCodes.map(code => (
-                                                        <optgroup key={code} label={`${code} Department Rooms`}>
-                                                            {groupedRooms[code].rooms.map(r => {
-                                                                const isOccupied = occupiedRoomIds.has(r.id);
-                                                                return (
-                                                                    <option key={r.id} value={r.id} style={{ color: isOccupied ? '#dc3545' : '#198754', fontWeight: isOccupied ? 'normal' : '500' }}>
-                                                                        {r.room_number} (Cap: {r.capacity}) {isOccupied ? '[Occupied]' : '[Free]'}
-                                                                    </option>
-                                                                );
-                                                            })}
-                                                        </optgroup>
-                                                    ))}
-                                                    {generalRooms.length > 0 && (
-                                                        <optgroup label="General Rooms">
-                                                            {generalRooms.map(r => {
-                                                                const isOccupied = occupiedRoomIds.has(r.id);
-                                                                return (
-                                                                    <option key={r.id} value={r.id} style={{ color: isOccupied ? '#dc3545' : '#198754', fontWeight: isOccupied ? 'normal' : '500' }}>
-                                                                        {r.room_number} (Cap: {r.capacity}) {isOccupied ? '[Occupied]' : '[Free]'}
-                                                                    </option>
-                                                                );
-                                                            })}
-                                                        </optgroup>
+                                {/* SUBJECT SELECTOR */}
+                                <div className="col-12">
+                                    <label className="form-label fw-semibold text-secondary small mb-1">
+                                        Subject <span className="text-muted fw-normal">(Class-allocated subjects only)</span>
+                                    </label>
+                                    <Select
+                                        options={subjectGroups}
+                                        value={selectedSubjectOption}
+                                        onChange={(opt) => setFormData(prev => ({ ...prev, subject_id: opt ? opt.value : '' }))}
+                                        placeholder="Select class subject..."
+                                        styles={selectPortalStyles}
+                                        menuPortalTarget={document.body}
+                                        formatOptionLabel={(opt) => (
+                                            <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+                                                <div>
+                                                    <span className="fw-bold me-1">{opt.code}</span>
+                                                    <span>— {opt.name}</span>
+                                                    {opt.teachersArr?.length > 0 && (
+                                                        <span className="text-muted small ms-2">({opt.teachersArr.join(', ')})</span>
                                                     )}
-                                                </>
-                                            );
-                                        })()}
-                                    </select>
+                                                </div>
+                                                <div className="d-flex gap-1">
+                                                    {opt.isSpecial ? (
+                                                        <span className="badge rounded-pill" style={{ backgroundColor: '#fef3c7', color: '#92400e', fontSize: '0.7rem' }}>Special</span>
+                                                    ) : opt.allocTypesArr?.includes('lab') || opt.subjectType === 'lab' ? (
+                                                        <span className="badge rounded-pill" style={{ backgroundColor: '#f3e8ff', color: '#6b21a8', fontSize: '0.7rem' }}>Lab</span>
+                                                    ) : (
+                                                        <span className="badge rounded-pill" style={{ backgroundColor: '#e0f2fe', color: '#0369a1', fontSize: '0.7rem' }}>Theory</span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+                                    />
                                 </div>
+
+                                {/* TEACHER SELECTOR */}
+                                <div className="col-12">
+                                    <div className="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-1">
+                                        <label className="form-label fw-semibold text-secondary small mb-0">Teacher</label>
+                                        <div className="d-flex gap-2" style={{ fontSize: '0.72rem' }}>
+                                            <span className="px-2 py-0 rounded-pill" style={{ backgroundColor: '#f3e8ff', color: '#6b21a8', border: '1px solid #d8b4fe' }}>Lab Staff (LA/LI)</span>
+                                            <span className="px-2 py-0 rounded-pill" style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd' }}>Faculty (AP/TA/Prof)</span>
+                                            <span className="px-2 py-0 rounded-pill" style={{ backgroundColor: '#ffedd5', color: '#9a3412', border: '1px solid #fdba74' }}>Other Dept (Secondary)</span>
+                                        </div>
+                                    </div>
+                                    <Select
+                                        options={teacherGroups}
+                                        value={selectedTeacherOption}
+                                        onChange={(opt) => setFormData(prev => ({ ...prev, teacher_id: opt ? opt.value : '' }))}
+                                        placeholder="Search teacher name, short code, designation (AP/LA)..."
+                                        styles={selectPortalStyles}
+                                        menuPortalTarget={document.body}
+                                        formatOptionLabel={(opt) => {
+                                            const t = opt.teacher;
+                                            const nameColor = !opt.isOwnDept
+                                                ? '#c2410c'
+                                                : (opt.isLabDesignation ? '#7e22ce' : '#0369a1');
+                                            const rowTint = !opt.isOwnDept
+                                                ? { backgroundColor: '#fff7ed', borderRadius: '6px', padding: '2px 6px' }
+                                                : (opt.isLabDesignation
+                                                    ? { backgroundColor: '#faf5ff', borderRadius: '6px', padding: '2px 6px' }
+                                                    : {});
+                                            return (
+                                                <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap" style={rowTint}>
+                                                    <div style={{ color: nameColor, fontWeight: 600 }}>
+                                                        <span className="fw-bold">{t.short_name || '—'}</span>
+                                                        <span className="ms-1">({t.full_name})</span>
+                                                    </div>
+                                                    <div className="d-flex align-items-center gap-1 flex-wrap">
+                                                        {opt.isAssignedToSubj && (
+                                                            <span className="badge rounded-pill" style={{ backgroundColor: '#dcfce7', color: '#166534', border: '1px solid #86efac', fontSize: '0.68rem' }}>
+                                                                Assigned
+                                                            </span>
+                                                        )}
+                                                        {opt.desigCode && (
+                                                            <span
+                                                                className="badge rounded-pill"
+                                                                title={t.designation || ''}
+                                                                style={opt.isLabDesignation
+                                                                    ? { backgroundColor: '#f3e8ff', color: '#6b21a8', border: '1px solid #d8b4fe', fontSize: '0.68rem' }
+                                                                    : { backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd', fontSize: '0.68rem' }
+                                                                }
+                                                            >
+                                                                {opt.desigCode}
+                                                            </span>
+                                                        )}
+                                                        {opt.labNames?.length > 0 && (
+                                                            <span className="badge rounded-pill" style={{ backgroundColor: '#ede9fe', color: '#5b21b6', border: '1px solid #c4b5fd', fontSize: '0.68rem' }}>
+                                                                {opt.labNames.join(' / ')}
+                                                            </span>
+                                                        )}
+                                                        {!opt.isOwnDept && (
+                                                            <span className="badge rounded-pill" style={{ backgroundColor: '#ffedd5', color: '#9a3412', border: '1px solid #fdba74', fontSize: '0.68rem' }}>
+                                                                Other Dept: {t.department_code || t.department_name || 'Visiting'} (Secondary)
+                                                            </span>
+                                                        )}
+                                                        {opt.isBusy ? (
+                                                            <span className="badge rounded-pill" style={{ backgroundColor: '#fee2e2', color: '#b91c1c', fontSize: '0.68rem' }}>Busy</span>
+                                                        ) : (
+                                                            <span className="badge rounded-pill" style={{ backgroundColor: '#dcfce7', color: '#15803d', fontSize: '0.68rem' }}>Free</span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        }}
+                                    />
+                                </div>
+
+                                {/* ROOM SELECTOR */}
+                                <div className="col-12">
+                                    <div className="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-1">
+                                        <label className="form-label fw-semibold text-secondary small mb-0">Room</label>
+                                        <div className="d-flex gap-2" style={{ fontSize: '0.72rem' }}>
+                                            <span className="px-2 py-0 rounded-pill" style={{ backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d' }}>Block</span>
+                                            <span className="px-2 py-0 rounded-pill" style={{ backgroundColor: '#f3e8ff', color: '#6b21a8', border: '1px solid #d8b4fe' }}>Lab</span>
+                                            <span className="px-2 py-0 rounded-pill" style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd' }}>Shared</span>
+                                            <span className="px-2 py-0 rounded-pill" style={{ backgroundColor: '#dcfce7', color: '#15803d', border: '1px solid #86efac' }}>Free</span>
+                                        </div>
+                                    </div>
+                                    <Select
+                                        options={roomGroups}
+                                        value={selectedRoomOption}
+                                        onChange={(opt) => setFormData(prev => ({ ...prev, room_id: opt ? opt.value : '' }))}
+                                        placeholder="Search room number, block, lab type, or Shared..."
+                                        styles={selectPortalStyles}
+                                        menuPortalTarget={document.body}
+                                        formatOptionLabel={(opt) => {
+                                            const r = opt.room;
+                                            return (
+                                                <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+                                                    <div className="d-flex align-items-center gap-2">
+                                                        <span className="fw-bold" style={{ color: opt.isOccupied ? '#b91c1c' : '#0f172a' }}>
+                                                            {r.room_number}
+                                                        </span>
+                                                        <span className="text-muted small">(Cap: {r.capacity})</span>
+                                                    </div>
+                                                    <div className="d-flex align-items-center gap-1 flex-wrap">
+                                                        {r.building && (
+                                                            <span
+                                                                className="badge rounded-pill"
+                                                                style={opt.isSameBlock
+                                                                    ? { backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', fontSize: '0.68rem' }
+                                                                    : { backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', fontSize: '0.68rem' }
+                                                                }
+                                                            >
+                                                                {r.building}
+                                                            </span>
+                                                        )}
+                                                        {opt.isLabRoom ? (
+                                                            <>
+                                                                <span className="badge rounded-pill" style={{ backgroundColor: '#f3e8ff', color: '#6b21a8', border: '1px solid #d8b4fe', fontSize: '0.68rem' }}>
+                                                                    {r.lab_type ? `Lab · ${r.lab_type}` : 'Lab'}
+                                                                </span>
+                                                                {opt.isShared ? (
+                                                                    <span className="badge rounded-pill" style={{ backgroundColor: '#cffafe', color: '#155e75', border: '1px solid #67e8f9', fontSize: '0.68rem' }}>
+                                                                        Shared
+                                                                    </span>
+                                                                ) : (!r.lab_type && (
+                                                                    <span className="badge rounded-pill" style={{ backgroundColor: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', fontSize: '0.68rem' }}>
+                                                                        {r.department_code || 'Dept'}
+                                                                    </span>
+                                                                ))}
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <span className="badge rounded-pill" style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd', fontSize: '0.68rem' }}>
+                                                                    {r.room_type === 'both' ? 'Theory / Lab' : 'Theory'}
+                                                                </span>
+                                                                {opt.isShared ? (
+                                                                    <span className="badge rounded-pill" style={{ backgroundColor: '#cffafe', color: '#155e75', border: '1px solid #67e8f9', fontSize: '0.68rem' }}>
+                                                                        Shared
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="badge rounded-pill" style={{ backgroundColor: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', fontSize: '0.68rem' }}>
+                                                                        {r.department_code || 'Dept'}
+                                                                    </span>
+                                                                )}
+                                                            </>
+                                                        )}
+                                                        {opt.isOccupied ? (
+                                                            <span className="badge rounded-pill" style={{ backgroundColor: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5', fontSize: '0.68rem' }}>
+                                                                Occupied
+                                                            </span>
+                                                        ) : (
+                                                            <span className="badge rounded-pill" style={{ backgroundColor: '#dcfce7', color: '#15803d', border: '1px solid #86efac', fontSize: '0.68rem' }}>
+                                                                Free
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        }}
+                                    />
+                                </div>
+
+                                {/* HIDE SWITCH */}
                                 <div className="col-12 mt-2">
                                     <div className="form-check form-switch p-3 bg-light rounded border border-warning border-opacity-50">
-                                        <input className="form-check-input" type="checkbox" role="switch" id="isHiddenSwitch" name="is_hidden" checked={formData.is_hidden} onChange={handleChange} style={{ cursor: 'pointer' }} />
+                                        <input className="form-check-input" type="checkbox" role="switch" id="isHiddenSwitch" name="is_hidden" checked={formData.is_hidden} onChange={(e) => setFormData(prev => ({ ...prev, is_hidden: e.target.checked }))} style={{ cursor: 'pointer' }} />
                                         <label className="form-check-label fw-bold text-dark ms-2" htmlFor="isHiddenSwitch" style={{ cursor: 'pointer' }}>
                                             <i className="bi bi-eye-slash text-warning me-2"></i>
                                             Hide this slot from Reports & Printed Timetable
                                         </label>
-                                        {/* <div className="text-muted small ms-4 mt-1">This slot will appear faded in the timetable view and will be excluded from final reports. It still counts towards workload.</div> */}
                                     </div>
                                 </div>
+
+                                {/* MOVE TO ANOTHER FREE SLOT */}
                                 <div className="col-12 mt-3 border-top pt-3">
-                                    <div className="d-flex justify-content-between align-items-center mb-2">
+                                    <div className="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
                                         <label className="form-label fw-semibold text-primary mb-0" style={{ cursor: 'pointer' }} onClick={() => setShowMoveSection(!showMoveSection)}>
                                             <i className="bi bi-arrows-move me-2"></i>
-                                            Move to Another Free Slot {selectedMoveSlot ? `(Selected: ${selectedMoveSlot.dayName} ${selectedMoveSlot.slotName})` : ''}
+                                            Move to Another Free Slot
+                                            {selectedMoveSlot && (
+                                                <span className="badge bg-primary ms-2">
+                                                    {selectedMoveSlot.dayName} · {selectedMoveSlot.slotName}
+                                                </span>
+                                            )}
                                         </label>
-                                        <button
-                                            type="button"
-                                            className="btn btn-sm btn-outline-primary"
-                                            onClick={() => {
-                                                const next = !showMoveSection;
-                                                setShowMoveSection(next);
-                                                if (next && suggestions.length === 0) fetchFreeSlots();
-                                            }}
-                                        >
-                                            {showMoveSection ? 'Hide' : 'Find Free Slots'}
-                                        </button>
+                                        <div className="d-flex gap-2">
+                                            {selectedMoveSlot && (
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-sm btn-outline-danger"
+                                                    onClick={() => setSelectedMoveSlot(null)}
+                                                >
+                                                    Clear Move
+                                                </button>
+                                            )}
+                                            {showMoveSection && (
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-sm btn-outline-secondary"
+                                                    onClick={() => fetchFreeSlots({ room_id: '' })}
+                                                    title="Find across all matching rooms in class block"
+                                                >
+                                                    <i className="bi bi-arrow-clockwise me-1"></i>Refresh All
+                                                </button>
+                                            )}
+                                            <button
+                                                type="button"
+                                                className="btn btn-sm btn-outline-primary"
+                                                onClick={() => {
+                                                    const next = !showMoveSection;
+                                                    setShowMoveSection(next);
+                                                    if (next) fetchFreeSlots();
+                                                }}
+                                            >
+                                                {showMoveSection ? 'Hide' : 'Find Free Slots'}
+                                            </button>
+                                        </div>
                                     </div>
 
                                     {showMoveSection && (
@@ -319,24 +928,34 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                             {loadingSuggestions ? (
                                                 <div className="text-center py-2">
                                                     <span className="spinner-border spinner-border-sm text-primary me-2"></span>
-                                                    <span className="small text-muted">Finding available free slots...</span>
+                                                    <span className="small text-muted">Finding conflict-free slots in class block...</span>
                                                 </div>
                                             ) : suggestions.length === 0 ? (
                                                 <div className="text-muted small text-center py-2">
-                                                    No alternative free slots found for this teacher and section.
+                                                    No conflict-free alternative slots found for this section, teacher, and selected room.
+                                                    {formData.room_id && (
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-link btn-sm p-0 ms-2 align-baseline"
+                                                            onClick={() => fetchFreeSlots({ room_id: '' })}
+                                                        >
+                                                            Try any available room
+                                                        </button>
+                                                    )}
                                                 </div>
                                             ) : (
-                                                <div className="d-flex flex-wrap gap-2" style={{ maxHeight: '160px', overflowY: 'auto' }}>
+                                                <div className="d-flex flex-wrap gap-2" style={{ maxHeight: '190px', overflowY: 'auto' }}>
                                                     {suggestions.map((sugg, idx) => {
                                                         const isSelected = selectedMoveSlot?.day_id === sugg.day.id && selectedMoveSlot?.time_slot_id === sugg.slot1.id;
                                                         const slotLabel = sugg.slot2
-                                                            ? `${sugg.slot1.start_time}-${sugg.slot2.end_time}`
-                                                            : `${sugg.slot1.start_time}-${sugg.slot1.end_time}`;
+                                                            ? `P${sugg.slot1.slot_order}-P${sugg.slot2.slot_order} (${String(sugg.slot1.start_time).slice(0, 5)}-${String(sugg.slot2.end_time).slice(0, 5)})`
+                                                            : `P${sugg.slot1.slot_order} (${String(sugg.slot1.start_time).slice(0, 5)}-${String(sugg.slot1.end_time).slice(0, 5)})`;
+                                                        const suggSameBldg = classBuildingId && sugg.room?.building_id && Number(sugg.room.building_id) === classBuildingId;
                                                         return (
                                                             <button
                                                                 key={idx}
                                                                 type="button"
-                                                                className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-outline-secondary'} d-flex align-items-center gap-1`}
+                                                                className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-white bg-white border'} d-flex align-items-center gap-1 shadow-sm`}
                                                                 onClick={() => {
                                                                     if (isSelected) {
                                                                         setSelectedMoveSlot(null);
@@ -356,8 +975,14 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                                                 }}
                                                             >
                                                                 <i className="bi bi-calendar-event"></i>
-                                                                <strong>{sugg.day.name}:</strong> {slotLabel}
-                                                                {sugg.room ? ` (Room ${sugg.room.room_number})` : ''}
+                                                                <strong>{sugg.day.name}:</strong>
+                                                                <span>{slotLabel}</span>
+                                                                {sugg.room && (
+                                                                    <span className={`badge ${suggSameBldg ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-dark'} ms-1`}>
+                                                                        {sugg.room.room_number}
+                                                                        {sugg.room.building_name ? ` · ${sugg.room.building_name}` : ''}
+                                                                    </span>
+                                                                )}
                                                             </button>
                                                         );
                                                     })}
@@ -369,7 +994,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                             </div>
                         )}
                     </div>
-                    <div className="modal-footer border-top-0 bg-light">
+                    <div className="modal-footer border-top bg-light">
                         <button type="button" className="btn btn-light border" onClick={onHide} disabled={saving}>Cancel</button>
                         <button type="button" className="btn btn-primary px-4" onClick={handleSubmit} disabled={saving || loading}>
                             {saving ? <span className="spinner-border spinner-border-sm me-2"></span> : <i className="bi bi-check2-circle me-2"></i>}

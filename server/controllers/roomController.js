@@ -18,8 +18,13 @@ export const getRooms = async (req, res, next) => {
         const whereConditions = [];
 
         if (req.departmentId) {
-            whereConditions.push('r.department_id = ?');
-            params.push(req.departmentId);
+            if (req.query.for_timetable === 'true') {
+                whereConditions.push('(r.department_id = ? OR r.department_id IS NULL OR r.room_type = "lab")');
+                params.push(req.departmentId);
+            } else {
+                whereConditions.push('r.department_id = ?');
+                params.push(req.departmentId);
+            }
         } else if (department) {
             whereConditions.push('r.department_id = ?');
             params.push(department);
@@ -139,9 +144,10 @@ export const createRoom = async (req, res, next) => {
             return res.status(400).json({ success: false, errors: errors.array() });
         }
 
-        const { room_number, building, capacity, is_lab, is_active, is_smart_room, incharge_ids } = req.body;
+        const { room_number, building, capacity, is_lab, lab_type, is_active, is_smart_room, incharge_ids } = req.body;
         const active = is_active !== undefined ? is_active : 1;
         const lab = is_lab !== undefined ? is_lab : 0;
+        const cleanLabType = lab && lab_type ? String(lab_type).trim().slice(0, 100) : null;
         const smart = is_smart_room !== undefined ? (is_smart_room ? 1 : 0) : 0;
 
         const buildingName = building || 'Main Block';
@@ -162,8 +168,8 @@ export const createRoom = async (req, res, next) => {
         }
 
         const [result] = await db.query(
-            'INSERT INTO rooms (building_id, room_number, capacity, room_type, is_active, department_id, is_smart_room) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [building_id, room_number, capacity, lab ? 'lab' : 'theory', active, final_department_id, smart]
+            'INSERT INTO rooms (building_id, room_number, capacity, room_type, lab_type, is_active, department_id, is_smart_room) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [building_id, room_number, capacity, lab ? 'lab' : 'theory', cleanLabType, active, final_department_id, smart]
         );
 
         const roomId = result.insertId;
@@ -190,9 +196,10 @@ export const updateRoom = async (req, res, next) => {
         }
 
         const { id } = req.params;
-        const { room_number, building, capacity, is_lab, is_active, department_id, is_smart_room, incharge_ids } = req.body;
+        const { room_number, building, capacity, is_lab, lab_type, is_active, department_id, is_smart_room, incharge_ids } = req.body;
         const active = is_active !== undefined ? is_active : 1;
         const lab = is_lab !== undefined ? is_lab : 0;
+        const cleanLabType = lab && lab_type ? String(lab_type).trim().slice(0, 100) : null;
         const smart = is_smart_room !== undefined ? (is_smart_room ? 1 : 0) : 0;
         const final_department_id = req.departmentId || department_id || null;
 
@@ -212,8 +219,8 @@ export const updateRoom = async (req, res, next) => {
         }
 
         await db.query(
-            'UPDATE rooms SET room_number = ?, building_id = ?, capacity = ?, room_type = ?, is_active = ?, department_id = ?, is_smart_room = ? WHERE id = ?',
-            [room_number, building_id, capacity, lab ? 'lab' : 'theory', active, final_department_id, smart, id]
+            'UPDATE rooms SET room_number = ?, building_id = ?, capacity = ?, room_type = ?, lab_type = ?, is_active = ?, department_id = ?, is_smart_room = ? WHERE id = ?',
+            [room_number, building_id, capacity, lab ? 'lab' : 'theory', cleanLabType, active, final_department_id, smart, id]
         );
 
         await db.query('DELETE FROM room_incharges WHERE room_id = ?', [id]);
@@ -310,6 +317,7 @@ export const bulkUploadRooms = async (req, res, next) => {
                         const buildingName = row['Building']?.toString().trim() || 'Main Block';
                         const capacityStr = row['Capacity']?.toString().trim();
                         const typeStr = (row['Type'] || row['Type (theory/lab/both)'])?.toString().trim().toLowerCase();
+                        const labTypeRaw = (row['Lab Type (Optional)'] || row['Lab Type'] || row['Lab Specialization'] || row['Lab Name'] || row['lab_type'])?.toString().trim();
 
                         if (!roomNumber || !capacityStr) {
                             errors.push(`Row ${rowIndex}: Missing required fields (Room Number, Capacity)`);
@@ -329,6 +337,7 @@ export const bulkUploadRooms = async (req, res, next) => {
                             errors.push(`Row ${rowIndex}: Invalid Type '${typeStr}'. Must be theory or lab.`);
                             continue;
                         }
+                        const labTypeVal = type === 'lab' && labTypeRaw ? labTypeRaw.slice(0, 100) : null;
 
                         let buildingId = buildingMap[buildingName.toLowerCase()];
                         if (!buildingId) {
@@ -338,8 +347,11 @@ export const bulkUploadRooms = async (req, res, next) => {
                         }
 
                         const deptName = (row['Department Code'] || row['Department'] || row['Department Short Name'] || row['Department Short Code'] || row['Dept Code'] || row['Dept'] || row['department_code'] || row['department'])?.toString().trim();
+                        const isExplicitShared = deptName && ['shared', 'common', 'general', 'all'].includes(deptName.toLowerCase());
                         let finalDeptId = req.departmentId || null;
-                        if (!finalDeptId && deptName) {
+                        if (isExplicitShared) {
+                            finalDeptId = null;
+                        } else if (!finalDeptId && deptName) {
                             const normalizedDept = deptName.toLowerCase();
                             const strippedDept = normalizedDept.replace(/[^a-z0-9]/g, '');
                             finalDeptId = deptMap[normalizedDept] || deptMap[strippedDept];
@@ -366,8 +378,8 @@ export const bulkUploadRooms = async (req, res, next) => {
                         }
 
                         await db.query(
-                            'INSERT INTO rooms (room_number, building_id, capacity, room_type, is_active, department_id) VALUES (?, ?, ?, ?, ?, ?)',
-                            [roomNumber, buildingId, capacity, type, 1, finalDeptId]
+                            'INSERT INTO rooms (room_number, building_id, capacity, room_type, lab_type, is_active, department_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                            [roomNumber, buildingId, capacity, type, labTypeVal, 1, finalDeptId]
                         );
                         
                         successCount++;

@@ -334,15 +334,16 @@ export const deleteDailyReplacements = async (req, res, next) => {
 
         let query = 'SELECT r.id FROM timetable_replacements r';
         let params = [];
-        
-        if (department_id) {
+        const effectiveDeptId = req.departmentId || department_id;
+
+        if (effectiveDeptId) {
             query += ` 
                 JOIN timetable t ON r.timetable_id = t.id 
                 JOIN sections sec ON t.section_id = sec.id 
                 JOIN classes c ON sec.class_id = c.id 
                 WHERE c.department_id = ? AND r.day_id = ?
             `;
-            params.push(department_id, day_id);
+            params.push(effectiveDeptId, day_id);
         } else {
             query += ' WHERE r.day_id = ?';
             params.push(day_id);

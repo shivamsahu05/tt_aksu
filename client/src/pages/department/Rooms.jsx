@@ -45,6 +45,7 @@ const Rooms = () => {
             building: '',
             capacity: 30,
             is_lab: false,
+            lab_type: '',
             is_smart_room: false,
             is_active: true,
             department_id: '',
@@ -117,7 +118,7 @@ const Rooms = () => {
 
     const openAddModal = () => {
         setEditItem(null);
-        reset({ room_number: '', building: '', capacity: 30, is_lab: false, is_active: true, is_smart_room: false, department_id: isDeptAdmin ? user.department_id : '', incharge_ids: [] });
+        reset({ room_number: '', building: '', capacity: 30, is_lab: false, lab_type: '', is_active: true, is_smart_room: false, department_id: isDeptAdmin ? user.department_id : '', incharge_ids: [] });
         setShowModal(true);
     };
 
@@ -129,6 +130,7 @@ const Rooms = () => {
             building: room.building || '',
             capacity: room.capacity,
             is_lab: roomIsLab,
+            lab_type: room.lab_type || '',
             is_smart_room: Number(room.is_smart_room) === 1 || room.is_smart_room === true,
             is_active: Number(room.is_active) === 1 || room.is_active === true,
             department_id: room.department_id || '',
@@ -142,7 +144,8 @@ const Rooms = () => {
             const payload = { 
                 ...data, 
                 capacity: parseInt(data.capacity), 
-                is_lab: data.is_lab ? 1 : 0, 
+                is_lab: data.is_lab ? 1 : 0,
+                lab_type: data.is_lab && data.lab_type ? data.lab_type.trim() : null,
                 is_smart_room: data.is_smart_room ? 1 : 0,
                 is_active: data.is_active ? 1 : 0,
                 incharge_ids: data.incharge_ids ? data.incharge_ids.map(i => i.value) : []
@@ -174,12 +177,14 @@ const Rooms = () => {
     };
 
     const handleDownloadTemplate = () => {
-        const headers = ["Room Number", "Building", "Capacity", "Type", "Department Code"];
+        const headers = ["Room Number", "Building", "Capacity", "Type", "Department Code", "Lab Type (Optional)"];
+        const deptCode = departments.find(d => Number(d.id) === Number(user?.department_id))?.short_code || 'CSE';
         const data = [
-            ["101", "Main Block", 60, "theory", "CSE"],
-            ["Lab-1", "Main Block", 30, "lab", "CSE"],
-            ["201", "Main Block", 60, "both", "Shared"],
-            ["301", "Main Block", 60, "theory", ""]
+            ["101", "Main Block", 60, "theory", deptCode, ""],
+            ["Lab-1", "Main Block", 30, "lab", deptCode, "Computer Lab"],
+            ["A14", "B Block", 40, "lab", "Shared", "Chemistry Lab"],
+            ["201", "Main Block", 60, "both", "Shared", ""],
+            ["301", "Main Block", 60, "theory", "", ""]
         ];
 
         const ws = XLSX.utils.aoa_to_sheet([headers, ...data]);
@@ -188,7 +193,8 @@ const Rooms = () => {
             { wch: 20 }, // Building
             { wch: 12 }, // Capacity
             { wch: 15 }, // Type
-            { wch: 20 }  // Department Code
+            { wch: 20 }, // Department Code
+            { wch: 24 }  // Lab Type (Optional)
         ];
 
         const wb = XLSX.utils.book_new();
@@ -500,10 +506,17 @@ const Rooms = () => {
                             </div>
                         </td>
                         <td style={{ color: 'var(--text-secondary)', fontSize: '13.5px' }}>{room.building || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Not specified</span>}</td>
-                        <td style={{ color: 'var(--text-secondary)', fontSize: '13.5px' }}>{room.department_name || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Shared</span>}</td>
+                        <td style={{ color: 'var(--text-secondary)', fontSize: '13.5px' }} title={room.department_name || 'Shared'}>
+                            {room.department_code || room.department_name
+                                ? <span className="fw-semibold text-dark">{room.department_code || room.department_name}</span>
+                                : <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Shared</span>}
+                        </td>
                         <td>
                             {room.is_lab ? (
-                                <span className="badge badge-info"><i className="bi bi-pc-display" style={{ marginRight: '4px' }}/>Lab</span>
+                                <span className="badge badge-info" title={room.lab_type ? `Lab: ${room.lab_type}` : 'Laboratory'}>
+                                    <i className="bi bi-pc-display" style={{ marginRight: '4px' }}/>
+                                    Lab{room.lab_type ? ` - ${room.lab_type}` : ''}
+                                </span>
                             ) : (
                                 <span className="badge badge-secondary"><i className="bi bi-easel2" style={{ marginRight: '4px' }}/>Lecture</span>
                             )}
@@ -637,8 +650,33 @@ const Rooms = () => {
                     </div>
 
                     {isLab && (
-                        <div>
-                            <label className="form-label">Lab Incharge(s)</label>
+                        <>
+                            <div>
+                                <label className="form-label">Lab Specialization / Subject Type (Optional)</label>
+                                <input
+                                    type="text"
+                                    list="labTypeSuggestionsDept"
+                                    className="form-control"
+                                    placeholder="e.g., Chemistry Lab, Computer Lab, Electrical Lab, Workshop..."
+                                    {...register('lab_type')}
+                                />
+                                <datalist id="labTypeSuggestionsDept">
+                                    <option value="Computer Lab" />
+                                    <option value="Chemistry Lab" />
+                                    <option value="Physics Lab" />
+                                    <option value="Electrical Lab" />
+                                    <option value="Electronics Lab" />
+                                    <option value="Mechanical Workshop" />
+                                    <option value="Civil / Cement Lab" />
+                                    <option value="Biotech / Bio Lab" />
+                                    <option value="Agriculture Lab" />
+                                    <option value="Pharmacy Lab" />
+                                    <option value="Language Lab" />
+                                </datalist>
+                                <div className="form-text mt-1">Helpful especially for Shared labs so Smart Room Allocator suggests the exact lab by subject.</div>
+                            </div>
+                            <div>
+                                <label className="form-label">Lab Incharge(s)</label>
                             <Controller
                                 name="incharge_ids"
                                 control={control}
@@ -675,6 +713,7 @@ const Rooms = () => {
                                     : 'If the room is shared, all faculty will appear.'}
                             </div>
                         </div>
+                        </>
                     )}
 
                     {/* Smart Room explanation */}
@@ -695,10 +734,16 @@ const Rooms = () => {
                 submitText="Upload"
             >
                 <div className="mb-3 p-3 rounded-3" style={{ background: '#fffbeb', border: '1px solid #fcd34d' }}>
-                    <div className="d-flex align-items-start gap-2">
+                    <div className="d-flex align-items-start gap-2 mb-2">
                         <i className="bi bi-stars text-warning mt-1"></i>
                         <div className="small" style={{ color: '#92400e' }}>
                             <strong>Smart Room Note:</strong> The bulk upload CSV does not include a Smart Room column. After uploading, if any room needs to be marked as <strong>Smart</strong>, please use the <strong>Edit (pencil) button</strong> on that room row to enable it manually.
+                        </div>
+                    </div>
+                    <div className="d-flex align-items-start gap-2">
+                        <i className="bi bi-person-badge text-warning mt-1"></i>
+                        <div className="small" style={{ color: '#92400e' }}>
+                            <strong>Lab Incharge Note:</strong> For Laboratory rooms, please edit the room manually after bulk uploading to assign the Lab Incharge(s).
                         </div>
                     </div>
                 </div>
@@ -708,7 +753,8 @@ const Rooms = () => {
                     <h5 className="fw-bold text-dark mt-2">Download Template</h5>
                     <p className="text-muted small mb-2">Please use the standard Excel/CSV template for bulk uploading rooms.</p>
                     <p className="small mb-2 fw-semibold">Mandatory fields: Room Number, Capacity</p>
-                    <p className="small mb-3 text-primary fw-semibold"><i className="bi bi-info-circle me-1"></i>Note: For 'Department Code', enter a department short code (e.g. CSE, ME, CE, BCA). Write 'Shared' or leave blank to make it a Shared / Common room.</p>
+                    <p className="small mb-2 text-primary fw-semibold"><i className="bi bi-info-circle me-1"></i>Note: For 'Department Code', enter a department short code (e.g. CSE, ME, CE, BCA). Write 'Shared' or leave blank to make it a Shared / Common room.</p>
+                    <p className="small mb-3 text-info-emphasis fw-semibold"><i className="bi bi-pc-display me-1"></i>Optional 'Lab Type': For <code>lab</code> rooms (especially Shared labs), specify what lab it is (e.g. <code>Chemistry Lab</code>, <code>Computer Lab</code>, <code>Workshop</code>) for smart suggestions.</p>
                     <button type="button" onClick={handleDownloadTemplate} className="btn btn-sm btn-outline-success rounded-pill px-4">
                         <i className="bi bi-download me-2"></i> Download Template
                     </button>

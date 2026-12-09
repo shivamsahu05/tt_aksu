@@ -4,6 +4,7 @@ import { toast } from 'react-toastify';
 import Swal from 'sweetalert2';
 import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
+import { rankLabRoomsForSubject } from '../../utils/labSuggestionUtils';
 
 const formatClassName = (sec, sectionCounts = {}) => {
     const mapSection = (secName, total) => {
@@ -47,6 +48,7 @@ const SmartRoomAllocator = () => {
 
     const [sections, setSections] = useState([]);
     const [rooms, setRooms] = useState([]);
+    const [labRooms, setLabRooms] = useState([]);
     const [labSubjects, setLabSubjects] = useState([]);
     const [loading, setLoading] = useState(false);
 
@@ -124,6 +126,8 @@ const SmartRoomAllocator = () => {
                 originalSections: groupSecs,
                 department_id: groupSecs[0].department_id,
                 dept_building_id: groupSecs[0].dept_building_id,
+                building_id: groupSecs[0].building_id,
+                class_building_id: groupSecs[0].class_building_id,
                 program_name: groupSecs[0].program_name,
                 section_name: 'Merged',
                 semester: groupSecs[0].semester,
@@ -155,6 +159,9 @@ const SmartRoomAllocator = () => {
 
             const theoryRoomsAll = rooms.filter(r => {
                 if (r.room_type === 'lab') return false;
+                if (item.building_id) {
+                    return r.building_id === item.building_id;
+                }
                 // If the room belongs to the class's department, allow it
                 if (r.department_id === item.department_id) return true;
                 // If it's a shared room, only allow it if it's in the same building as the class's department
@@ -203,6 +210,7 @@ const SmartRoomAllocator = () => {
                 const raw = labSubjects.filter(sub =>
                     sub.program_name === item.program_name &&
                     sub.semester === item.semester &&
+                    (!sub.department_id || Number(sub.department_id) === Number(item.department_id)) &&
                     (sub.section_id === null || sub.section_id === item.id)
                 );
                 const seen = new Set();
@@ -218,6 +226,7 @@ const SmartRoomAllocator = () => {
                     const raw = labSubjects.filter(sub =>
                         sub.program_name === sec.program_name &&
                         sub.semester === sec.semester &&
+                        (!sub.department_id || Number(sub.department_id) === Number(sec.department_id)) &&
                         (sub.section_id === null || sub.section_id === sec.id)
                     );
                     const seen = new Set();
@@ -246,34 +255,23 @@ const SmartRoomAllocator = () => {
             }
 
             const sectionUsedLabRooms = new Set();
+            const candidateLabRooms = labRooms.length > 0 ? labRooms : rooms.filter(r => r.room_type === 'lab');
             const labSubjectSuggs = itemLabSubjects.map(labObj => {
                 const sub = labObj.subject;
-                const labRooms = rooms.filter(r => {
-                    if (r.room_type !== 'lab') return false;
-                    if (!r.department_id || r.department_id == 0) return true;
-                    return r.department_id === item.department_id;
-                });
-                let suggs = [];
                 let bufferRatio = 0.85;
                 const semNum = parseInt(item.semester, 10);
                 if (!isNaN(semNum) && semNum > 5) {
                     bufferRatio = 0.75;
                 }
                 const adjLabStrength = labObj.strength * bufferRatio;
-                if (labRooms.length > 0) {
-                    const validLabs = labRooms.filter(r => r.capacity >= adjLabStrength);
-                    let sortedLabs = validLabs.length > 0
-                        ? [...validLabs].sort((a, b) => a.capacity - b.capacity)
-                        : [...labRooms].sort((a, b) => b.capacity - a.capacity);
-
-                    let topLab = sortedLabs.find(l => !sectionUsedLabRooms.has(l.id));
-                    if (topLab) {
-                        sectionUsedLabRooms.add(topLab.id);
-                        suggs = [topLab, ...sortedLabs.filter(l => l.id !== topLab.id)];
-                    } else {
-                        suggs = sortedLabs;
-                    }
-                }
+                const suggs = rankLabRoomsForSubject({
+                    subject: sub,
+                    item,
+                    allLabRooms: candidateLabRooms,
+                    departments,
+                    sectionUsedLabRooms,
+                    adjLabStrength
+                });
                 return {
                     subject: sub,
                     suggestions: suggs,
@@ -286,7 +284,7 @@ const SmartRoomAllocator = () => {
 
             return { ...item, theorySugg, noStrength: false, labSubjectSuggs };
         });
-    }, [sections, rooms, labSubjects]);
+    }, [sections, rooms, labRooms, labSubjects, departments]);
 
     // Stats Modal State
     const [statsModal, setStatsModal] = useState({ show: false, title: '', type: '', data: [] });
@@ -414,6 +412,7 @@ const SmartRoomAllocator = () => {
             if (res.data.success) {
                 setSections(res.data.data.sections);
                 setRooms(res.data.data.rooms);
+                setLabRooms(res.data.data.labRooms || []);
                 setLabSubjects(res.data.data.labSubjects || []);
             }
         } catch (error) {
@@ -974,6 +973,9 @@ const SmartRoomAllocator = () => {
                                                                 <option value="none" style={{ backgroundColor: '#fff', color: '#dc3545', fontWeight: 'bold' }}>N/A (No Permanent Room)</option>
                                                                 {rooms.filter(r => {
                                                                     if (r.room_type === 'lab') return false;
+                                                                    if (sec.building_id) {
+                                                                        return r.building_id === sec.building_id;
+                                                                    }
                                                                     // Do NOT filter out by usage so users can still see all rooms, but they get a warning.
                                                                     if (selectedDepartment && selectedDepartment !== 'all') {
                                                                         return r.department_id == selectedDepartment || !r.department_id || r.department_id == 0;
@@ -1313,7 +1315,7 @@ const SmartRoomAllocator = () => {
                                                         <div className="accordion-body pb-2 pt-3">
                                                             {labSubj.suggestions.length === 0 ? (
                                                                 <div className="alert alert-danger py-2">
-                                                                    <i className="bi bi-exclamation-triangle-fill me-2"></i> No lab rooms available in this department.
+                                                                    <i className="bi bi-exclamation-triangle-fill me-2"></i> No matching lab rooms available.
                                                                 </div>
                                                             ) : (
                                                                 <div>
@@ -1346,15 +1348,16 @@ const SmartRoomAllocator = () => {
                                                                                                             <div className={`form-check form-check-inline m-0 me-2`}>
                                                                                                                 <input className="form-check-input cursor-pointer" type="radio" checked={isSelected} readOnly />
                                                                                                             </div>
-                                                                                                            <i className="bi bi-pc-display-horizontal text-primary me-2"></i>{Number(lab.is_smart_room) === 1 ? '🌟 ' : ''}{lab.room_number}{(!selectedBuilding || selectedBuilding === 'all') && lab.building_name ? ` (${lab.building_name})` : ''}
+                                                                                                            <i className="bi bi-pc-display-horizontal text-primary me-2"></i>{Number(lab.is_smart_room) === 1 ? '🌟 ' : ''}{lab.room_number}{lab.building_name ? ` (${lab.building_name})` : ''}
                                                                                                         </div>
-                                                                                                        <div className="d-flex gap-1 align-items-center">
+                                                                                                        <div className="d-flex gap-1 align-items-center flex-wrap justify-content-end">
                                                                                                             {isSharedLab ? (
                                                                                                                 <span className="badge bg-warning text-dark border border-warning small"><i className="bi bi-diagram-3-fill me-1"></i>Shared</span>
                                                                                                             ) : (
-                                                                                                                (!selectedDepartment || selectedDepartment === 'all') && (
-                                                                                                                    <span className="badge bg-success text-white border border-success small"><i className="bi bi-building-check me-1"></i>{lab.department_short_code || lab.department_name || 'Own Dept'}</span>
-                                                                                                                )
+                                                                                                                <span className="badge bg-success text-white border border-success small"><i className="bi bi-building-check me-1"></i>{lab.department_short_code || lab.department_name || 'Own Dept'}</span>
+                                                                                                            )}
+                                                                                                            {lab._isSubjectMatch && (
+                                                                                                                <span className="badge bg-info text-dark border border-info small"><i className="bi bi-stars me-1"></i>Subject Match</span>
                                                                                                             )}
                                                                                                             {Number(lab.is_smart_room) === 1 && (
                                                                                                                 <span className="badge bg-primary text-white border border-primary small"><i className="bi bi-projector-fill me-1"></i>Smart Room</span>
@@ -1363,7 +1366,7 @@ const SmartRoomAllocator = () => {
                                                                                                         </div>
                                                                                                     </div>
                                                                                                     <div className="text-muted small ms-4">
-                                                                                                        Capacity: <strong>{lab.capacity}</strong> | Total Usage: <strong>{lab.lab_allocation_count || 0}</strong>
+                                                                                                        Capacity: <strong>{lab.capacity}</strong> | Total Usage: <strong>{lab.lab_allocation_count || 0}</strong>{lab.lab_type ? <> | Type: <strong className="text-primary">{lab.lab_type}</strong></> : null}
                                                                                                     </div>
                                                                                                     {isSelected && conflicts.length > 0 && (
                                                                                                         <div className="text-danger small fw-semibold mt-2 ms-4">

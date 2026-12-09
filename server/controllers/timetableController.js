@@ -4,15 +4,22 @@ import { getTimeSlotsForDepartment } from '../utils/timeSlotHelper.js';
 import { generateAndSaveTimetableExcel } from '../utils/timetableExcelExport.js';
 import NotificationService from '../services/NotificationService.js';
 
+const isDeptScopedUser = (req) =>
+    req.user?.role === 'DEPARTMENT_ADMIN' ||
+    (req.user?.role === 'FACULTY' && Array.isArray(req.user?.permissions) && req.user.permissions.length > 0);
+
 // @route   POST /api/timetable/analyze-pre-generation
 export const analyzePreGeneration = async (req, res, next) => {
     try {
         let { session_id, scope = 'full', target_id = null } = req.body;
         if (!session_id) return res.status(400).json({ success: false, message: 'Session ID is required.' });
 
-        if (req.user.role === 'DEPARTMENT_ADMIN') {
+        if (isDeptScopedUser(req)) {
             scope = 'department';
-            target_id = req.user.department_id;
+            target_id = req.departmentId || req.user.department_id;
+            if (!target_id) {
+                return res.status(400).json({ success: false, message: 'Your account is not linked to a department.' });
+            }
         }
 
         // 1. Slots calculation — use time_slots (not periods)
@@ -45,18 +52,18 @@ export const analyzePreGeneration = async (req, res, next) => {
         }
         const [classes] = await db.query(classQuery, classParams);
         const classMap = new Map(classes.map(c => [c.id, c]));
-        
+
         let validClassCount = 0;
         let mergedGroups = new Set();
         classes.forEach(c => {
-             if (c.is_merged && c.merged_class_name) {
-                 mergedGroups.add(c.merged_class_name);
-             } else {
-                 validClassCount += 1;
-             }
+            if (c.is_merged && c.merged_class_name) {
+                mergedGroups.add(c.merged_class_name);
+            } else {
+                validClassCount += 1;
+            }
         });
         validClassCount += mergedGroups.size;
-        
+
         const totalTheoreticalSlots = validClassCount * totalPeriodsPerDay * totalActiveDays;
 
         // 3. Sections for these classes
@@ -120,7 +127,7 @@ export const analyzePreGeneration = async (req, res, next) => {
                 }
             }
         });
-        
+
         unassignedWarnings = [...new Set(unassignedWarnings)];
 
         // 5. Day-wise slot plan: for each day, how many classes are being scheduled and which teachers
@@ -166,7 +173,7 @@ export const analyzePreGeneration = async (req, res, next) => {
                 },
                 unassignedWarnings,
                 dayPlan,
-                slots: slots.map(s => ({ id: s.id, name: s.slot_name, start: s.start_time ? String(s.start_time).substring(0,5) : '', order: s.slot_order }))
+                slots: slots.map(s => ({ id: s.id, name: s.slot_name, start: s.start_time ? String(s.start_time).substring(0, 5) : '', order: s.slot_order }))
             }
         });
     } catch (error) {
@@ -179,25 +186,32 @@ export const analyzePreGeneration = async (req, res, next) => {
 export const generateTimetable = async (req, res, next) => {
     try {
         let { session_id, scope = 'full', target_id = null, overwrite = true, resume = false } = req.body;
-        
+
         // Reset cancel flag
         global.cancelTimetableGeneration = global.cancelTimetableGeneration || {};
         global.cancelTimetableGeneration[session_id] = false;
-        
+
         if (!session_id) {
             return res.status(400).json({ success: false, message: 'Session ID is required.' });
         }
 
         // Authorization check
-        if (req.user.role === 'DEPARTMENT_ADMIN') {
+        if (req.user.role === 'DEPARTMENT_ADMIN' || (req.user.role === 'FACULTY' && req.user.permissions?.includes('manage_timetable'))) {
             scope = 'department';
-            target_id = req.user.department_id;
+            target_id = req.departmentId || req.user.department_id;
+            if (!target_id) {
+                return res.status(400).json({ success: false, message: 'Your account is not linked to a department.' });
+            }
+            const [deptRows] = await db.query('SELECT timetable_enabled FROM departments WHERE id = ?', [target_id]);
+            if (deptRows.length > 0 && deptRows[0].timetable_enabled === 0) {
+                return res.status(403).json({ success: false, message: 'Timetable is currently turned OFF for your department by Super Admin.' });
+            }
         } else if (req.user.role !== 'SUPER_ADMIN') {
             return res.status(403).json({ success: false, message: 'Forbidden' });
         }
 
         // Log generation start
-        await db.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`, 
+        await db.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`,
             [req.user.id, 'generation_started', 'timetable', JSON.stringify({ session_id, scope, target_id })]);
 
         const result = await TimetableEngine.generate(session_id, {
@@ -209,7 +223,7 @@ export const generateTimetable = async (req, res, next) => {
         });
 
         // Log generation complete
-        await db.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`, 
+        await db.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`,
             [req.user.id, 'generation_completed', 'timetable', JSON.stringify({ session_id, count: result.count })]);
 
         // Automatically generate Excel backup for the timetable
@@ -224,9 +238,9 @@ export const generateTimetable = async (req, res, next) => {
     } catch (error) {
         // Log generation failed
         try {
-            await db.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`, 
+            await db.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`,
                 [req.user?.id || null, 'generation_failed', 'timetable', JSON.stringify({ error: error.message })]);
-        } catch (e) {}
+        } catch (e) { }
         next(error);
     }
 };
@@ -235,7 +249,7 @@ export const generateTimetable = async (req, res, next) => {
 export const regenerateDailyTimetable = async (req, res, next) => {
     try {
         const { session_id, date, department_id, unavailable_classes = [], unavailable_teachers = [] } = req.body;
-        
+
         if (!session_id || !date) {
             return res.status(400).json({ success: false, message: 'Session ID and Date are required.' });
         }
@@ -243,9 +257,16 @@ export const regenerateDailyTimetable = async (req, res, next) => {
         let target_id = department_id || null;
         let scope = target_id ? 'department' : 'full';
 
-        if (req.user.role === 'DEPARTMENT_ADMIN') {
+        if (req.user.role === 'DEPARTMENT_ADMIN' || (req.user.role === 'FACULTY' && (req.user.permissions?.includes('manage_daily_timetable') || req.user.permissions?.includes('manage_timetable')))) {
             scope = 'department';
-            target_id = req.user.department_id;
+            target_id = req.departmentId || req.user.department_id;
+            if (!target_id) {
+                return res.status(400).json({ success: false, message: 'Your account is not linked to a department.' });
+            }
+            const [deptRows] = await db.query('SELECT timetable_enabled FROM departments WHERE id = ?', [target_id]);
+            if (deptRows.length > 0 && deptRows[0].timetable_enabled === 0) {
+                return res.status(403).json({ success: false, message: 'Timetable is currently turned OFF for your department by Super Admin.' });
+            }
         } else if (req.user.role !== 'SUPER_ADMIN') {
             return res.status(403).json({ success: false, message: 'Forbidden' });
         }
@@ -281,7 +302,7 @@ export const regenerateDailyTimetable = async (req, res, next) => {
         }
         const day_id = dayResult[0].id;
 
-        await db.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`, 
+        await db.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`,
             [req.user.id, 'daily_regeneration', 'timetable', JSON.stringify({ session_id, date, dayName, department_id: target_id, unavailable_classes, unavailable_teachers })]);
 
         const result = await TimetableEngine.generateDaily(session_id, day_id, {
@@ -309,7 +330,7 @@ export const cancelGeneration = async (req, res, next) => {
         if (!session_id) {
             return res.status(400).json({ success: false, message: 'Session ID is required.' });
         }
-        
+
         global.cancelTimetableGeneration = global.cancelTimetableGeneration || {};
         global.cancelTimetableGeneration[session_id] = true;
 
@@ -340,7 +361,7 @@ export const getDailyRegenerationHistory = async (req, res, next) => {
 export const validateMove = async (req, res, next) => {
     try {
         const { session_id, proposal, ignore_timetable_id } = req.body;
-        
+
         if (!session_id || !proposal) {
             return res.status(400).json({ success: false, message: 'Session ID and proposal are required.' });
         }
@@ -446,6 +467,9 @@ export const getTimetable = async (req, res, next) => {
             params.push(batch_id);
         } else {
             query += " AND t.status = 'active'";
+            if (req.user?.role !== 'SUPER_ADMIN') {
+                query += ' AND COALESCE(d.timetable_enabled, 1) = 1';
+            }
         }
 
         if (section_id) {
@@ -497,7 +521,7 @@ export const getTimetable = async (req, res, next) => {
 export const updateTimetableSlot = async (req, res, next) => {
     try {
         const { id } = req.params;
-        const { subject_id, teacher_id, room_id, day_id, time_slot_id, force, is_hidden } = req.body;
+        const { subject_id, teacher_id, room_id, day_id, time_slot_id, force, is_hidden, peer_ids } = req.body;
 
         // Fetch existing
         const [existing] = await db.query('SELECT * FROM timetable WHERE id = ?', [id]);
@@ -506,12 +530,18 @@ export const updateTimetableSlot = async (req, res, next) => {
         }
 
         const entry = existing[0];
-        
+
         // Scope check
         if (req.departmentId) {
-            const [deptCheck] = await db.query('SELECT c.department_id FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.id = ?', [entry.section_id]);
+            const [deptCheck] = await db.query(
+                'SELECT c.department_id, COALESCE(d.timetable_enabled, 1) as timetable_enabled FROM sections sec JOIN classes c ON sec.class_id = c.id LEFT JOIN departments d ON c.department_id = d.id WHERE sec.id = ?',
+                [entry.section_id]
+            );
             if (deptCheck.length > 0 && deptCheck[0].department_id !== req.departmentId) {
                 return res.status(403).json({ success: false, message: 'Forbidden' });
+            }
+            if (deptCheck.length > 0 && deptCheck[0].timetable_enabled === 0) {
+                return res.status(403).json({ success: false, message: 'Timetable is currently turned OFF for your department by Super Admin.' });
             }
         }
         const proposal = {
@@ -526,9 +556,12 @@ export const updateTimetableSlot = async (req, res, next) => {
         };
 
         let ignoreIds = [Number(id)];
+        if (Array.isArray(peer_ids) && peer_ids.length > 0) {
+            ignoreIds = Array.from(new Set([...ignoreIds, ...peer_ids.map(Number).filter(Boolean)]));
+        }
         if (entry.lab_group_id) {
             const [peerRows] = await db.query('SELECT id FROM timetable WHERE lab_group_id = ?', [entry.lab_group_id]);
-            ignoreIds = peerRows.map(r => r.id);
+            ignoreIds = Array.from(new Set([...ignoreIds, ...peerRows.map(r => r.id)]));
         } else {
             // Find theory merged peers (same slot, teacher, room)
             const [peerRows] = await db.query(
@@ -542,11 +575,11 @@ export const updateTimetableSlot = async (req, res, next) => {
         proposal.isShared = ignoreIds.length > 1;
 
         // Validate move unless forced or no scheduling attributes changed
-        const isMove = proposal.subject_id !== entry.subject_id || 
-                       proposal.teacher_id !== entry.teacher_id || 
-                       proposal.room_id !== entry.room_id || 
-                       proposal.day_id !== entry.day_id || 
-                       proposal.time_slot_id !== entry.time_slot_id;
+        const isMove = proposal.subject_id !== entry.subject_id ||
+            proposal.teacher_id !== entry.teacher_id ||
+            proposal.room_id !== entry.room_id ||
+            proposal.day_id !== entry.day_id ||
+            proposal.time_slot_id !== entry.time_slot_id;
 
         if (!force && isMove) {
             const validation = await TimetableEngine.validateMove(entry.session_id, proposal, ignoreIds);
@@ -555,29 +588,46 @@ export const updateTimetableSlot = async (req, res, next) => {
             }
         }
 
-        // Check if moving a lab group to a new slot
-        if (entry.lab_group_id && (proposal.day_id !== entry.day_id || proposal.time_slot_id !== entry.time_slot_id)) {
-            const [labPeers] = await db.query('SELECT * FROM timetable WHERE lab_group_id = ? ORDER BY id ASC', [entry.lab_group_id]);
-            const [secDept] = await db.query('SELECT c.department_id FROM sections s JOIN classes c ON s.class_id = c.id WHERE s.id = ?', [entry.section_id]);
-            const allSlots = await getTimeSlotsForDepartment(secDept[0]?.department_id, true);
-            const targetIndex = allSlots.findIndex(s => s.id === Number(proposal.time_slot_id));
-            if (targetIndex !== -1 && targetIndex + 1 < allSlots.length && labPeers.length === 2) {
-                const nextSlot = allSlots[targetIndex + 1];
-                await db.query(`
-                    UPDATE timetable 
-                    SET subject_id = ?, teacher_id = ?, room_id = ?, day_id = ?, time_slot_id = ?
-                    WHERE id = ?
-                `, [proposal.subject_id, proposal.teacher_id, proposal.room_id, proposal.day_id, proposal.time_slot_id, labPeers[0].id]);
-                await db.query(`
-                    UPDATE timetable 
-                    SET subject_id = ?, teacher_id = ?, room_id = ?, day_id = ?, time_slot_id = ?
-                    WHERE id = ?
-                `, [proposal.subject_id, proposal.teacher_id, proposal.room_id, proposal.day_id, nextSlot.id, labPeers[1].id]);
+        const nextHidden = is_hidden !== undefined ? (is_hidden ? 1 : 0) : entry.is_hidden;
 
-                await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?)`, 
+        // Handle 2-slot lab group updates (moving slots OR updating room/teacher/subject across both consecutive slots)
+        if (entry.lab_group_id) {
+            const [labPeers] = await db.query('SELECT * FROM timetable WHERE lab_group_id = ? ORDER BY id ASC', [entry.lab_group_id]);
+            const isSlotMove = proposal.day_id !== entry.day_id || proposal.time_slot_id !== entry.time_slot_id;
+            if (isSlotMove && labPeers.length === 2) {
+                const [secDept] = await db.query('SELECT c.department_id FROM sections s JOIN classes c ON s.class_id = c.id WHERE s.id = ?', [entry.section_id]);
+                const allSlots = await getTimeSlotsForDepartment(secDept[0]?.department_id, true);
+                const targetIndex = allSlots.findIndex(s => s.id === Number(proposal.time_slot_id));
+                const targetSlot = allSlots[targetIndex];
+                const nextSlot = allSlots[targetIndex + 1];
+                if (targetIndex !== -1 && nextSlot && nextSlot.slot_order === targetSlot.slot_order + 1) {
+                    await db.query(`
+                        UPDATE timetable 
+                        SET subject_id = ?, teacher_id = ?, room_id = ?, day_id = ?, time_slot_id = ?, is_hidden = ?
+                        WHERE id = ?
+                    `, [proposal.subject_id, proposal.teacher_id, proposal.room_id, proposal.day_id, proposal.time_slot_id, nextHidden, labPeers[0].id]);
+                    await db.query(`
+                        UPDATE timetable 
+                        SET subject_id = ?, teacher_id = ?, room_id = ?, day_id = ?, time_slot_id = ?, is_hidden = ?
+                        WHERE id = ?
+                    `, [proposal.subject_id, proposal.teacher_id, proposal.room_id, proposal.day_id, nextSlot.id, nextHidden, labPeers[1].id]);
+
+                    await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?)`,
+                        [req.user.id, 'manual_edit', 'timetable', id, JSON.stringify(entry), JSON.stringify(proposal)]);
+
+                    return res.json({ success: true, message: 'Lab session moved successfully.' });
+                }
+            } else if (!isSlotMove && labPeers.length > 1) {
+                await db.query(`
+                    UPDATE timetable 
+                    SET subject_id = ?, teacher_id = ?, room_id = ?, is_hidden = ?
+                    WHERE lab_group_id = ?
+                `, [proposal.subject_id, proposal.teacher_id, proposal.room_id, nextHidden, entry.lab_group_id]);
+
+                await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?)`,
                     [req.user.id, 'manual_edit', 'timetable', id, JSON.stringify(entry), JSON.stringify(proposal)]);
 
-                return res.json({ success: true, message: 'Lab session moved successfully.' });
+                return res.json({ success: true, message: 'Lab session updated successfully.' });
             }
         }
 
@@ -586,10 +636,10 @@ export const updateTimetableSlot = async (req, res, next) => {
             UPDATE timetable 
             SET subject_id = ?, teacher_id = ?, room_id = ?, day_id = ?, time_slot_id = ?, is_hidden = ?
             WHERE id = ?
-        `, [proposal.subject_id, proposal.teacher_id, proposal.room_id, proposal.day_id, proposal.time_slot_id, is_hidden !== undefined ? (is_hidden ? 1 : 0) : entry.is_hidden, id]);
+        `, [proposal.subject_id, proposal.teacher_id, proposal.room_id, proposal.day_id, proposal.time_slot_id, nextHidden, id]);
 
         // Audit
-        await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?)`, 
+        await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?)`,
             [req.user.id, 'manual_edit', 'timetable', id, JSON.stringify(entry), JSON.stringify(proposal)]);
 
         res.json({ success: true, message: 'Timetable updated successfully.' });
@@ -603,14 +653,14 @@ export const toggleHiddenSlot = async (req, res, next) => {
     try {
         const { id } = req.params;
         const { is_hidden } = req.body;
-        
+
         const [existing] = await db.query('SELECT * FROM timetable WHERE id = ?', [id]);
         if (existing.length === 0) {
             return res.status(404).json({ success: false, message: 'Timetable entry not found.' });
         }
-        
+
         await db.query('UPDATE timetable SET is_hidden = ? WHERE id = ?', [is_hidden ? 1 : 0, id]);
-        
+
         res.json({ success: true, message: 'Slot visibility updated successfully.' });
     } catch (error) {
         next(error);
@@ -621,7 +671,7 @@ export const toggleHiddenSlot = async (req, res, next) => {
 export const deleteTimetableSlot = async (req, res, next) => {
     try {
         const { id } = req.params;
-        
+
         const [existing] = await db.query('SELECT * FROM timetable WHERE id = ?', [id]);
         if (existing.length > 0) {
             // Scope check
@@ -631,9 +681,9 @@ export const deleteTimetableSlot = async (req, res, next) => {
                     return res.status(403).json({ success: false, message: 'Forbidden' });
                 }
             }
-            
+
             await db.query('DELETE FROM timetable WHERE id = ?', [id]);
-            await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, old_value) VALUES (?, ?, ?, ?, ?)`, 
+            await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, old_value) VALUES (?, ?, ?, ?, ?)`,
                 [req.user.id, 'delete_slot', 'timetable', id, JSON.stringify(existing[0])]);
         }
 
@@ -661,7 +711,7 @@ export const swapTimetableSlots = async (req, res, next) => {
 export const getTimetableSchema = async (req, res, next) => {
     try {
         const [days] = await db.query('SELECT * FROM days ORDER BY day_order ASC');
-        const departmentId = req.query.department_id || (req.user.role === 'DEPARTMENT_ADMIN' ? req.user.department_id : null);
+        const departmentId = req.departmentId || req.query.department_id || null;
         const slots = await getTimeSlotsForDepartment(departmentId, false);
         res.json({ success: true, data: { days, slots } });
     } catch (error) {
@@ -696,7 +746,7 @@ export const createTimetableSlot = async (req, res, next) => {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `, [session_id, section_id, subject_id, teacher_id, room_id, day_id, time_slot_id, req.user.id]);
 
-        await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, new_value) VALUES (?, ?, ?, ?, ?)`, 
+        await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, new_value) VALUES (?, ?, ?, ?, ?)`,
             [req.user.id, 'manual_assign', 'timetable', result.insertId, JSON.stringify(proposal)]);
 
         res.json({ success: true, message: 'Slot assigned successfully.' });
@@ -731,7 +781,10 @@ export const getDailyTimetable = async (req, res, next) => {
         const dayName = dayNames[jsDate.getDay()];
 
         // Check if date is declared as a holiday
-        const targetDeptId = req.departmentId || (department_id ? parseInt(department_id) : null);
+        const scopedDeptId = (req.user?.role === 'DEPARTMENT_ADMIN' && req.departmentId) || (req.user?.role === 'FACULTY' && req.departmentId && department_id)
+            ? req.departmentId
+            : null;
+        const targetDeptId = scopedDeptId || (department_id ? parseInt(department_id) : null);
         let holidayQuery = `
             SELECT h.*, s.name as session_name, d.name as department_name 
             FROM holidays h
@@ -793,11 +846,14 @@ export const getDailyTimetable = async (req, res, next) => {
             JOIN time_slots s ON t.time_slot_id = s.id
             WHERE t.session_id = ? AND t.day_id = ? AND t.status = 'active'
         `;
+        if (req.user?.role !== 'SUPER_ADMIN') {
+            query += ' AND COALESCE(d.timetable_enabled, 1) = 1';
+        }
         const params = [session_id, day_id];
 
-        if (req.departmentId) {
+        if (scopedDeptId) {
             query += ' AND c.department_id = ?';
-            params.push(req.departmentId);
+            params.push(scopedDeptId);
         } else if (department_id) {
             query += ' AND c.department_id = ?';
             params.push(department_id);
@@ -841,7 +897,7 @@ export const getDailyTimetable = async (req, res, next) => {
             }
 
             // Check if there is a replacement assigned for this timetable entry
-            replacement = replacements.find(r => 
+            replacement = replacements.find(r =>
                 (r.timetable_id && r.timetable_id === slot.id) ||
                 (r.leave_id && leave_id && r.leave_id === leave_id && r.time_slot_id === slot.time_slot_id) ||
                 (r.absent_teacher_id && r.absent_teacher_id === slot.teacher_id && r.time_slot_id === slot.time_slot_id)
@@ -861,9 +917,9 @@ export const getDailyTimetable = async (req, res, next) => {
             };
         });
 
-        res.json({ 
-            success: true, 
-            data: enrichedTimetable, 
+        res.json({
+            success: true,
+            data: enrichedTimetable,
             day_name: dayName,
             is_holiday: isHoliday,
             holiday: holidayInfo
@@ -903,7 +959,7 @@ export const getUnassignedWorkloads = async (req, res, next) => {
             WHERE c.session_id = ?
         `;
         const params = [session_id, session_id];
-        
+
         const deptId = req.departmentId || department_id;
         if (deptId) {
             query += ' AND c.department_id = ?';
@@ -924,11 +980,45 @@ export const getUnassignedWorkloads = async (req, res, next) => {
     }
 };
 
+// @route   GET /api/timetable/occupancy
+// University-wide room & teacher occupancy for a specific day + time slot
+export const getSlotOccupancy = async (req, res, next) => {
+    try {
+        const { session_id, day_id, time_slot_id, ignore_ids } = req.query;
+        if (!session_id || !day_id || !time_slot_id) {
+            return res.status(400).json({ success: false, message: 'session_id, day_id, and time_slot_id are required.' });
+        }
+
+        const ignoreList = ignore_ids
+            ? String(ignore_ids).split(',').map(Number).filter(Boolean)
+            : [];
+
+        let query = `
+            SELECT room_id, teacher_id, section_id
+            FROM timetable
+            WHERE session_id = ? AND day_id = ? AND time_slot_id = ? AND status = 'active'
+        `;
+        const params = [Number(session_id), Number(day_id), Number(time_slot_id)];
+        if (ignoreList.length > 0) {
+            query += ' AND id NOT IN (?)';
+            params.push(ignoreList);
+        }
+
+        const [rows] = await db.query(query, params);
+        const occupiedRoomIds = [...new Set(rows.map(r => r.room_id).filter(Boolean))];
+        const occupiedTeacherIds = [...new Set(rows.map(r => r.teacher_id).filter(Boolean))];
+
+        res.json({ success: true, data: { occupiedRoomIds, occupiedTeacherIds } });
+    } catch (error) {
+        next(error);
+    }
+};
+
 // @route   GET /api/timetable/suggestions
 import ConflictEngine from '../services/ConflictEngine.js';
 export const getSlotSuggestions = async (req, res, next) => {
     try {
-        const { session_id, section_id, subject_id, teacher_id, allocation_type, room_id, ignore_id } = req.query;
+        const { session_id, section_id, section_ids, subject_id, teacher_id, allocation_type, room_id, ignore_id } = req.query;
         if (!session_id || !section_id || !subject_id || !teacher_id || !allocation_type) {
             return res.status(400).json({ success: false, message: 'Missing parameters' });
         }
@@ -936,31 +1026,108 @@ export const getSlotSuggestions = async (req, res, next) => {
         const context = await TimetableEngine.loadContext(session_id);
         const conflictEngine = new ConflictEngine(context);
 
-        let ignoreIds = null;
+        const targetSectionIds = section_ids
+            ? String(section_ids).split(',').map(Number).filter(Boolean)
+            : [parseInt(section_id)];
+
+        let ignoreIds = [];
         if (ignore_id) {
-            ignoreIds = Array.isArray(ignore_id) ? ignore_id.map(Number) : [Number(ignore_id)];
+            ignoreIds = (Array.isArray(ignore_id) ? ignore_id : String(ignore_id).split(','))
+                .map(Number)
+                .filter(Boolean);
             const ignoredEntries = context.timetable.filter(t => ignoreIds.includes(t.id));
             ignoredEntries.forEach(ie => {
                 if (ie.lab_group_id) {
                     context.timetable.filter(t => t.lab_group_id === ie.lab_group_id).forEach(t => {
                         if (!ignoreIds.includes(t.id)) ignoreIds.push(t.id);
                     });
+                } else {
+                    context.timetable.filter(t =>
+                        t.day_id === ie.day_id &&
+                        t.time_slot_id === ie.time_slot_id &&
+                        t.teacher_id === ie.teacher_id &&
+                        t.room_id === ie.room_id
+                    ).forEach(t => {
+                        if (!ignoreIds.includes(t.id)) ignoreIds.push(t.id);
+                    });
                 }
             });
         }
 
-        const days = context.days;
+        const days = context.days.filter(d => d.is_active !== 0 && conflictEngine.isValidWorkingTime(d.name, 'lecture'));
         const slots = context.timeSlots.filter(s => s.slot_type !== 'break');
-        
-        let rooms = [];
-        if (room_id) {
-            rooms = [context.rooms.get(parseInt(room_id))].filter(Boolean);
-        } else {
-            const reqCap = context.sections.get(parseInt(section_id))?.capacity || 0;
-            rooms = Array.from(context.rooms.values())
-                .filter(r => (r.room_type === allocation_type || r.room_type === 'both') && r.capacity >= reqCap)
-                .sort((a, b) => a.capacity - b.capacity);
+
+        const primarySec = context.sections.get(targetSectionIds[0]);
+        const targetBuildingId = primarySec?.building_id ? Number(primarySec.building_id) : null;
+        const targetDeptId = primarySec?.department_id ? Number(primarySec.department_id) : null;
+        const totalStrength = targetSectionIds.reduce((sum, sId) => {
+            const s = context.sections.get(sId);
+            return sum + (s?.student_strength || 0);
+        }, 0);
+
+        const allocInfo = context.allocations.get(`${targetSectionIds[0]}_${subject_id}`);
+        const preferredRoomId = room_id ? parseInt(room_id)
+            : (allocation_type === 'lab' ? (allocInfo?.room_id || null) : (primarySec?.home_room_id || allocInfo?.room_id || null));
+
+        // Build prioritized room list:
+        // 1. Preferred/selected room or home/allocated room
+        // 2. Matching-type rooms in the class's building (cap >= strength * 0.7 first, then relaxed)
+        // 3. Fallback matching-type rooms in other buildings if needed (marked clearly)
+        const allMatchingRooms = Array.from(context.rooms.values()).filter(
+            r => r.room_type === allocation_type || r.room_type === 'both'
+        );
+
+        const roomPriorityScore = (r) => {
+            if (preferredRoomId && r.id === Number(preferredRoomId)) return -10000;
+            let score = 0;
+            const sameBuilding = targetBuildingId && Number(r.building_id) === targetBuildingId;
+            if (!sameBuilding) score += 1000;
+            const sameDeptOrShared = !r.department_id || (targetDeptId && Number(r.department_id) === targetDeptId);
+            if (!sameDeptOrShared) score += 200;
+            if (r.capacity >= totalStrength) score += 0;
+            else if (r.capacity >= Math.floor(totalStrength * 0.7)) score += 100;
+            else score += 500;
+            return score;
+        };
+
+        const buildingRooms = targetBuildingId
+            ? allMatchingRooms.filter(r => Number(r.building_id) === targetBuildingId)
+            : [];
+        const otherRooms = targetBuildingId
+            ? allMatchingRooms.filter(r => Number(r.building_id) !== targetBuildingId)
+            : allMatchingRooms;
+
+        const rooms = [
+            ...(buildingRooms.length > 0 ? buildingRooms : []),
+            ...(buildingRooms.length === 0 || allocation_type === 'lab' ? otherRooms : [])
+        ];
+        // Ensure explicitly preferred room is always included if valid
+        if (preferredRoomId) {
+            const prefObj = context.rooms.get(Number(preferredRoomId));
+            if (prefObj && !rooms.some(r => r.id === prefObj.id)) {
+                rooms.unshift(prefObj);
+            }
         }
+        rooms.sort((a, b) => roomPriorityScore(a) - roomPriorityScore(b) || a.capacity - b.capacity);
+
+        const isSharedBlock = targetSectionIds.length > 1;
+        const validateBlockAtSlot = (dayId, slotId, rId) => {
+            for (const secId of targetSectionIds) {
+                const proposal = {
+                    session_id: parseInt(session_id),
+                    section_id: secId,
+                    subject_id: parseInt(subject_id),
+                    teacher_id: parseInt(teacher_id),
+                    room_id: rId,
+                    day_id: dayId,
+                    time_slot_id: slotId,
+                    isShared: isSharedBlock
+                };
+                const val = conflictEngine.validateAssignment(proposal, ignoreIds);
+                if (!val.valid) return false;
+            }
+            return true;
+        };
 
         const suggestions = [];
 
@@ -968,11 +1135,9 @@ export const getSlotSuggestions = async (req, res, next) => {
             for (const day of days) {
                 for (const slot of slots) {
                     for (const room of rooms) {
-                        const proposal = { session_id: parseInt(session_id), section_id: parseInt(section_id), subject_id: parseInt(subject_id), teacher_id: parseInt(teacher_id), room_id: room.id, day_id: day.id, time_slot_id: slot.id };
-                        const val = conflictEngine.validateAssignment(proposal, ignoreIds);
-                        if (val.valid) {
+                        if (validateBlockAtSlot(day.id, slot.id, room.id)) {
                             suggestions.push({ day, slot1: slot, room });
-                            break; 
+                            break;
                         }
                     }
                 }
@@ -981,25 +1146,35 @@ export const getSlotSuggestions = async (req, res, next) => {
             for (const day of days) {
                 for (let s = 0; s < slots.length - 1; s++) {
                     const slot1 = slots[s];
-                    const slot2 = slots[s+1];
+                    const slot2 = slots[s + 1];
                     if (slot2.slot_order - slot1.slot_order !== 1) continue;
-                    
+
                     for (const room of rooms) {
-                        const prop1 = { session_id: parseInt(session_id), section_id: parseInt(section_id), subject_id: parseInt(subject_id), teacher_id: parseInt(teacher_id), room_id: room.id, day_id: day.id, time_slot_id: slot1.id };
-                        const val1 = conflictEngine.validateAssignment(prop1, ignoreIds);
-                        if (val1.valid) {
-                            // Temporarily add it to context to test consecutive slot
-                            context.timetable.push({ ...prop1, id: 'temp_1', status: 'active' });
-                            
-                            const prop2 = { ...prop1, time_slot_id: slot2.id };
-                            const val2 = conflictEngine.validateAssignment(prop2, ignoreIds);
-                            
-                            if (val2.valid) {
-                                suggestions.push({ day, slot1, slot2, room });
-                                context.timetable.pop(); // Remove temp
-                                break;
-                            }
-                            context.timetable.pop(); // Remove temp
+                        if (!validateBlockAtSlot(day.id, slot1.id, room.id)) continue;
+
+                        const pushed = [];
+                        for (const secId of targetSectionIds) {
+                            const tempRow = {
+                                id: `temp_${secId}`,
+                                session_id: parseInt(session_id),
+                                section_id: secId,
+                                subject_id: parseInt(subject_id),
+                                teacher_id: parseInt(teacher_id),
+                                room_id: room.id,
+                                day_id: day.id,
+                                time_slot_id: slot1.id,
+                                status: 'active'
+                            };
+                            context.timetable.push(tempRow);
+                            pushed.push(tempRow);
+                        }
+
+                        const validSlot2 = validateBlockAtSlot(day.id, slot2.id, room.id);
+                        for (let k = 0; k < pushed.length; k++) context.timetable.pop();
+
+                        if (validSlot2) {
+                            suggestions.push({ day, slot1, slot2, room });
+                            break;
                         }
                     }
                 }
@@ -1007,21 +1182,25 @@ export const getSlotSuggestions = async (req, res, next) => {
         }
 
         // Sort suggestions smartly:
-        // 1. Teacher Preferred slots first
-        // 2. Days with lower existing section workload first
-        // 3. Morning/Afternoon preference based on section strength
+        // 1. Same building as class first
+        // 2. Teacher Preferred slots first
+        // 3. Days with lower existing section workload first
+        // 4. Morning/Afternoon preference based on section strength
         const teacherPrefs = context.teacherPreferences?.get(parseInt(teacher_id)) || [];
-        const section = context.sections.get(parseInt(section_id));
-        const isHighStrength = (section?.student_strength || 0) >= 40;
+        const isHighStrength = totalStrength >= 40;
 
         suggestions.sort((a, b) => {
+            const aSameBldg = targetBuildingId && Number(a.room.building_id) === targetBuildingId ? 1 : 0;
+            const bSameBldg = targetBuildingId && Number(b.room.building_id) === targetBuildingId ? 1 : 0;
+            if (aSameBldg !== bSameBldg) return bSameBldg - aSameBldg;
+
             const aPref = teacherPrefs.some(p => p.day_id === a.day.id && (p.time_slot_id === a.slot1.id || (a.slot2 && p.time_slot_id === a.slot2.id)) && p.preference_type === 'preferred');
             const bPref = teacherPrefs.some(p => p.day_id === b.day.id && (p.time_slot_id === b.slot1.id || (b.slot2 && p.time_slot_id === b.slot2.id)) && p.preference_type === 'preferred');
             if (aPref !== bPref) return aPref ? -1 : 1;
 
             // Day load balancer
-            const aDayLoad = context.timetable.filter(t => t.section_id === parseInt(section_id) && t.day_id === a.day.id).length;
-            const bDayLoad = context.timetable.filter(t => t.section_id === parseInt(section_id) && t.day_id === b.day.id).length;
+            const aDayLoad = context.timetable.filter(t => t.section_id === targetSectionIds[0] && t.day_id === a.day.id).length;
+            const bDayLoad = context.timetable.filter(t => t.section_id === targetSectionIds[0] && t.day_id === b.day.id).length;
             if (aDayLoad !== bDayLoad) return aDayLoad - bDayLoad;
 
             // Morning / Afternoon preference
@@ -1045,12 +1224,12 @@ export const getGapAnalysis = async (req, res, next) => {
         const { session_id, department_id } = req.query;
         if (!session_id) return res.status(400).json({ success: false, message: 'session_id is required' });
 
-        // Enforce department scope for DEPT_ADMIN
-        let deptId = department_id || null;
-        if (req.user.role === 'DEPARTMENT_ADMIN') deptId = req.user.department_id;
+        // Enforce department scope for DEPT_ADMIN / delegated FACULTY
+        let deptId = req.departmentId || department_id || null;
+        if (!deptId && isDeptScopedUser(req)) deptId = req.user.department_id;
 
         // 1. Load time slots (non-break, ordered)
-        const departmentId = req.query.department_id || (req.user.role === 'DEPARTMENT_ADMIN' ? req.user.department_id : null);
+        const departmentId = deptId || null;
         const slots = await getTimeSlotsForDepartment(departmentId, false);
         const lectureSlots = slots.filter(s => s.slot_type !== 'break');
         const LUNCH_ORDER = slots.find(s => s.slot_type === 'break')?.slot_order ?? 5;
@@ -1162,54 +1341,54 @@ export const getGapAnalysis = async (req, res, next) => {
 
                 for (const slot of lectureSlots) {
                     if (slot.slot_order <= minOrder || slot.slot_order >= maxOrder) continue;
-                        if (daySlotMap[slot.id]) continue; // filled — no gap
+                    if (daySlotMap[slot.id]) continue; // filled — no gap
 
-                        // --- GAP FOUND — determine why ---
-                        const reasonParts = [];
+                    // --- GAP FOUND — determine why ---
+                    const reasonParts = [];
 
-                        // Check if any teacher from this section's allocs is busy
-                        const busyTeachers = [];
-                        for (const alloc of secAllocs) {
-                            if (alloc.teacher_id && ttByTeacherDaySlot[alloc.teacher_id]?.[day.id]?.has(slot.id)) {
-                                busyTeachers.push(alloc.teacher_name || `Teacher #${alloc.teacher_id}`);
-                            }
+                    // Check if any teacher from this section's allocs is busy
+                    const busyTeachers = [];
+                    for (const alloc of secAllocs) {
+                        if (alloc.teacher_id && ttByTeacherDaySlot[alloc.teacher_id]?.[day.id]?.has(slot.id)) {
+                            busyTeachers.push(alloc.teacher_name || `Teacher #${alloc.teacher_id}`);
                         }
-                        if (busyTeachers.length > 0) {
-                            reasonParts.push(`Teacher busy: ${[...new Set(busyTeachers)].join(', ')}`);
-                        }
-                        
-                        // Check room availability broadly
-                        const roomsBusy = Object.values(ttByRoomDaySlot)
-                            .filter(dayMap => dayMap[day.id]?.has(slot.id)).length;
-                        const totalRooms = Object.keys(ttByRoomDaySlot).length;
-                        const allRoomsOccupied = totalRooms > 0 && roomsBusy >= totalRooms;
-                        
-                        if (allRoomsOccupied && busyTeachers.length === 0) {
-                            reasonParts.push(`All ${totalRooms} rooms occupied in this slot`);
-                        }
-
-                        if (secAllocs.length === 0) {
-                            reasonParts.push('No theory/lab allocations found for this section');
-                        }
-
-                        if (reasonParts.length === 0) {
-                            reasonParts.push('Scheduler skipped slot (score-based greedy chose better slots on other days)');
-                        }
-
-                        secGaps.push({
-                            day: day.name,
-                            dayId: day.id,
-                            slot: `P${slot.slot_order}`,
-                            slotTime: `${String(slot.start_time).substring(0,5)}–${String(slot.end_time).substring(0,5)}`,
-                            slotId: slot.id,
-                            reason: reasonParts.join(' | '),
-                            reasonType: busyTeachers.length > 0 ? 'TEACHER_BUSY'
-                                : allRoomsOccupied ? 'ROOM_OCCUPIED'
-                                : secAllocs.length === 0 ? 'NO_ALLOCATION'
-                                : 'SCHEDULER_SKIPPED'
-                        });
-                        totalGaps++;
                     }
+                    if (busyTeachers.length > 0) {
+                        reasonParts.push(`Teacher busy: ${[...new Set(busyTeachers)].join(', ')}`);
+                    }
+
+                    // Check room availability broadly
+                    const roomsBusy = Object.values(ttByRoomDaySlot)
+                        .filter(dayMap => dayMap[day.id]?.has(slot.id)).length;
+                    const totalRooms = Object.keys(ttByRoomDaySlot).length;
+                    const allRoomsOccupied = totalRooms > 0 && roomsBusy >= totalRooms;
+
+                    if (allRoomsOccupied && busyTeachers.length === 0) {
+                        reasonParts.push(`All ${totalRooms} rooms occupied in this slot`);
+                    }
+
+                    if (secAllocs.length === 0) {
+                        reasonParts.push('No theory/lab allocations found for this section');
+                    }
+
+                    if (reasonParts.length === 0) {
+                        reasonParts.push('Scheduler skipped slot (score-based greedy chose better slots on other days)');
+                    }
+
+                    secGaps.push({
+                        day: day.name,
+                        dayId: day.id,
+                        slot: `P${slot.slot_order}`,
+                        slotTime: `${String(slot.start_time).substring(0, 5)}–${String(slot.end_time).substring(0, 5)}`,
+                        slotId: slot.id,
+                        reason: reasonParts.join(' | '),
+                        reasonType: busyTeachers.length > 0 ? 'TEACHER_BUSY'
+                            : allRoomsOccupied ? 'ROOM_OCCUPIED'
+                                : secAllocs.length === 0 ? 'NO_ALLOCATION'
+                                    : 'SCHEDULER_SKIPPED'
+                    });
+                    totalGaps++;
+                }
             }
             if (secGaps.length > 0) {
                 results.push({
@@ -1251,22 +1430,41 @@ export const activateTimetableHistory = async (req, res, next) => {
 
         await connection.beginTransaction();
 
+        if (isDeptScopedUser(req)) {
+            const deptId = req.departmentId || req.user.department_id;
+            const [deptRows] = await connection.query('SELECT timetable_enabled FROM departments WHERE id = ?', [deptId]);
+            if (deptRows.length > 0 && deptRows[0].timetable_enabled === 0) {
+                await connection.rollback();
+                return res.status(403).json({ success: false, message: 'Timetable is currently turned OFF for your department by Super Admin.' });
+            }
+            const [batchDeptCheck] = await connection.query(`
+                SELECT COUNT(*) as cnt FROM timetable t
+                JOIN sections s ON t.section_id = s.id
+                JOIN classes c ON s.class_id = c.id
+                WHERE t.batch_id = ? AND c.department_id = ?
+            `, [batch_id, deptId]);
+            if (!batchDeptCheck[0]?.cnt) {
+                await connection.rollback();
+                return res.status(403).json({ success: false, message: 'You can only activate your own department\'s timetable.' });
+            }
+        }
+
         // Get all sections associated with this batch
         const [sections] = await connection.query('SELECT DISTINCT section_id FROM timetable WHERE batch_id = ?', [batch_id]);
         if (sections.length === 0) {
             await connection.rollback();
             return res.status(404).json({ success: false, message: 'Timetable batch not found.' });
         }
-        
+
         const sectionIds = sections.map(s => s.section_id);
 
         // Archive currently active timetable for these sections
         await connection.query(`UPDATE timetable SET status = 'archived' WHERE section_id IN (?) AND status = 'active'`, [sectionIds]);
-        
+
         // Activate the requested batch
         await connection.query(`UPDATE timetable SET status = 'active' WHERE batch_id = ?`, [batch_id]);
 
-        await connection.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`, 
+        await connection.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`,
             [req.user.id, 'timetable_activated', 'timetable', JSON.stringify({ batch_id })]);
 
         await connection.commit();
@@ -1292,6 +1490,25 @@ export const deactivateTimetableHistory = async (req, res, next) => {
 
         await connection.beginTransaction();
 
+        if (isDeptScopedUser(req)) {
+            const deptId = req.departmentId || req.user.department_id;
+            const [deptRows] = await connection.query('SELECT timetable_enabled FROM departments WHERE id = ?', [deptId]);
+            if (deptRows.length > 0 && deptRows[0].timetable_enabled === 0) {
+                await connection.rollback();
+                return res.status(403).json({ success: false, message: 'Timetable is currently turned OFF for your department by Super Admin.' });
+            }
+            const [batchDeptCheck] = await connection.query(`
+                SELECT COUNT(*) as cnt FROM timetable t
+                JOIN sections s ON t.section_id = s.id
+                JOIN classes c ON s.class_id = c.id
+                WHERE t.batch_id = ? AND c.department_id = ?
+                `, [batch_id, deptId]);
+            if (!batchDeptCheck[0]?.cnt) {
+                await connection.rollback();
+                return res.status(403).json({ success: false, message: 'You can only deactivate your own department\'s timetable.' });
+            }
+        }
+
         // Verify the batch exists and is currently active
         const [batchRows] = await connection.query(
             `SELECT COUNT(*) as cnt FROM timetable WHERE batch_id = ? AND status = 'active'`,
@@ -1304,26 +1521,11 @@ export const deactivateTimetableHistory = async (req, res, next) => {
             return res.status(400).json({ success: false, message: 'This timetable batch is not currently active.' });
         }
 
-        // Department Admin: verify they only deactivate their own department's timetable
-        if (req.user?.role === 'DEPARTMENT_ADMIN') {
-            const deptId = req.departmentId || req.user.department_id;
-            const [deptCheck] = await connection.query(`
-                SELECT COUNT(*) as cnt FROM timetable t
-                JOIN sections s ON t.section_id = s.id
-                JOIN classes c ON s.class_id = c.id
-                WHERE t.batch_id = ? AND c.department_id = ?
-            `, [batch_id, deptId]);
-            if (!deptCheck[0]?.cnt) {
-                await connection.rollback();
-                return res.status(403).json({ success: false, message: 'You can only deactivate your own department\'s timetable.' });
-            }
-        }
-
         // Archive (deactivate) the batch
         await connection.query(`UPDATE timetable SET status = 'archived' WHERE batch_id = ? AND status = 'active'`, [batch_id]);
 
         await connection.query(
-            `INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`,
+            `INSERT INTO audit_logs(user_id, action, table_name, new_value) VALUES(?, ?, ?, ?)`,
             [req.user.id, 'timetable_deactivated', 'timetable', JSON.stringify({ batch_id })]
         );
 
@@ -1335,4 +1537,239 @@ export const deactivateTimetableHistory = async (req, res, next) => {
     } finally {
         connection.release();
     }
+};
+
+// @route   GET /api/timetable/export-all-data
+// Export flat ERP-style allotment dataset across all departments for a session (Super Admin only)
+export const exportAllTimetableData = async (req, res, next) => {
+    try {
+        let { session_id, department_id } = req.query;
+        if (!session_id) {
+            const [activeSess] = await db.query('SELECT id FROM academic_sessions WHERE is_active = 1 LIMIT 1');
+            if (activeSess.length > 0) session_id = activeSess[0].id;
+            else return res.status(400).json({ success: false, message: 'Session ID is required.' });
+        }
+
+        const [sessRows] = await db.query('SELECT * FROM academic_sessions WHERE id = ?', [session_id]);
+        if (sessRows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Session not found.' });
+        }
+        const session = sessRows[0];
+
+        let query = `
+            SELECT t.id, t.session_id, t.section_id, t.subject_id, t.teacher_id, t.room_id,
+                t.day_id, t.time_slot_id, t.lab_group_id, t.is_online, t.status as entry_status, t.is_hidden,
+                d.id as department_id, d.name as faculty_name, d.short_code as dept_code,
+                c.id as class_id, c.program_name, c.semester, c.term_type, c.is_active as class_is_active,
+                sec.section_name, sec.student_strength, sec.merge_group_id,
+                sub.subject_code as official_subject_code, sub.short_code as subject_short_code, sub.full_name as subject_name,
+                sub.subject_type, sub.l_credit, sub.t_credit, sub.p_credit, sub.is_nptel,
+                teach.employee_code, teach.full_name as teacher_name, teach.short_name as teacher_short_name,
+                day_join.name as day_name, day_join.day_order,
+                ts.start_time, ts.end_time, ts.slot_order,
+                r.room_number, r.room_type, b.name as room_building_name,
+                (
+                    SELECT ss.allocation_type
+                       FROM section_subjects ss
+                       WHERE ss.section_id = t.section_id
+                         AND ss.subject_id = t.subject_id
+                         AND ss.teacher_id = t.teacher_id
+                       ORDER BY
+            CASE
+                           WHEN t.lab_group_id IS NOT NULL AND ss.allocation_type = 'lab' THEN 1
+                           WHEN t.lab_group_id IS NULL AND ss.allocation_type = 'theory' THEN 1
+                           ELSE 2
+            END
+                       LIMIT 1
+                   ) as allocation_type
+            FROM timetable t
+            JOIN sections sec ON t.section_id = sec.id
+            JOIN classes c ON sec.class_id = c.id
+            LEFT JOIN departments d ON c.department_id = d.id
+            JOIN subjects sub ON t.subject_id = sub.id
+            LEFT JOIN teachers teach ON t.teacher_id = teach.id
+            JOIN days day_join ON t.day_id = day_join.id
+            JOIN time_slots ts ON t.time_slot_id = ts.id
+            LEFT JOIN rooms r ON t.room_id = r.id
+            LEFT JOIN buildings b ON r.building_id = b.id
+            WHERE t.session_id = ? AND t.status = 'active' AND(t.is_hidden IS NULL OR t.is_hidden = 0)
+    `;
+        const params = [session_id];
+        if (department_id) {
+            query += ' AND c.department_id = ?';
+            params.push(department_id);
+        }
+        query += ' ORDER BY d.name ASC, day_join.day_order ASC, ts.slot_order ASC, c.program_name ASC, c.semester ASC, sec.section_name ASC';
+
+        const [rows] = await db.query(query, params);
+
+        // Fetch section sibling counts cleanly for readable batch formatting
+        const [allClassSecs] = await db.query(`
+            SELECT s.id, s.class_id, s.section_name, s.merge_group_id
+            FROM sections s
+            JOIN classes c ON s.class_id = c.id
+            WHERE c.session_id = ? AND c.is_active = 1
+            ORDER BY s.id ASC
+        `, [session_id]);
+        const secsByClass = new Map();
+        allClassSecs.forEach(s => {
+            if (!secsByClass.has(s.class_id)) secsByClass.set(s.class_id, []);
+            secsByClass.get(s.class_id).push(s.id);
+        });
+
+        const fmtDate = (d) => {
+            if (!d) return '';
+            const dt = new Date(d);
+            if (isNaN(dt.getTime())) return '';
+            const dd = String(dt.getDate()).padStart(2, '0');
+            const mm = String(dt.getMonth() + 1).padStart(2, '0');
+            const yyyy = dt.getFullYear();
+            return `${ dd } -${ mm } -${ yyyy } `;
+        };
+
+        const fmtTime12 = (timeStr) => {
+            if (!timeStr) return '';
+            const [hRaw, mRaw] = String(timeStr).split(':');
+            let h = parseInt(hRaw, 10);
+            const m = String(mRaw || '00').padStart(2, '0');
+            const ampm = h >= 12 ? 'PM' : 'AM';
+            if (h === 0) h = 12;
+            else if (h > 12) h -= 12;
+            return `${ String(h).padStart(2, '0') }:${ m } ${ ampm } `;
+        };
+
+        const getBatchLabel = (r) => {
+            const sem = r.semester ? `${ r.semester } ` : '';
+            const siblings = secsByClass.get(r.class_id) || [];
+            const secSuffix = siblings.length > 1
+                ? `(${ r.section_name || 'B' })`
+                : '';
+return `${ sem }${ r.program_name || '' }${ secSuffix } `.trim();
+        };
+
+// Step 1: Merge consecutive 2-slot labs sharing lab_group_id + section_id + day_id
+const labGroupsMerged = new Map();
+const standaloneRows = [];
+for (const r of rows) {
+    if (r.lab_group_id) {
+        const lKey = `${ r.lab_group_id }_${ r.section_id }_${ r.day_id } `;
+        if (!labGroupsMerged.has(lKey)) {
+            labGroupsMerged.set(lKey, { ...r, _startTime: r.start_time, _endTime: r.end_time });
+        } else {
+            const existing = labGroupsMerged.get(lKey);
+            if (r.start_time < existing._startTime) existing._startTime = r.start_time;
+            if (r.end_time > existing._endTime) existing._endTime = r.end_time;
+        }
+    } else {
+        standaloneRows.push({ ...r, _startTime: r.start_time, _endTime: r.end_time });
+    }
+}
+const combinedAfterLabs = [...standaloneRows, ...Array.from(labGroupsMerged.values())];
+
+// Step 2: Merge partner sections in a merge_group_id sharing same day, time, subject, teacher, room
+const mergedOutput = [];
+const mergeTracker = new Map();
+for (const r of combinedAfterLabs) {
+    if (r.merge_group_id) {
+        const mKey = `${ r.merge_group_id }_${ r.day_id }_${ r._startTime }_${ r._endTime }_${ r.subject_id }_${ r.teacher_id || 'none' }_${ r.room_id || 'none' } `;
+        if (!mergeTracker.has(mKey)) {
+            const item = {
+                ...r,
+                _batches: [getBatchLabel(r)],
+                _sectionIds: new Set([r.section_id]),
+                _totalStrength: Number(r.student_strength || 0)
+            };
+            mergeTracker.set(mKey, item);
+            mergedOutput.push(item);
+        } else {
+            const item = mergeTracker.get(mKey);
+            if (!item._sectionIds.has(r.section_id)) {
+                item._sectionIds.add(r.section_id);
+                item._batches.push(getBatchLabel(r));
+                item._totalStrength += Number(r.student_strength || 0);
+            }
+        }
+    } else {
+        mergedOutput.push({
+            ...r,
+            _batches: [getBatchLabel(r)],
+            _totalStrength: Number(r.student_strength || 0)
+        });
+    }
+}
+
+// Re-sort neatly after lab/merge grouping
+mergedOutput.sort((a, b) => {
+    const deptCmp = String(a.faculty_name || '').localeCompare(String(b.faculty_name || ''));
+    if (deptCmp !== 0) return deptCmp;
+    if ((a.day_order || 0) !== (b.day_order || 0)) return (a.day_order || 0) - (b.day_order || 0);
+    const tCmp = String(a._startTime || '').localeCompare(String(b._startTime || ''));
+    if (tCmp !== 0) return tCmp;
+    return String(a._batches.join('+') || '').localeCompare(String(b._batches.join('+') || ''));
+});
+
+const durFrom = fmtDate(session.start_date);
+const durTo = fmtDate(session.end_date);
+
+const formattedRows = mergedOutput.map((r, idx) => {
+    const subShort = String(r.subject_short_code || '').toUpperCase().trim();
+    const subNameLower = String(r.subject_name || '').toLowerCase();
+    const isRem = subShort === 'REMEDIAL' || subNameLower.includes('remedial');
+    const isSL = subShort === 'SL' || subNameLower.includes('self learning');
+    const isLib = subShort === 'LIB' || subNameLower === 'library period' || subNameLower === 'library';
+    const isLab = !isRem && !isSL && !isLib && (
+        r.allocation_type === 'lab' ||
+        r.subject_type === 'lab' ||
+        Boolean(r.lab_group_id)
+    );
+    const l = Math.round(Number(r.l_credit || 0));
+    const t = Math.round(Number(r.t_credit || 0));
+    const p = Math.round(Number(r.p_credit || 0));
+    const ltpType = isLab ? 'Practical' : (t > 0 && l === 0 ? 'Tutorial' : 'Lecture');
+    const classType = isRem ? 'Remedial' : isSL ? 'Self Learning' : isLib ? 'Library' : 'Regular';
+    const termLabel = r.term_type === 'yearly' ? 'Year' : 'Semester';
+    const durationStr = r.semester ? `${ r.semester } -${ termLabel } ` : termLabel;
+    const classroom = r.room_number
+        ? (r.room_building_name ? `${ r.room_building_name } / ${r.room_number}` : r.room_number)
+        : '';
+
+return {
+    sn: idx + 1,
+    department: r.faculty_name || '',
+    department_short_name: r.dept_code || '',
+    course: r.program_name || '',
+    duration: durationStr,
+    batch: r._batches.join('+'),
+    batch_student: r._totalStrength,
+    subject_code: r.official_subject_code || r.subject_short_code || '',
+    subject_name: r.subject_name || '',
+    ltp_type: ltpType,
+    ltp: `${l}-${t}-${p}`,
+    employee_code: r.employee_code || '',
+    employee_name: r.teacher_name || r.teacher_short_name || '',
+    adjusted_teacher: 'null-null',
+    class_type: classType,
+    duration_from: durFrom,
+    duration_to: durTo,
+    day: r.day_name || '',
+    time: `${fmtTime12(r._startTime)} - ${fmtTime12(r._endTime)}`,
+    classroom,
+    class_status: (r.entry_status === 'active' && r.class_is_active) ? 'Active' : 'Deactive',
+    class_mode: Number(r.is_online) === 1 ? 'Online' : 'Offline'
+};
+});
+
+const startYear = session.start_date ? new Date(session.start_date).getFullYear() : new Date().getFullYear();
+const rawEndYear = session.end_date ? new Date(session.end_date).getFullYear() : startYear + 1;
+const effectiveEndYear = rawEndYear > startYear ? rawEndYear : startYear + 1;
+const endYearShort = String(effectiveEndYear).slice(-2);
+
+res.json({
+    success: true,
+    sessionLabel: `${startYear}-${endYearShort} (${session.name})`,
+    data: formattedRows
+});
+    } catch (error) {
+    next(error);
+}
 };

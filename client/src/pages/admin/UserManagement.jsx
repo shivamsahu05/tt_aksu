@@ -9,6 +9,17 @@ import Swal from 'sweetalert2';
 import { useAuth } from '../../context/AuthContext';
 import { exportToExcel } from '../../utils/exportToExcel';
 
+const MODULE_PERMISSIONS = [
+    { id: 'manage_timetable', label: 'Timetable Manager (Generate & Edit)' },
+    { id: 'manage_reports', label: 'Timetable Reports & Analysis' },
+    { id: 'manage_daily_timetable', label: 'Daily Class Timetable (Daily Report)' },
+    { id: 'manage_internal_tests', label: 'Internal Tests & Exams' },
+    { id: 'manage_leaves', label: 'Leaves Management' },
+    { id: 'manage_subjects', label: 'Subjects Management' },
+    { id: 'manage_classes', label: 'Classes & Sections' },
+    { id: 'manage_rooms', label: 'Rooms & Labs' }
+];
+
 const UserManagement = () => {
     const { user: currentUser } = useAuth();
     const [users, setUsers] = useState([]);
@@ -33,6 +44,7 @@ const UserManagement = () => {
     const fileInputRef = React.useRef(null);
     const [isPermModalOpen, setIsPermModalOpen] = useState(false);
     const [selectedUserPerms, setSelectedUserPerms] = useState([]);
+    const [selectedPermDeptId, setSelectedPermDeptId] = useState('');
     const [isAnalyseModalOpen, setIsAnalyseModalOpen] = useState(false);
     const [uploadMode, setUploadMode] = useState('mixed');
 
@@ -121,17 +133,57 @@ const UserManagement = () => {
             try { perms = JSON.parse(perms); } catch (e) { perms = []; }
         }
         setSelectedUserPerms(perms);
+        setSelectedPermDeptId(
+            row.department_id
+                ? String(row.department_id)
+                : (currentUser?.role === 'DEPARTMENT_ADMIN' && currentUser?.department_id ? String(currentUser.department_id) : '')
+        );
         setIsPermModalOpen(true);
     };
 
     const handlePermSubmit = async (e) => {
         e.preventDefault();
+        const effectiveDeptId = currentUser.role === 'DEPARTMENT_ADMIN'
+            ? currentUser.department_id
+            : (selectedPermDeptId ? parseInt(selectedPermDeptId, 10) : (editingUser.department_id || null));
+
+        if (editingUser.role === 'FACULTY' && selectedUserPerms.length > 0 && !effectiveDeptId) {
+            toast.warning('Please select a target department for these delegated permissions.');
+            return;
+        }
+
+        const deptObj = departments.find(d => String(d.id) === String(effectiveDeptId));
+        const deptDisplay = deptObj ? `${deptObj.name}${deptObj.short_code ? ` (${deptObj.short_code})` : ''}` : 'None';
+        const permLabelsHtml = selectedUserPerms.length > 0
+            ? selectedUserPerms.map(pid => `<li>${MODULE_PERMISSIONS.find(m => m.id === pid)?.label || pid}</li>`).join('')
+            : '<li class="text-muted">No special permissions (Standard access only)</li>';
+
+        const confirmResult = await Swal.fire({
+            title: 'Confirm Permission Changes?',
+            html: `
+                <div class="text-start small">
+                    <p class="mb-2">Please review and confirm delegated access for <strong>${editingUser.username}</strong>:</p>
+                    <div class="mb-2"><strong>Department Scope:</strong> <span class="text-primary">${deptDisplay}</span></div>
+                    <div><strong>Permissions:</strong></div>
+                    <ul class="mt-1 mb-0 ps-3">${permLabelsHtml}</ul>
+                </div>
+            `,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonColor: '#4f46e5',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: 'Yes, Confirm & Save',
+            cancelButtonText: 'Cancel'
+        });
+
+        if (!confirmResult.isConfirmed) return;
+
         try {
             await api.put(`/users/${editingUser.id}`, {
                 email: editingUser.email,
                 role: editingUser.role,
                 is_active: editingUser.is_active,
-                department_id: editingUser.department_id || null,
+                department_id: editingUser.role === 'SUPER_ADMIN' ? null : effectiveDeptId,
                 mobile: editingUser.mobile || null,
                 teacher_id: editingUser.teacher_id || null,
                 permissions: selectedUserPerms
@@ -214,6 +266,18 @@ const UserManagement = () => {
         }
         try {
             if (editingUser) {
+                const confirmEdit = await Swal.fire({
+                    title: 'Confirm Save Changes?',
+                    text: `Save updated profile details for "${formData.username}"?`,
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonColor: '#4f46e5',
+                    cancelButtonColor: '#6c757d',
+                    confirmButtonText: 'Yes, Save Changes',
+                    cancelButtonText: 'Cancel'
+                });
+                if (!confirmEdit.isConfirmed) return;
+
                 await api.put(`/users/${editingUser.id}`, {
                     email: formData.email,
                     role: formData.role,
@@ -787,14 +851,33 @@ const UserManagement = () => {
                 {editingUser && (
                     <div className="mb-3">
                         <p className="form-label mb-3">Assign specific module permissions to <strong>{editingUser.username}</strong></p>
+
+                        {editingUser.role !== 'SUPER_ADMIN' && (
+                            <div className="mb-3">
+                                <label className="form-label small fw-semibold text-muted mb-1">
+                                    Target Department Scope <span className="text-danger">*</span>
+                                </label>
+                                <select
+                                    className="form-select form-select-sm"
+                                    value={currentUser.role === 'DEPARTMENT_ADMIN' ? String(currentUser.department_id || '') : selectedPermDeptId}
+                                    onChange={(e) => setSelectedPermDeptId(e.target.value)}
+                                    disabled={currentUser.role === 'DEPARTMENT_ADMIN'}
+                                >
+                                    <option value="">Select Department...</option>
+                                    {departments.map(d => (
+                                        <option key={d.id} value={String(d.id)}>
+                                            {d.name} {d.short_code ? `(${d.short_code})` : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                                <div className="form-text small">
+                                    Permissions granted below will apply to this department&apos;s Timetable, Reports, Daily Classes &amp; Modules.
+                                </div>
+                            </div>
+                        )}
+
                         <div className="list-group">
-                            {[
-                                { id: 'manage_internal_tests', label: 'Internal Tests & Exams' },
-                                { id: 'manage_leaves', label: 'Leaves Management' },
-                                { id: 'manage_subjects', label: 'Subjects Management' },
-                                { id: 'manage_classes', label: 'Classes & Sections' },
-                                { id: 'manage_rooms', label: 'Rooms & Labs' }
-                            ].map(perm => {
+                            {MODULE_PERMISSIONS.map(perm => {
                                 const isAdmin = ['SUPER_ADMIN', 'DEPARTMENT_ADMIN'].includes(editingUser.role);
                                 return (
                                     <label key={perm.id} className="list-group-item d-flex gap-3 align-items-center cursor-pointer">
@@ -871,8 +954,8 @@ const UserManagement = () => {
                                                     <td>
                                                         <div className="d-flex flex-wrap gap-1">
                                                             {perms.map(p => (
-                                                                <span key={p} className="badge bg-secondary bg-opacity-10 text-secondary border border-secondary-subtle text-capitalize">
-                                                                    {p.replace('manage_', '').replace('_', ' ')}
+                                                                <span key={p} className="badge bg-secondary bg-opacity-10 text-secondary border border-secondary-subtle">
+                                                                    {MODULE_PERMISSIONS.find(m => m.id === p)?.label || p.replace('manage_', '').replace(/_/g, ' ')}
                                                                 </span>
                                                             ))}
                                                         </div>

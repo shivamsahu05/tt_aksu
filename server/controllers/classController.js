@@ -104,7 +104,12 @@ export const getAllSections = async (req, res, next) => {
         }
         let query = `
             SELECT sec.id, sec.section_name, sec.student_strength, sec.home_room_id, sec.mode, sec.merge_group_id,
-                   c.id as class_id, c.program_name, c.semester, c.term_type, c.department_id, c.session_id, c.building_id as class_building_id,
+                   c.id as class_id, c.program_name, c.semester, c.term_type, c.department_id, c.session_id,
+                   c.building_id as class_override_building_id,
+                   COALESCE(c.building_id, d.building_id) as class_building_id,
+                   cb.name as class_building_name,
+                   d.building_id as dept_building_id,
+                   dbldg.name as dept_building_name,
                    d.name as department_name, d.short_code as department_short_code,
                    s.name as session_name,
                    r.room_number, r.capacity, r.building_id as room_building_id,
@@ -112,6 +117,8 @@ export const getAllSections = async (req, res, next) => {
             FROM sections sec
             JOIN classes c ON sec.class_id = c.id
             LEFT JOIN departments d ON c.department_id = d.id
+            LEFT JOIN buildings cb ON COALESCE(c.building_id, d.building_id) = cb.id
+            LEFT JOIN buildings dbldg ON d.building_id = dbldg.id
             LEFT JOIN academic_sessions s ON c.session_id = s.id
             LEFT JOIN rooms r ON sec.home_room_id = r.id
             LEFT JOIN buildings b ON r.building_id = b.id
@@ -830,7 +837,7 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
 
         // Fetch rooms
         const [rooms] = await db.query(`
-            SELECT r.id, r.room_number, r.capacity, r.room_type, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
+            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
                    (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE sec.home_room_id = r.id AND sess.is_active = 1) as theory_allocation_count,
                    (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE ss.room_id = r.id AND sess.is_active = 1) as lab_allocation_count,
                    (SELECT GROUP_CONCAT(DISTINCT CONCAT(c.semester, ' ', c.program_name, IF(sec.section_name != '', CONCAT(' ', sec.section_name), '')) SEPARATOR ', ') FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE sec.home_room_id = r.id AND sess.is_active = 1) as theory_allocated_classes
@@ -841,9 +848,21 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             ORDER BY r.capacity ASC
         `, roomParams);
 
+        // Fetch all active campus lab rooms across buildings & departments so cross-building shared & subject-matched labs are always available
+        const [labRooms] = await db.query(`
+            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
+                   0 as theory_allocation_count,
+                   (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE ss.room_id = r.id AND sess.is_active = 1) as lab_allocation_count
+            FROM rooms r
+            LEFT JOIN buildings b ON r.building_id = b.id
+            LEFT JOIN departments d ON r.department_id = d.id
+            WHERE r.is_active = 1 AND r.room_type = 'lab'
+            ORDER BY r.capacity ASC
+        `);
+
         // Fetch lab subjects
         const [labSubjects] = await db.query(`
-            SELECT s.id, s.full_name, s.short_code, s.program_name, s.semester, ss.section_id, ss.room_id as saved_room_id
+            SELECT s.id, s.full_name, s.short_code, s.program_name, s.semester, s.department_id, ss.section_id, ss.room_id as saved_room_id
             FROM subjects s
             LEFT JOIN section_subjects ss ON s.id = ss.subject_id
             WHERE ${subWhere}
@@ -854,6 +873,7 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             data: {
                 sections,
                 rooms,
+                labRooms,
                 labSubjects
             }
         });

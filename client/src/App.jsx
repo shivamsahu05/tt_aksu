@@ -141,10 +141,10 @@ function App() {
                 
                 <Route path="/department/room-allocator" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptSmartRoomAllocator /></ProtectedRoute>} />
                 <Route path="/department/allocations" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptAllocations /></ProtectedRoute>} />
-                <Route path="/department/timetable" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptTimetableManager /></ProtectedRoute>} />
-                <Route path="/department/timetable/reports" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptTimetableReports /></ProtectedRoute>} />
-                <Route path="/department/timetable/daily" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptDailyTimetable /></ProtectedRoute>} />
-                <Route path="/department/timetable/analysis" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptTimetableAnalysis /></ProtectedRoute>} />
+                <Route path="/department/timetable" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_timetable']}><DeptTimetableManager /></ProtectedRoute>} />
+                <Route path="/department/timetable/reports" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_reports']}><DeptTimetableReports /></ProtectedRoute>} />
+                <Route path="/department/timetable/daily" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_daily_timetable']}><DeptDailyTimetable /></ProtectedRoute>} />
+                <Route path="/department/timetable/analysis" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_reports']}><DeptTimetableAnalysis /></ProtectedRoute>} />
                 
                 <Route path="/department/leaves" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_leaves']}><DeptLeaveApprovals /></ProtectedRoute>} />
                 <Route path="/department/replacements" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptReplacementManager /></ProtectedRoute>} />
@@ -168,6 +168,10 @@ function App() {
                   <Route path="/faculty/rooms" element={<ProtectedRoute allowedPermissions={['manage_rooms']}><DeptRooms /></ProtectedRoute>} />
                   <Route path="/faculty/manage-leaves" element={<ProtectedRoute allowedPermissions={['manage_leaves']}><DeptLeaveApprovals /></ProtectedRoute>} />
                   <Route path="/faculty/internal-tests" element={<ProtectedRoute allowedPermissions={['manage_internal_tests']}><InternalTests /></ProtectedRoute>} />
+                  <Route path="/faculty/timetable-manager" element={<ProtectedRoute allowedPermissions={['manage_timetable']}><DeptTimetableManager /></ProtectedRoute>} />
+                  <Route path="/faculty/timetable/reports" element={<ProtectedRoute allowedPermissions={['manage_reports']}><DeptTimetableReports /></ProtectedRoute>} />
+                  <Route path="/faculty/timetable/analysis" element={<ProtectedRoute allowedPermissions={['manage_reports']}><DeptTimetableAnalysis /></ProtectedRoute>} />
+                  <Route path="/faculty/timetable/daily" element={<ProtectedRoute allowedPermissions={['manage_daily_timetable']}><DeptDailyTimetable /></ProtectedRoute>} />
                 </Route>
 
               </Route>

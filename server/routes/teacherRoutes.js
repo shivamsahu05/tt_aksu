@@ -1,7 +1,7 @@
 import express from 'express';
 import { body } from 'express-validator';
 import { getTeachers, createTeacher, updateTeacher, deleteTeacher, bulkUploadTeachers, deleteTeachersByDepartment, verifyTeacher, getTeacherStats } from '../controllers/teacherController.js';
-import { protect, requireRole, departmentScope } from '../middlewares/authMiddleware.js';
+import { protect, requireRole, departmentScope, hasPermission } from '../middlewares/authMiddleware.js';
 import { uploadTeacherPhoto, uploadCSV } from '../middlewares/uploadMiddleware.js';
 
 const router = express.Router();
@@ -24,7 +24,7 @@ import { getTeacherPreferences, updateTeacherPreferences, getDepartmentTeacherPr
 
 router.get('/department/:deptId/preferences', getDepartmentTeacherPreferences);
 router.get('/preferences/:id', getTeacherPreferences);
-router.post('/preferences/:id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), updateTeacherPreferences);
+router.post('/preferences/:id', hasPermission('manage_timetable'), updateTeacherPreferences);
 
 router.get('/', getTeachers);
 router.get('/stats', getTeacherStats);

@@ -7,6 +7,7 @@ import DataTable from '../../components/common/DataTable';
 import ActionButtons from '../../components/common/ActionButtons';
 import FormModal from '../../components/common/FormModal';
 import Swal from 'sweetalert2';
+import { exportToExcel } from '../../utils/exportToExcel';
 
 const TimeSlots = () => {
     const [slots, setSlots] = useState([]);
@@ -16,6 +17,7 @@ const TimeSlots = () => {
     const [showModal, setShowModal] = useState(false);
     const [formData, setFormData] = useState({ id: null, slot_order: '', start_time: '', end_time: '', slot_type: 'lecture', department_id: '' });
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [showExportDropdown, setShowExportDropdown] = useState(false);
 
     const fetchSlots = async () => {
         try {
@@ -107,6 +109,118 @@ const TimeSlots = () => {
         }
     };
 
+    const handleExportTimeSlots = async (mode = 'all_depts') => {
+        setShowExportDropdown(false);
+        const toastId = toast.info('Preparing time slots export...', { autoClose: false });
+        try {
+            const res = await api.get('/timeslots?all=true');
+            toast.dismiss(toastId);
+            const rawSlots = res.data?.data || [];
+            if (rawSlots.length === 0) {
+                return toast.warning('No time slots configured to export.');
+            }
+
+            const fmtTime = (t) => (t ? String(t).substring(0, 5) : '');
+            const commonSlots = rawSlots
+                .filter(s => s.department_id === null || s.department_id === undefined)
+                .sort((a, b) => a.slot_order - b.slot_order);
+
+            let exportRows = [];
+
+            if (mode === 'all_depts') {
+                commonSlots.forEach(s => {
+                    exportRows.push({
+                        department_name: 'Global / Common',
+                        department_code: 'COMMON',
+                        slot_order: s.slot_order,
+                        start_time: fmtTime(s.start_time),
+                        end_time: fmtTime(s.end_time),
+                        time_range: `${fmtTime(s.start_time)} - ${fmtTime(s.end_time)}`,
+                        slot_type: s.slot_type === 'break' ? 'Break' : 'Lecture',
+                        source: 'Global Default'
+                    });
+                });
+
+                const sortedDepts = [...departments].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+                sortedDepts.forEach(dept => {
+                    const deptOverrides = rawSlots.filter(s => String(s.department_id) === String(dept.id));
+                    const slotMap = new Map();
+                    commonSlots.forEach(cs => slotMap.set(cs.slot_order, { ...cs, _isCustom: false }));
+                    deptOverrides.forEach(ds => slotMap.set(ds.slot_order, { ...ds, _isCustom: true }));
+
+                    const effective = Array.from(slotMap.values()).sort((a, b) => a.slot_order - b.slot_order);
+                    effective.forEach(s => {
+                        exportRows.push({
+                            department_name: dept.name,
+                            department_code: dept.short_code || '-',
+                            slot_order: s.slot_order,
+                            start_time: fmtTime(s.start_time),
+                            end_time: fmtTime(s.end_time),
+                            time_range: `${fmtTime(s.start_time)} - ${fmtTime(s.end_time)}`,
+                            slot_type: s.slot_type === 'break' ? 'Break' : 'Lecture',
+                            source: s._isCustom ? 'Department Custom' : 'Common Inherited'
+                        });
+                    });
+                });
+            } else if (mode === 'raw_only') {
+                rawSlots.forEach(s => {
+                    exportRows.push({
+                        department_name: s.department_name || 'Global / Common',
+                        department_code: s.department_code || 'COMMON',
+                        slot_order: s.slot_order,
+                        start_time: fmtTime(s.start_time),
+                        end_time: fmtTime(s.end_time),
+                        time_range: `${fmtTime(s.start_time)} - ${fmtTime(s.end_time)}`,
+                        slot_type: s.slot_type === 'break' ? 'Break' : 'Lecture',
+                        source: s.department_id ? 'Department Custom' : 'Global Default'
+                    });
+                });
+            } else {
+                const activeDept = departments.find(d => String(d.id) === String(selectedDept));
+                slots.forEach(s => {
+                    exportRows.push({
+                        department_name: activeDept ? activeDept.name : 'Global / Common',
+                        department_code: activeDept ? (activeDept.short_code || '-') : 'COMMON',
+                        slot_order: s.slot_order,
+                        start_time: fmtTime(s.start_time),
+                        end_time: fmtTime(s.end_time),
+                        time_range: `${fmtTime(s.start_time)} - ${fmtTime(s.end_time)}`,
+                        slot_type: s.slot_type === 'break' ? 'Break' : 'Lecture',
+                        source: s.department_id ? 'Department Custom' : (selectedDept ? 'Common Inherited' : 'Global Default')
+                    });
+                });
+            }
+
+            const currentDate = new Date().toISOString().split('T')[0];
+            const suffix = mode === 'all_depts' ? 'All_Departments' : (mode === 'raw_only' ? 'Configured_Overrides' : (selectedDept ? 'Filtered_Dept' : 'Common'));
+
+            await exportToExcel({
+                filename: `TimeSlots_${suffix}_${currentDate}`,
+                sheetName: 'TimeSlots',
+                columns: [
+                    { header: 'Department', key: 'department_name' },
+                    { header: 'Department Short Name', key: 'department_code' },
+                    { header: 'Slot Order', key: 'slot_order', type: 'number' },
+                    { header: 'Start Time', key: 'start_time' },
+                    { header: 'End Time', key: 'end_time' },
+                    { header: 'Time Range', key: 'time_range' },
+                    { header: 'Slot Type', key: 'slot_type' },
+                    { header: 'Config Source', key: 'source' }
+                ],
+                data: exportRows,
+                notes: [
+                    '✅ Shows Department, Slot Order, Timings, Type (Lecture/Break), and Config Source',
+                    mode === 'all_depts'
+                        ? '✅ Displays effective schedule per department (Custom Overrides + Inherited Common Slots)'
+                        : '✅ Shows raw configured rows without repeating inherited Common slots'
+                ]
+            });
+        } catch (error) {
+            toast.dismiss(toastId);
+            toast.error('Failed to export time slots');
+        }
+    };
+
     const columns = [
         { label: 'Order', headerStyle: { width: '70px' } },
         { label: 'Time' },
@@ -125,7 +239,7 @@ const TimeSlots = () => {
 
             <div className="card shadow-sm mb-4">
                 <div className="card-body">
-                    <div className="row align-items-center">
+                    <div className="row align-items-end g-3 justify-content-between">
                         <div className="col-md-6 col-lg-4">
                             <label className="form-label text-muted small fw-bold mb-1">Filter by Department</label>
                             <select
@@ -138,6 +252,61 @@ const TimeSlots = () => {
                                     <option key={d.id} value={d.id}>{d.name}</option>
                                 ))}
                             </select>
+                        </div>
+                        <div className="col-auto">
+                            <div className="dropdown d-inline-block" style={{ position: 'relative' }}>
+                                <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-success rounded-pill shadow-sm dropdown-toggle d-inline-flex align-items-center"
+                                    onClick={() => setShowExportDropdown(prev => !prev)}
+                                    onBlur={() => setTimeout(() => setShowExportDropdown(false), 200)}
+                                >
+                                    <i className="bi bi-file-earmark-excel me-1"></i> Export Excel
+                                </button>
+                                {showExportDropdown && (
+                                    <ul className="dropdown-menu dropdown-menu-end shadow show" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 1050, minWidth: '270px' }}>
+                                        <li>
+                                            <button type="button" className="dropdown-item py-2" onClick={() => handleExportTimeSlots('all_depts')}>
+                                                <div className="d-flex align-items-center">
+                                                    <i className="bi bi-building-check me-2 text-success fs-5"></i>
+                                                    <div>
+                                                        <strong>All Departments Schedule</strong>
+                                                        <div className="small text-muted" style={{ whiteSpace: 'normal' }}>See every department&apos;s effective time slots &amp; custom overrides.</div>
+                                                    </div>
+                                                </div>
+                                            </button>
+                                        </li>
+                                        <li><hr className="dropdown-divider" /></li>
+                                        <li>
+                                            <button type="button" className="dropdown-item py-2" onClick={() => handleExportTimeSlots('raw_only')}>
+                                                <div className="d-flex align-items-center">
+                                                    <i className="bi bi-table me-2 text-primary fs-5"></i>
+                                                    <div>
+                                                        <strong>Global &amp; Custom Overrides Only</strong>
+                                                        <div className="small text-muted" style={{ whiteSpace: 'normal' }}>Export only defined Common and department-custom rows.</div>
+                                                    </div>
+                                                </div>
+                                            </button>
+                                        </li>
+                                        {selectedDept && (
+                                            <>
+                                                <li><hr className="dropdown-divider" /></li>
+                                                <li>
+                                                    <button type="button" className="dropdown-item py-2" onClick={() => handleExportTimeSlots('current')}>
+                                                        <div className="d-flex align-items-center">
+                                                            <i className="bi bi-funnel me-2 text-info fs-5"></i>
+                                                            <div>
+                                                                <strong>Current Selected Department</strong>
+                                                                <div className="small text-muted" style={{ whiteSpace: 'normal' }}>Export only the currently filtered department&apos;s slots.</div>
+                                                            </div>
+                                                        </div>
+                                                    </button>
+                                                </li>
+                                            </>
+                                        )}
+                                    </ul>
+                                )}
+                            </div>
                         </div>
                     </div>
                 </div>

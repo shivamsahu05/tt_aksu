@@ -100,8 +100,20 @@ export const updateUser = async (req, res, next) => {
             }
         }
 
+        const [existingUsers] = await db.query('SELECT permissions, accessible_departments FROM users WHERE id = ?', [id]);
+        if (existingUsers.length === 0) {
+            return res.status(404).json({ success: false, message: 'User not found.' });
+        }
+        const existingUser = existingUsers[0];
+        const finalAccessibleDepts = accessible_departments !== undefined
+            ? (accessible_departments ? JSON.stringify(accessible_departments) : null)
+            : existingUser.accessible_departments;
+        const finalPermissions = permissions !== undefined
+            ? (permissions ? JSON.stringify(permissions) : null)
+            : existingUser.permissions;
+
         let updateQuery = `UPDATE users SET email = ?, role = ?, department_id = ?, is_active = ?, accessible_departments = ?, permissions = ?, mobile = ?, teacher_id = ?`;
-        const queryParams = [email, role, finalDepartmentId, is_active, accessible_departments ? JSON.stringify(accessible_departments) : null, permissions ? JSON.stringify(permissions) : null, mobile || null, teacher_id || null];
+        const queryParams = [email, role, finalDepartmentId, is_active, finalAccessibleDepts, finalPermissions, mobile || null, teacher_id || null];
         
         if (is_active === 1 || is_active === true || is_active === "1") {
             updateQuery += `, failed_login_attempts = 0`;

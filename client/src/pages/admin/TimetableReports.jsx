@@ -8,31 +8,8 @@ import XLSX from 'xlsx-js-style';
 import { useLocation } from 'react-router-dom';
 import logoImg from '../../assets/logo.png';
 import Swal from 'sweetalert2';
-
-
-const renderRoomBadge = (rStr) => {
-    if (!rStr) return null;
-    if (rStr.includes(' - ')) {
-        const parts = rStr.split(' - ');
-        const room = parts[0];
-        const block = parts[1];
-        return (
-            <span className="d-inline-flex align-items-center">
-                [{room}]
-                <span className="badge bg-warning text-dark border border-warning ms-1 px-1 py-0 shadow-sm" style={{ fontSize: '0.65rem', lineHeight: '1.2' }}>{block}</span>
-            </span>
-        );
-    }
-    return <span>[{rStr}]</span>;
-};
-
-const formatRoomName = (entry) => {
-    if (!entry || !entry.room_number) return null;
-    if (entry.room_building_id && entry.class_building_id && entry.room_building_id !== entry.class_building_id) {
-        return `${entry.room_number} - ${entry.room_building_name || 'Other Block'}`;
-    }
-    return entry.room_number;
-};
+import { toast } from 'react-toastify';
+import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
 
 
 const getSubjectColor = (subjectStr) => {
@@ -112,6 +89,20 @@ const TimetableReports = () => {
     const [orientation, setOrientation] = useState('landscape');
     const orientationRef = useRef(orientation);
     useEffect(() => { orientationRef.current = orientation; }, [orientation]);
+
+    const [showExcelMenu, setShowExcelMenu] = useState(false);
+    const [exportingRawExcel, setExportingRawExcel] = useState(false);
+    const excelMenuRef = useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (ev) => {
+            if (excelMenuRef.current && !excelMenuRef.current.contains(ev.target)) {
+                setShowExcelMenu(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
 
     const [departmentSections, setDepartmentSections] = useState([]);
 
@@ -347,17 +338,17 @@ const TimetableReports = () => {
     };
 
     const handleExportExcel = async () => {
-        if (groupedTimetables.length > 1) {
-            const result = await Swal.fire({
-                title: 'Export Multiple Files?',
-                text: `This will generate and download ${groupedTimetables.length} separate Excel files. Do you want to proceed?`,
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonText: 'Yes, download all',
-                cancelButtonText: 'Cancel'
-            });
-            if (!result.isConfirmed) return;
-        }
+        const result = await Swal.fire({
+            title: groupedTimetables.length > 1 ? 'Export Multiple Files?' : 'Download Designing Excel?',
+            text: groupedTimetables.length > 1
+                ? `This will generate and download ${groupedTimetables.length} separate Excel files. Do you want to proceed?`
+                : 'Do you want to download this timetable in Designing Excel format (.xlsx)?',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: groupedTimetables.length > 1 ? 'Yes, download all' : 'Yes, download',
+            cancelButtonText: 'Cancel'
+        });
+        if (!result.isConfirmed) return;
 
         const tables = document.querySelectorAll('.report-table');
         const dateStr = new Date().toLocaleDateString('en-GB');
@@ -368,7 +359,7 @@ const TimetableReports = () => {
             const table = tables[idx];
             if (!table) return;
             let rawName = group.title.replace(/^Department of\s+/i, '').replace(/\s*Master Timetable$/i, '');
-            let sheetName = rawName.substring(0, 31).replace(/[\\/*?:\[\]]/g, '').trim() || `Sheet_1`;
+            let sheetName = rawName.substring(0, 31).replace(/[\\/*?:[\]]/g, '').trim() || `Sheet_1`;
 
             // Create initial worksheet with title and subtitle rows
             const ws = XLSX.utils.aoa_to_sheet([
@@ -525,9 +516,295 @@ const TimetableReports = () => {
 
             XLSX.utils.book_append_sheet(wb, ws, sheetName);
 
-            let fileName = group.title.replace(/[\\/*?:\[\]]/g, '').trim();
+            let fileName = group.title.replace(/[\\/*?:[\]]/g, '').trim();
             XLSX.writeFile(wb, `${fileName}.xlsx`);
         });
+    };
+
+    const handleExportCombinedDesigningExcel = async () => {
+        const tables = document.querySelectorAll('.report-table');
+        if (!tables.length || groupedTimetables.length === 0) {
+            return toast.warning('Select All Departments (Master) or a department first to export Designing Excel.');
+        }
+
+        const confirmResult = await Swal.fire({
+            title: 'Download Designing Excel?',
+            text: `This will download the combined Designing Format workbook (${groupedTimetables.length} sheets). Do you want to proceed?`,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Yes, download',
+            cancelButtonText: 'Cancel'
+        });
+        if (!confirmResult.isConfirmed) return;
+
+        const wb = XLSX.utils.book_new();
+        const usedSheetNames = new Set();
+        const dateStr = new Date().toLocaleDateString('en-GB');
+        const timeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+
+        groupedTimetables.forEach((group, idx) => {
+            const table = tables[idx];
+            if (!table) return;
+
+            let rawName = group.title.replace(/^Department of\s+/i, '').replace(/\s*Master Timetable$/i, '');
+            let baseName = rawName.substring(0, 27).replace(/[\\/*?:[\]]/g, '').trim() || `Dept_${idx + 1}`;
+            let sheetName = baseName;
+            let suffix = 1;
+            while (usedSheetNames.has(sheetName)) {
+                sheetName = `${baseName.substring(0, 25)}_${suffix++}`;
+            }
+            usedSheetNames.add(sheetName);
+
+            const ws = XLSX.utils.aoa_to_sheet([
+                ["AKS University"],
+                [group.title],
+                [`Report Type: ${reportType.toUpperCase()} | Generated on: ${generatedDateStr} | Printed on: ${dateStr}, ${timeStr}`],
+                []
+            ]);
+
+            XLSX.utils.sheet_add_dom(ws, table, { origin: "A5" });
+
+            const legendText = getGroupFacultyLegend(group);
+            let legendRowIdx = null;
+            if (legendText) {
+                const preRange = XLSX.utils.decode_range(ws['!ref']);
+                legendRowIdx = preRange.e.r + 1;
+                XLSX.utils.sheet_add_aoa(ws, [[legendText]], { origin: { r: legendRowIdx, c: 0 } });
+            }
+
+            const range = XLSX.utils.decode_range(ws['!ref']);
+            if (!ws['!merges']) ws['!merges'] = [];
+            ws['!merges'].push(
+                { s: { r: 0, c: 0 }, e: { r: 0, c: range.e.c } },
+                { s: { r: 1, c: 0 }, e: { r: 1, c: range.e.c } },
+                { s: { r: 2, c: 0 }, e: { r: 2, c: range.e.c } }
+            );
+            if (legendRowIdx !== null) {
+                ws['!merges'].push({ s: { r: legendRowIdx, c: 0 }, e: { r: legendRowIdx, c: range.e.c } });
+            }
+
+            for (let R = range.s.r; R <= range.e.r; ++R) {
+                for (let C = range.s.c; C <= range.e.c; ++C) {
+                    const cellAddress = XLSX.utils.encode_cell({ r: R, c: C });
+                    if (!ws[cellAddress]) ws[cellAddress] = { t: 's', v: '' };
+                    const cell = ws[cellAddress];
+                    const val = cell.v ? String(cell.v).trim() : '';
+
+                    if (R === 0) {
+                        cell.s = { font: { name: 'Calibri', sz: 18, bold: true, color: { rgb: "1E3A8A" } }, fill: { fgColor: { rgb: "EFF6FF" } }, alignment: { vertical: 'center', horizontal: 'center' } };
+                    } else if (R === 1) {
+                        cell.s = { font: { name: 'Calibri', sz: 16, bold: true, color: { rgb: "FFFFFF" } }, fill: { fgColor: { rgb: "1E3A8A" } }, alignment: { vertical: 'center', horizontal: 'center' } };
+                    } else if (R === 2) {
+                        cell.s = { font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: "1E3A8A" } }, fill: { fgColor: { rgb: "EFF6FF" } }, alignment: { vertical: 'center', horizontal: 'center' } };
+                    } else if (R === 3) {
+                        cell.s = { fill: { fgColor: { rgb: "FFFFFF" } } };
+                    } else if (R === 4) {
+                        cell.s = {
+                            font: { name: 'Calibri', sz: 13, bold: true, color: { rgb: "FFFFFF" } },
+                            fill: { fgColor: { rgb: "1E3A8A" } },
+                            alignment: { vertical: 'center', horizontal: 'center', wrapText: true },
+                            border: { top: { style: 'medium', color: { rgb: '1E3A8A' } }, bottom: { style: 'medium', color: { rgb: '1E3A8A' } }, left: { style: 'thin', color: { rgb: '1E3A8A' } }, right: { style: 'thin', color: { rgb: '1E3A8A' } } }
+                        };
+                    } else {
+                        let style = {
+                            font: { name: 'Calibri', sz: 12 },
+                            alignment: { vertical: 'center', horizontal: 'center', wrapText: true },
+                            border: { top: { style: 'thin', color: { rgb: 'E5E7EB' } }, bottom: { style: 'thin', color: { rgb: 'E5E7EB' } }, left: { style: 'thin', color: { rgb: 'E5E7EB' } }, right: { style: 'thin', color: { rgb: 'E5E7EB' } } }
+                        };
+                        if (C === 0 || (group.isMasterGrid && C === 1)) {
+                            style.font.bold = true;
+                            style.font.color = { rgb: "1E3A8A" };
+                            style.fill = { fgColor: { rgb: "F8FAFC" } };
+                            if (C === 0 && group.isMasterGrid && val.length > 2 && val !== 'DAY') style.alignment.textRotation = 90;
+                        } else if (val.toUpperCase().includes('LUNCH') || val.toUpperCase() === 'BREAK') {
+                            style.fill = { fgColor: { rgb: "FEF08A" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "92400E" };
+                        } else if ((val.includes('[') && val.includes(']')) || val.toUpperCase().includes('LAB')) {
+                            style.fill = { fgColor: { rgb: "DCFCE7" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "146C43" };
+                        } else if (val !== '' && val !== '-' && val !== 'DAY' && val !== 'CLASS') {
+                            style.fill = { fgColor: { rgb: "F0FDF4" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "1E293B" };
+                        }
+                        if (legendRowIdx !== null && R === legendRowIdx) {
+                            style = {
+                                font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: "0F172A" } },
+                                fill: { fgColor: { rgb: "F8FAFC" } },
+                                alignment: { vertical: 'center', horizontal: 'left', wrapText: true },
+                                border: { top: { style: 'thin', color: { rgb: 'CBD5E1' } }, bottom: { style: 'thin', color: { rgb: 'CBD5E1' } }, left: { style: 'thin', color: { rgb: 'CBD5E1' } }, right: { style: 'thin', color: { rgb: 'CBD5E1' } } }
+                            };
+                        }
+                        cell.s = style;
+                    }
+                }
+            }
+
+            ws['!rows'] = [{ hpt: 38 }, { hpt: 26 }, { hpt: 10 }, { hpt: 28 }];
+            for (let r = 4; r <= range.e.r; r++) ws['!rows'].push({ hpt: 45 });
+            ws['!cols'] = [{ wch: 16 }];
+            if (group.isMasterGrid) ws['!cols'].push({ wch: 28 });
+            for (let i = 0; i < schema.slots.length; i++) ws['!cols'].push({ wch: 24 });
+
+            XLSX.utils.book_append_sheet(wb, ws, sheetName);
+        });
+
+        XLSX.writeFile(wb, `All_Departments_Designing_Timetable.xlsx`);
+    };
+
+    const handleExportAllDataExcel = async () => {
+        if (!selectedSession) {
+            return toast.warning('Please select an Academic Session first.');
+        }
+        const confirmResult = await Swal.fire({
+            title: 'Download All Dept Raw Data?',
+            text: 'This will download the 22-column ERP Timetable Allotment Excel sheet for all departments. Do you want to proceed?',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Yes, download',
+            cancelButtonText: 'Cancel'
+        });
+        if (!confirmResult.isConfirmed) return;
+
+        setExportingRawExcel(true);
+        try {
+            const res = await api.get(`/timetable/export-all-data?session_id=${selectedSession}`);
+            if (!res.data?.success) {
+                toast.error('Failed to fetch all-department timetable data.');
+                return;
+            }
+            const rows = res.data.data || [];
+            if (rows.length === 0) {
+                toast.warning('No active timetable entries found for this session.');
+                return;
+            }
+
+            const sessionLabel = res.data.sessionLabel || '';
+            const headers = [
+                'SN', 'Department', 'Short name', 'Course', 'Duration', 'Batch', 'Batch Student',
+                'Subject Code', 'Subject Name', 'LTP Type', 'L-T-P',
+                'Employee Code', 'Employee Name', 'Adjusted Teacher',
+                'Class Type', 'Duration From', 'Duration To', 'Day', 'Time',
+                'ClassRoom', 'Class Status', 'Class Mode'
+            ];
+
+            const bannerRow = Array(headers.length).fill('');
+            bannerRow[0] = `Session : ${sessionLabel}`;
+            bannerRow[6] = 'TIME TABLE ALLOTMENT';
+
+            const aoa = [bannerRow, headers];
+            rows.forEach(r => {
+                aoa.push([
+                    r.sn,
+                    r.department,
+                    r.department_short_name,
+                    r.course,
+                    r.duration,
+                    r.batch,
+                    r.batch_student,
+                    r.subject_code,
+                    r.subject_name,
+                    r.ltp_type,
+                    r.ltp,
+                    r.employee_code,
+                    r.employee_name,
+                    r.adjusted_teacher,
+                    r.class_type,
+                    r.duration_from,
+                    r.duration_to,
+                    r.day,
+                    r.time,
+                    r.classroom,
+                    r.class_status,
+                    r.class_mode
+                ]);
+            });
+
+            const wb = XLSX.utils.book_new();
+            const ws = XLSX.utils.aoa_to_sheet(aoa);
+            ws['!merges'] = [
+                { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
+                { s: { r: 0, c: 6 }, e: { r: 0, c: headers.length - 1 } }
+            ];
+
+            const range = XLSX.utils.decode_range(ws['!ref']);
+            for (let R = range.s.r; R <= range.e.r; ++R) {
+                for (let C = range.s.c; C <= range.e.c; ++C) {
+                    const addr = XLSX.utils.encode_cell({ r: R, c: C });
+                    if (!ws[addr]) ws[addr] = { t: 's', v: '' };
+                    if (R === 0) {
+                        ws[addr].s = {
+                            font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: '1E3A8A' } },
+                            fill: { fgColor: { rgb: 'EFF6FF' } },
+                            alignment: { vertical: 'center', horizontal: C < 6 ? 'left' : 'center' }
+                        };
+                    } else if (R === 1) {
+                        ws[addr].s = {
+                            font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: 'FFFFFF' } },
+                            fill: { fgColor: { rgb: '1E3A8A' } },
+                            alignment: { vertical: 'center', horizontal: 'center', wrapText: true },
+                            border: {
+                                top: { style: 'thin', color: { rgb: '1E3A8A' } },
+                                bottom: { style: 'medium', color: { rgb: '1E3A8A' } },
+                                left: { style: 'thin', color: { rgb: 'FFFFFF' } },
+                                right: { style: 'thin', color: { rgb: 'FFFFFF' } }
+                            }
+                        };
+                    } else {
+                        ws[addr].s = {
+                            font: { name: 'Calibri', sz: 10, color: { rgb: '0F172A' } },
+                            fill: { fgColor: { rgb: R % 2 === 0 ? 'FFFFFF' : 'F8FAFC' } },
+                            alignment: {
+                                vertical: 'center',
+                                horizontal: (C === 0 || C === 2 || C === 6 || C === 10 || C === 15 || C === 16 || C === 20 || C === 21) ? 'center' : 'left'
+                            },
+                            border: {
+                                top: { style: 'thin', color: { rgb: 'E2E8F0' } },
+                                bottom: { style: 'thin', color: { rgb: 'E2E8F0' } },
+                                left: { style: 'thin', color: { rgb: 'E2E8F0' } },
+                                right: { style: 'thin', color: { rgb: 'E2E8F0' } }
+                            }
+                        };
+                    }
+                }
+            }
+
+            ws['!cols'] = [
+                { wch: 6 },  // SN
+                { wch: 34 }, // Department
+                { wch: 22 }, // Department Short name
+                { wch: 22 }, // Course
+                { wch: 13 }, // Duration
+                { wch: 24 }, // Batch
+                { wch: 14 }, // Batch Student
+                { wch: 15 }, // Subject Code
+                { wch: 36 }, // Subject Name
+                { wch: 12 }, // LTP Type
+                { wch: 10 }, // L-T-P
+                { wch: 15 }, // Employee Code
+                { wch: 26 }, // Employee Name
+                { wch: 16 }, // Adjusted Teacher
+                { wch: 13 }, // Class Type
+                { wch: 14 }, // Duration From
+                { wch: 14 }, // Duration To
+                { wch: 12 }, // Day
+                { wch: 22 }, // Time
+                { wch: 20 }, // ClassRoom
+                { wch: 13 }, // Class Status
+                { wch: 12 }  // Class Mode
+            ];
+            ws['!rows'] = [{ hpt: 24 }, { hpt: 26 }];
+
+            XLSX.utils.book_append_sheet(wb, ws, 'TimeTable_Allotment');
+            XLSX.writeFile(wb, `TimeTable_All_Departments_Data_${(sessionLabel || 'Session').replace(/[\\/*?:[\]\s]+/g, '_')}.xlsx`);
+            toast.success(`Exported ${rows.length} timetable allotment rows!`);
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Failed to export all-department Excel sheet.');
+        } finally {
+            setExportingRawExcel(false);
+        }
     };
 
     const groupedTimetables = useMemo(() => {
@@ -598,7 +875,8 @@ const TimetableReports = () => {
                             allSectionIds: groupSecs.map(s => s.id),
                             name: getShortMergedName(groupSecs),
                             isMerged: true,
-                            room_number: [...new Set(groupSecs.map(s => s.room_number || '-'))].join(' / '),
+                            room_number: [...new Set(groupSecs.map(s => formatHomeRoomName(s)))].join(' / '),
+                            home_room_names: groupSecs.map(s => formatRoomName(s)).filter(Boolean),
                             strength: groupSecs.reduce((sum, s) => sum + (s.student_strength || 0), 0),
                             capacity: Array.from(new Map(groupSecs.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || 0
                         });
@@ -609,7 +887,8 @@ const TimetableReports = () => {
                         allSectionIds: [sec.id],
                         name: getSectionDisplayName(sec),
                         isMerged: false,
-                        room_number: sec.room_number || '-',
+                        room_number: formatHomeRoomName(sec),
+                        home_room_names: [formatRoomName(sec)].filter(Boolean),
                         strength: sec.student_strength || 0,
                         capacity: sec.capacity || 0
                     });
@@ -680,7 +959,8 @@ const TimetableReports = () => {
                                 allSectionIds: groupSecs.map(s => s.id),
                                 name: getShortMergedName(groupSecs),
                                 isMerged: true,
-                                room_number: [...new Set(groupSecs.map(s => s.room_number || '-'))].join(' / '),
+                                room_number: [...new Set(groupSecs.map(s => formatHomeRoomName(s)))].join(' / '),
+                                home_room_names: groupSecs.map(s => formatRoomName(s)).filter(Boolean),
                                 strength: groupSecs.reduce((sum, s) => sum + (s.student_strength || 0), 0),
                                 capacity: Array.from(new Map(groupSecs.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || 0
                             });
@@ -691,7 +971,8 @@ const TimetableReports = () => {
                             allSectionIds: [sec.id],
                             name: getSectionDisplayName(sec),
                             isMerged: false,
-                            room_number: sec.room_number || '-',
+                            room_number: formatHomeRoomName(sec),
+                            home_room_names: [formatRoomName(sec)].filter(Boolean),
                             strength: sec.student_strength || 0,
                             capacity: sec.capacity || 0
                         });
@@ -886,9 +1167,64 @@ const TimetableReports = () => {
                             <button className="btn btn-outline-danger flex-grow-1 flex-sm-grow-0" onClick={handleDownloadPDF} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
                                 <i className="bi bi-file-pdf me-1"></i> PDF
                             </button>
-                            <button className="btn btn-outline-success flex-grow-1 flex-sm-grow-0" onClick={handleExportExcel} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
-                                <i className="bi bi-file-excel me-1"></i> Excel
-                            </button>
+                            <div className="position-relative flex-grow-1 flex-sm-grow-0" ref={excelMenuRef}>
+                                <button
+                                    type="button"
+                                    className="btn btn-success w-100 d-flex align-items-center justify-content-center gap-1"
+                                    onClick={() => setShowExcelMenu(prev => !prev)}
+                                    disabled={!selectedSession || exportingRawExcel}
+                                >
+                                    {exportingRawExcel ? (
+                                        <span className="spinner-border spinner-border-sm me-1"></span>
+                                    ) : (
+                                        <i className="bi bi-file-excel me-1"></i>
+                                    )}
+                                    <span>Excel</span>
+                                    <i className="bi bi-chevron-down ms-1" style={{ fontSize: '0.75rem' }}></i>
+                                </button>
+                                {showExcelMenu && (
+                                    <div
+                                        className="dropdown-menu show shadow-lg border-0 p-2"
+                                        style={{ position: 'absolute', right: 0, top: '105%', minWidth: '280px', zIndex: 1050 }}
+                                    >
+                                        <button
+                                            type="button"
+                                            className="dropdown-item rounded py-2 d-flex align-items-start gap-2"
+                                            disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}
+                                            onClick={() => {
+                                                setShowExcelMenu(false);
+                                                if (groupedTimetables.length > 1) {
+                                                    handleExportCombinedDesigningExcel();
+                                                } else {
+                                                    handleExportExcel();
+                                                }
+                                            }}
+                                        >
+                                            <i className="bi bi-grid-3x3-gap-fill text-success mt-1"></i>
+                                            <div>
+                                                <div className="fw-semibold text-dark">All Dept Designing Format</div>
+                                                <div className="small text-muted">Styled Master Timetable Grid (.xlsx)</div>
+                                            </div>
+                                        </button>
+                                        <div className="dropdown-divider my-1"></div>
+                                        <button
+                                            type="button"
+                                            className="dropdown-item rounded py-2 d-flex align-items-start gap-2"
+                                            disabled={!selectedSession || exportingRawExcel}
+                                            onClick={() => {
+                                                setShowExcelMenu(false);
+                                                handleExportAllDataExcel();
+                                            }}
+                                        >
+                                            <i className="bi bi-table text-primary mt-1"></i>
+                                            <div>
+                                                <div className="fw-semibold text-dark">All Dept Raw Data (Allotment)</div>
+                                                <div className="small text-muted">Full 22-column ERP data across all depts</div>
+                                            </div>
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1039,22 +1375,23 @@ const TimetableReports = () => {
                                                                                     if (!isLib && !isRem && Number(e.is_online) === 1) tags.push('ONLINE');
                                                                                     if (!isLib && !isRem && isNptelSubject(e)) tags.push('MOOC');
                                                                                     const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
-                                                                                    const roomStr = isLib ? '' : (e.room_number && (isLab || e.room_number !== cls.room_number)) ? `[${e.room_number}]` : (e.room_number ? `[${e.room_number}]` : '');
-                                                                                    
-                                                                                    const shouldShowSecondRow = reportType !== 'teacher' || (!isLib && !isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) && roomStr);
-                                                                                    const secondRowText = reportType === 'teacher' 
-                                                                                        ? roomStr 
-                                                                                        : (isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : (e.teacher_short_name || 'N/A') + (roomStr ? ` ${roomStr}` : ''));
+                                                                                    const formattedRoom = isLib ? null : formatRoomName(e);
+                                                                                    const isSL = isSelfLearningEntry(e);
+                                                                                    const teacherPart = reportType === 'teacher'
+                                                                                        ? ''
+                                                                                        : (isRem ? 'Class Teacher' : (isSL || isLib) ? '' : (e.teacher_short_name || 'N/A'));
+                                                                                    const shouldShowSecondRow = Boolean(teacherPart || formattedRoom);
 
                                                                                     return (
-                                                                                        <div key={idx} className={`p-0 px-1 ${idx < cellEntries.length - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`} style={{ minHeight: '32px', overflow: 'hidden' }}>
-                                                                                            <div className="fw-bold text-truncate d-block" style={{ color: colorStyle.text, fontSize: '13px', maxWidth: '100%' }} title={baseName}>
-                                                                                                {labDisplayName}
-                                                                                                {tags.length > 0 && <span className="text-primary ms-1">{tagStr}</span>}
+                                                                                        <div key={idx} className={`p-0 px-1 ${idx < cellEntries.length - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`} style={{ minHeight: '32px' }}>
+                                                                                            <div className="fw-bold d-flex flex-wrap justify-content-center align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
+                                                                                                <span>{labDisplayName}</span>
+                                                                                                {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
                                                                                             </div>
                                                                                             {shouldShowSecondRow && (
-                                                                                                <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '12px', maxWidth: '100%' }} title={secondRowText}>
-                                                                                                    {secondRowText}
+                                                                                                <div className="text-dark fw-bold d-flex flex-wrap justify-content-center align-items-center gap-1" style={{ fontSize: '11.5px', lineHeight: '1.2' }}>
+                                                                                                    {teacherPart && <span>{teacherPart}</span>}
+                                                                                                    {formattedRoom && <span>{renderRoomBadge(formattedRoom)}</span>}
                                                                                                 </div>
                                                                                             )}
                                                                                         </div>
@@ -1112,34 +1449,37 @@ const TimetableReports = () => {
                                                                         const isShared = entries.length === cls.allSectionIds.length;
                                                                         const rooms = [...new Set(entries.map(e => formatRoomName(e)).filter(Boolean))];
 
-                                                                        const homeRooms = cls.room_number ? cls.room_number.split(' / ') : [];
+                                                                        const homeRooms = cls.home_room_names || (cls.room_number ? cls.room_number.split(' / ') : []);
                                                                         const isHomeRoom = rooms.length > 0 && rooms.every(r => homeRooms.includes(r));
-                                                                        const shouldShowRoom = !isShared || !isHomeRoom;
+                                                                        const shouldShowRoom = !isShared || !isHomeRoom || rooms.some(r => r.includes(' - '));
 
                                                                         const tags = [];
                                                                         if (!isLib && !isRem && Number(e0.is_online) === 1) tags.push('ONLINE');
                                                                         if (!isLib && !isRem && isNptelSubject(e0)) tags.push('MOOC');
                                                                         const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
 
-                                                                        const roomStr = isLib ? '' : (rooms.length > 0 && shouldShowRoom 
-                                                                            ? (isShared ? `[${rooms.join(', ')}]` : `[${rooms.join('] [')}]`) 
-                                                                            : (rooms.length > 0 ? `[${rooms[0]}]` : ''));
-
-                                                                        const shouldShowSecondRow = reportType !== 'teacher' || (!isLib && !isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) && roomStr);
-                                                                        const secondRowText = reportType === 'teacher' 
-                                                                            ? roomStr 
-                                                                            : (isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : (e0.teacher_short_name || 'N/A') + (roomStr ? ` ${roomStr}` : ''));
+                                                                        const isSL0 = isSelfLearningEntry(e0);
+                                                                        const displayRooms = isLib ? [] : (rooms.length > 0 && shouldShowRoom ? rooms : (rooms.length > 0 ? [rooms[0]] : []));
+                                                                        const teacherPart0 = reportType === 'teacher'
+                                                                            ? ''
+                                                                            : (isRem ? 'Class Teacher' : (isSL0 || isLib) ? '' : (e0.teacher_short_name || 'N/A'));
+                                                                        const shouldShowSecondRow = Boolean(teacherPart0 || displayRooms.length > 0);
 
                                                                         return (
                                                                             <div key={cardIdx} className={`p-0 px-1 ${cardIdx < subjectMap.size - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
-                                                                                style={{ minHeight: '32px', overflow: 'hidden' }}>
-                                                                                <div className="fw-bold text-truncate d-block" style={{ color: colorStyle.text, fontSize: '13px', maxWidth: '100%' }} title={baseName0}>
-                                                                                    {displayName}
-                                                                                    {tags.length > 0 && <span className="text-primary ms-1">{tagStr}</span>}
+                                                                                style={{ minHeight: '32px' }}>
+                                                                                <div className="fw-bold d-flex flex-wrap justify-content-center align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName0}>
+                                                                                    <span>{displayName}</span>
+                                                                                    {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
                                                                                 </div>
                                                                                 {shouldShowSecondRow && (
-                                                                                    <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '12px', maxWidth: '100%' }} title={secondRowText}>
-                                                                                        {secondRowText}
+                                                                                    <div className="text-dark fw-bold d-flex flex-wrap justify-content-center align-items-center gap-1" style={{ fontSize: '11.5px', lineHeight: '1.2' }}>
+                                                                                        {teacherPart0 && <span>{teacherPart0}</span>}
+                                                                                        {displayRooms.length > 0 && (
+                                                                                            <span>
+                                                                                                {displayRooms.map((r, ri) => <React.Fragment key={ri}>{ri > 0 ? ' ' : ''}{renderRoomBadge(r)}</React.Fragment>)}
+                                                                                            </span>
+                                                                                        )}
                                                                                     </div>
                                                                                 )}
                                                                             </div>
@@ -1157,7 +1497,7 @@ const TimetableReports = () => {
                                                                         </td>
                                                                     );
                                                                 })}
-                                                                <td className="bg-light text-center fw-bold align-middle text-muted">{cls.room_number}</td>
+                                                                <td className="bg-light text-center fw-bold align-middle text-muted">{renderHomeRoomLabel(cls.room_number)}</td>
                                                                 <td className="bg-light text-center align-middle">
                                                                     <span className={cls.strength > cls.capacity && cls.capacity > 0 ? 'text-danger fw-bold' : ''}>{cls.strength}</span> / {cls.capacity || '-'}
                                                                 </td>

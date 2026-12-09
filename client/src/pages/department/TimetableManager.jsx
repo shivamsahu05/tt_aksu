@@ -1,31 +1,19 @@
 import React, { useState, useEffect } from 'react';
-
-
-const renderRoomBadge = (rStr) => {
-    if (!rStr) return null;
-    if (rStr.includes(' - ')) {
-        const parts = rStr.split(' - ');
-        const room = parts[0];
-        const block = parts[1];
-        return (
-            <span className="d-inline-flex align-items-center">
-                [{room}]
-                <span className="badge bg-warning text-dark border border-warning ms-1 px-1 py-0 shadow-sm" style={{ fontSize: '0.65rem', lineHeight: '1.2' }}>{block}</span>
-            </span>
-        );
-    }
-    return <span>[{rStr}]</span>;
-};
-
-const formatRoomName = (entry) => {
-    if (!entry || !entry.room_number) return null;
-    if (entry.room_building_id && entry.class_building_id && entry.room_building_id !== entry.class_building_id) {
-        return `${entry.room_number} - ${entry.room_building_name || 'Other Block'}`;
-    }
-    return entry.room_number;
-};
-
-
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+import api from '../../utils/api';
+import { toast } from 'react-toastify';
+import PageHeader from '../../components/common/PageHeader';
+import Swal from 'sweetalert2';
+import TimetableGrid from '../../components/timetable/TimetableGrid';
+import TeacherConstraintsModal from '../../components/timetable/TeacherConstraintsModal';
+import UnassignedWorkloadsModal from '../../components/timetable/UnassignedWorkloadsModal';
+import ManualEditModal from '../../components/timetable/ManualEditModal';
+import TimetableHistoryModal from '../../components/timetable/TimetableHistoryModal';
+import HiddenSlotsModal from '../../components/timetable/HiddenSlotsModal';
+import GapAnalysisModal from '../../components/timetable/GapAnalysisModal';
+import * as XLSX from 'xlsx';
+import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
 
 const isSelfLearningEntry = (e) => {
     if (!e) return false;
@@ -50,21 +38,6 @@ const isLibraryEntry = (e) => {
     // Do NOT match real academic subjects like 'Library and information services' (LIS)
     return code === 'LIB' || name === 'library period' || name === 'library';
 };
-
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../../context/AuthContext';
-import api from '../../utils/api';
-import { toast } from 'react-toastify';
-import PageHeader from '../../components/common/PageHeader';
-import Swal from 'sweetalert2';
-import TimetableGrid from '../../components/timetable/TimetableGrid';
-import TeacherConstraintsModal from '../../components/timetable/TeacherConstraintsModal';
-import UnassignedWorkloadsModal from '../../components/timetable/UnassignedWorkloadsModal';
-import ManualEditModal from '../../components/timetable/ManualEditModal';
-import TimetableHistoryModal from '../../components/timetable/TimetableHistoryModal';
-import HiddenSlotsModal from '../../components/timetable/HiddenSlotsModal';
-import GapAnalysisModal from '../../components/timetable/GapAnalysisModal';
-import * as XLSX from 'xlsx';
 
 const getSubjectColor = (subjectStr) => {
     if (!subjectStr) return { bg: 'var(--bs-primary-bg-subtle)', border: 'var(--bs-primary-border-subtle)', text: 'var(--bs-primary-text-emphasis)' };
@@ -113,7 +86,7 @@ const getShortSubjectName = (name) => {
 const TimetableManager = () => {
     const navigate = useNavigate();
     const { user } = useAuth();
-    const isDeptAdmin = user?.role === 'DEPARTMENT_ADMIN';
+    const isDeptAdmin = ['DEPARTMENT_ADMIN', 'FACULTY'].includes(user?.role);
 
     const [sessions, setSessions] = useState([]);
     const [departments, setDepartments] = useState([]);
@@ -128,7 +101,13 @@ const TimetableManager = () => {
     const [schema, setSchema] = useState({ days: [], slots: [] });
 
     const [selectedSession, setSelectedSession] = useState('');
-    const [selectedDepartment, setSelectedDepartment] = useState(isDeptAdmin ? user.department_id : '');
+    const [selectedDepartment, setSelectedDepartment] = useState(isDeptAdmin ? (user?.department_id || '') : '');
+
+    useEffect(() => {
+        if (isDeptAdmin && user?.department_id && !selectedDepartment) {
+            setSelectedDepartment(user.department_id);
+        }
+    }, [isDeptAdmin, user?.department_id, selectedDepartment]);
     const [selectedClass, setSelectedClass] = useState('');
     const [selectedSection, setSelectedSection] = useState('');
     const [sectionInfo, setSectionInfo] = useState(null);
@@ -368,11 +347,11 @@ const TimetableManager = () => {
 
                         <div style="display:flex; gap: 12px;">
                             ${phases.map((p, i) => `
-                                <div id="phase-step-${i}" style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:12px 8px; border-radius:10px; background:${i===0?p.bg:'#f8fafc'}; border:1px solid ${i===0?p.color+'40':'#e2e8f0'}; transition:all 0.4s ease;">
-                                    <div style="font-size:1.5rem; margin-bottom:6px; color:${i===0?p.color:'#cbd5e1'}; transition:color 0.4s ease;">
+                                <div id="phase-step-${i}" style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:12px 8px; border-radius:10px; background:${i === 0 ? p.bg : '#f8fafc'}; border:1px solid ${i === 0 ? p.color + '40' : '#e2e8f0'}; transition:all 0.4s ease;">
+                                    <div style="font-size:1.5rem; margin-bottom:6px; color:${i === 0 ? p.color : '#cbd5e1'}; transition:color 0.4s ease;">
                                         ${p.icon}
                                     </div>
-                                    <div style="font-size:0.75rem; font-weight:700; color:${i===0?p.color:'#94a3b8'}; transition:color 0.4s ease;">PHASE ${p.phase}</div>
+                                    <div style="font-size:0.75rem; font-weight:700; color:${i === 0 ? p.color : '#94a3b8'}; transition:color 0.4s ease;">PHASE ${p.phase}</div>
                                 </div>
                             `).join('')}
                         </div>
@@ -497,10 +476,10 @@ const TimetableManager = () => {
                     target_id: target_id,
                     overwrite: true
                 });
-                
+
                 // Ensure Phase 2 takes exactly 10 seconds visually, even if API finishes early
                 const waitPromise = new Promise(resolve => setTimeout(resolve, 10000));
-                
+
                 const [res] = await Promise.all([generatePromise, waitPromise]);
 
                 // Complete the bar animation before closing
@@ -615,7 +594,9 @@ const TimetableManager = () => {
                             </button>
                         )}
                         <button className="btn btn-secondary flex-grow-1 flex-md-grow-0" onClick={() => {
-                            let url = '/admin/timetable/reports';
+                            let url = user?.role === 'FACULTY'
+                                ? '/faculty/timetable/reports'
+                                : (isDeptAdmin ? '/department/timetable/reports' : '/admin/timetable/reports');
                             const params = new URLSearchParams();
                             if (selectedSession) params.append('session_id', selectedSession);
                             if (selectedDepartment) params.append('department_id', selectedDepartment);
@@ -713,7 +694,7 @@ const TimetableManager = () => {
                     const displaySectionsGlobal = selectedClass
                         ? departmentSections.filter(s => s.class_id?.toString() === selectedClass?.toString())
                         : departmentSections;
-                    
+
                     const sectionsByDept = {};
                     displaySectionsGlobal.forEach(s => {
                         const dId = s.department_id || 'Unknown';
@@ -755,109 +736,119 @@ const TimetableManager = () => {
                                 const departmentSections = dept.sections;
                                 const deptTimetableIds = new Set(departmentSections.map(s => s.id));
                                 const departmentTimetable = globalDepartmentTimetable.filter(t => deptTimetableIds.has(t.section_id));
-                                
+                                const deptMeta = departments.find(d => d.id?.toString() === dept.id?.toString());
+                                const isTtDisabled = deptMeta && Number(deptMeta.timetable_enabled) === 0;
+
                                 return (
                                     <div key={dept.id}>
-                                    <div style={{
-                                        background: 'var(--app-surface)',
-                                        border: '1px solid var(--app-border)',
-                                        borderRadius: 'var(--radius-lg)',
-                                        boxShadow: 'var(--shadow-sm)',
-                                        padding: '0',
-                                        overflow: 'hidden'
-                                    }}>
-                                        <div style={{ padding: '24px 24px 0 24px' }}>
-                                            <h4 className="fw-bold text-primary mb-3">{dept.name}</h4>
-                                            <h5 className="fw-bold mb-4">
-                                                <i className="bi bi-grid-3x3 me-2 text-primary"></i>
-                                                Department Master Timetable Overview
-                            {generationInfo && !viewingHistoryBatch && (
-                                <span className="ms-3 text-muted d-inline-block" style={{ fontSize: '0.75rem', fontWeight: 'normal' }}>
-                                    (Current: {new Date(generationInfo.current).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase()}
-                                    {generationInfo.previous && ` | Previous: ${new Date(generationInfo.previous).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase()}`})
-                                </span>
-                            )}
-                        </h5>
+                                        <div style={{
+                                            background: 'var(--app-surface)',
+                                            border: '1px solid var(--app-border)',
+                                            borderRadius: 'var(--radius-lg)',
+                                            boxShadow: 'var(--shadow-sm)',
+                                            padding: '0',
+                                            overflow: 'hidden'
+                                        }}>
+                                            <div style={{ padding: '24px 24px 0 24px' }}>
+                                                <h4 className="fw-bold text-primary mb-3">{dept.name}</h4>
+                                                {isTtDisabled && (
+                                                    <div className="alert alert-danger d-flex align-items-center gap-2 py-2 mb-3">
+                                                        <i className="bi bi-power fs-5"></i>
+                                                        <div>
+                                                            <strong>Timetable Turned OFF:</strong> Super Admin has temporarily turned off the timetable for this department. Contact Super Admin to turn it back ON.
+                                                        </div>
+                                                    </div>
+                                                )}
+                                                <h5 className="fw-bold mb-4">
+                                                    <i className="bi bi-grid-3x3 me-2 text-primary"></i>
+                                                    Department Master Timetable Overview
+                                                        { generationInfo?.current && !viewingHistoryBatch && (
+                                                            <span className="ms-3 text-muted d-inline-block" style={{ fontSize: '0.75rem', fontWeight: 'normal' }}>
+                                                                (Current: {new Date(generationInfo.current).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase()}
+                                                                {generationInfo.previous && ` | Previous: ${new Date(generationInfo.previous).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase()}`})
+                                                            </span>
+                                                        )}
+                                                </h5>
 
-                        {viewingHistoryBatch && (
-                            <div className="alert alert-warning py-2 mb-4 d-flex align-items-center justify-content-between">
-                                <div>
-                                    <i className="bi bi-clock-history me-2"></i>
-                                    <strong>Viewing Historical Timetable</strong> (Read-Only)
-                                </div>
-                                <div>
-                                    <button
-                                        className="btn btn-sm btn-outline-success me-2"
-                                        onClick={() => {
-                                            const table = document.getElementById('timetable-master-grid');
-                                            if (table) {
-                                                const wb = XLSX.utils.table_to_book(table, { sheet: "Timetable" });
-                                                XLSX.writeFile(wb, `Timetable_History_${new Date().getTime()}.xlsx`);
-                                            }
-                                        }}
-                                    >
-                                        <i className="bi bi-file-earmark-excel-fill me-1"></i> Excel
-                                    </button>
-                                    <button
-                                        className="btn btn-sm btn-outline-dark me-2"
-                                        onClick={() => window.print()}
-                                    >
-                                        <i className="bi bi-printer-fill me-1"></i> Print / Save PDF
-                                    </button>
-                                    <button
-                                        className="btn btn-sm btn-warning fw-bold"
-                                        onClick={() => setViewingHistoryBatch(null)}
-                                    >
-                                        Back to Current Active
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-                    </div>
+                                                {viewingHistoryBatch && (
+                                                    <div className="alert alert-warning py-2 mb-4 d-flex align-items-center justify-content-between">
+                                                        <div>
+                                                            <i className="bi bi-clock-history me-2"></i>
+                                                            <strong>Viewing Historical Timetable</strong> (Read-Only)
+                                                        </div>
+                                                        <div>
+                                                            <button
+                                                                className="btn btn-sm btn-outline-success me-2"
+                                                                onClick={() => {
+                                                                    const table = document.getElementById('timetable-master-grid');
+                                                                    if (table) {
+                                                                        const wb = XLSX.utils.table_to_book(table, { sheet: "Timetable" });
+                                                                        XLSX.writeFile(wb, `Timetable_History_${new Date().getTime()}.xlsx`);
+                                                                    }
+                                                                }}
+                                                            >
+                                                                <i className="bi bi-file-earmark-excel-fill me-1"></i> Excel
+                                                            </button>
+                                                            <button
+                                                                className="btn btn-sm btn-outline-dark me-2"
+                                                                onClick={() => window.print()}
+                                                            >
+                                                                <i className="bi bi-printer-fill me-1"></i> Print / Save PDF
+                                                            </button>
+                                                            <button
+                                                                className="btn btn-sm btn-warning fw-bold"
+                                                                onClick={() => setViewingHistoryBatch(null)}
+                                                            >
+                                                                Back to Current Active
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
 
-                        {(() => {
-                            const displaySections = departmentSections;
+                                            {(() => {
+                                                const displaySections = departmentSections;
 
-                            // --- B1/B2/B3 display name helper ---
-                            const classIdToSections = {};
-                            departmentSections.forEach(s => {
-                                if (!classIdToSections[s.class_id]) classIdToSections[s.class_id] = [];
-                                classIdToSections[s.class_id].push(s.id);
-                            });
-                            const getSectionDisplayName = (sec) => {
-                                const termPrefix = sec.semester ? (sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester) : 'Not Set';
-                                const siblings = classIdToSections[sec.class_id] || [];
-                                if (siblings.length <= 1) return `${termPrefix} ${sec.program_name}`;
-                                const sortedSiblings = [...siblings].sort((a, b) => a - b);
-                                const idx = sortedSiblings.indexOf(sec.id);
-                                return `${termPrefix} ${sec.program_name} B${idx + 1}`;
-                            };
+                                                // --- B1/B2/B3 display name helper ---
+                                                const classIdToSections = {};
+                                                departmentSections.forEach(s => {
+                                                    if (!classIdToSections[s.class_id]) classIdToSections[s.class_id] = [];
+                                                    classIdToSections[s.class_id].push(s.id);
+                                                });
+                                                const getSectionDisplayName = (sec) => {
+                                                    const termPrefix = sec.semester ? (sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester) : 'Not Set';
+                                                    const siblings = classIdToSections[sec.class_id] || [];
+                                                    if (siblings.length <= 1) return `${termPrefix} ${sec.program_name}`;
+                                                    const sortedSiblings = [...siblings].sort((a, b) => a - b);
+                                                    const idx = sortedSiblings.indexOf(sec.id);
+                                                    return `${termPrefix} ${sec.program_name} B${idx + 1}`;
+                                                };
 
-                            // --- Build rows: single or merged ---
-                            const processedGroupIds = new Set();
-                            const rows = [];
-                            displaySections.forEach(sec => {
-                                if (sec.merge_group_id) {
-                                    if (!processedGroupIds.has(sec.merge_group_id)) {
-                                        processedGroupIds.add(sec.merge_group_id);
-                                        const groupSections = displaySections.filter(s => s.merge_group_id === sec.merge_group_id);
-                                        rows.push({ type: 'merged', groupId: sec.merge_group_id, sections: groupSections });
-                                    }
-                                } else {
-                                    rows.push({ type: 'single', sections: [sec] });
-                                }
-                            });
+                                                // --- Build rows: single or merged ---
+                                                const processedGroupIds = new Set();
+                                                const rows = [];
+                                                displaySections.forEach(sec => {
+                                                    if (sec.merge_group_id) {
+                                                        if (!processedGroupIds.has(sec.merge_group_id)) {
+                                                            processedGroupIds.add(sec.merge_group_id);
+                                                            const groupSections = displaySections.filter(s => s.merge_group_id === sec.merge_group_id);
+                                                            rows.push({ type: 'merged', groupId: sec.merge_group_id, sections: groupSections });
+                                                        }
+                                                    } else {
+                                                        rows.push({ type: 'single', sections: [sec] });
+                                                    }
+                                                });
 
-                            if (rows.length === 0) return (
-                                <div className="text-center py-5 text-muted">
-                                    <i className="bi bi-inbox fs-1 d-block mb-3"></i>
-                                    No classes or timetable data found for this selection.
-                                </div>
-                            );
+                                                if (rows.length === 0) return (
+                                                    <div className="text-center py-5 text-muted">
+                                                        <i className="bi bi-inbox fs-1 d-block mb-3"></i>
+                                                        No classes or timetable data found for this selection.
+                                                    </div>
+                                                );
 
-                            return (
-                                <div className="table-responsive report-scroll-container" style={{ width: '100%', overflowX: 'auto', overflowY: 'auto' }}>
-                                    <style>{`
+                                                return (
+                                                    <div className="table-responsive report-scroll-container" style={{ width: '100%', overflowX: 'auto', overflowY: 'auto' }}>
+                                                        <style>{`
                                         .report-scroll-container { max-height: 720px; }
                                         .report-table th, .report-table td { padding: 4px !important; }
                                         @media (max-width: 768px) {
@@ -865,331 +856,339 @@ const TimetableManager = () => {
                                             .report-table th, .report-table td { position: static !important; }
                                         }
                                     `}</style>
-                                    <table id="timetable-master-grid" className="table table-bordered text-center align-middle report-table m-0" style={{ minWidth: '1200px', fontSize: '0.85rem' }}>
-                                        <thead className="table-light" style={{ position: 'sticky', top: 0, zIndex: 2 }}>
-                                            <tr>
-                                                <th className="bg-light" style={{ width: '60px', position: 'sticky', left: 0, zIndex: 3 }}>Day</th>
-                                                <th className="bg-light text-start" style={{ width: '150px' }}>Class</th>
-                                                {schema.slots.map(s => (
-                                                    <th key={s.id} className="bg-light text-nowrap" style={{ minWidth: '100px', whiteSpace: 'nowrap' }}>
-                                                        <div>{s.slot_type === 'break' ? 'BREAK' : `P${s.slot_order}`}</div>
-                                                        <div className="small text-muted fw-normal">{s.start_time.substring(0, 5)}</div>
-                                                    </th>
-                                                ))}
-                                                <th className="bg-light" style={{ width: '100px' }}>Room</th>
-                                                <th className="bg-light" style={{ width: '150px' }}>Strength / Cap</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {schema.days.flatMap((day, dayIdx) => {
-                                                return rows.map((row, rowIdx) => {
-                                                    const isFirstRow = rowIdx === 0;
-                                                    const skipSlotIds = new Set();
-                                                    const isMerged = row.type === 'merged';
-                                                    const primarySec = row.sections[0];
-                                                    const allSectionIds = row.sections.map(s => s.id);
+                                                        <table id="timetable-master-grid" className="table table-bordered text-center align-middle report-table m-0" style={{ minWidth: '1200px', fontSize: '0.85rem' }}>
+                                                            <thead className="table-light" style={{ position: 'sticky', top: 0, zIndex: 2 }}>
+                                                                <tr>
+                                                                    <th className="bg-light" style={{ width: '60px', position: 'sticky', left: 0, zIndex: 3 }}>Day</th>
+                                                                    <th className="bg-light text-start" style={{ width: '150px' }}>Class</th>
+                                                                    {schema.slots.map(s => (
+                                                                        <th key={s.id} className="bg-light text-nowrap" style={{ minWidth: '100px', whiteSpace: 'nowrap' }}>
+                                                                            <div>{s.slot_type === 'break' ? 'BREAK' : `P${s.slot_order}`}</div>
+                                                                            <div className="small text-muted fw-normal">{s.start_time.substring(0, 5)}</div>
+                                                                        </th>
+                                                                    ))}
+                                                                    <th className="bg-light" style={{ width: '100px' }}>Room</th>
+                                                                    <th className="bg-light" style={{ width: '150px' }}>Strength / Cap</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                {schema.days.flatMap((day, dayIdx) => {
+                                                                    return rows.map((row, rowIdx) => {
+                                                                        const isFirstRow = rowIdx === 0;
+                                                                        const skipSlotIds = new Set();
+                                                                        const isMerged = row.type === 'merged';
+                                                                        const primarySec = row.sections[0];
+                                                                        const allSectionIds = row.sections.map(s => s.id);
 
-                                                    // Merged row label
-                                                    const getShortMergedName = (sectionsArray) => {
-                                                        const names = sectionsArray.map(s => getSectionDisplayName(s));
-                                                        const firstParts = names[0].split(' ');
-                                                        let commonPrefixLength = 0;
-                                                        for (let i = 0; i < firstParts.length; i++) {
-                                                            const prefix = firstParts.slice(0, i + 1).join(' ');
-                                                            if (names.every(n => n.startsWith(prefix))) {
-                                                                commonPrefixLength = prefix.length;
-                                                            } else {
-                                                                break;
-                                                            }
-                                                        }
-                                                        if (commonPrefixLength > 0) {
-                                                            const prefix = names[0].substring(0, commonPrefixLength);
-                                                            const suffixes = names.map(n => n.substring(commonPrefixLength).trim());
-                                                            return `${prefix} ${suffixes.join(' & ')}`.trim();
-                                                        }
-                                                        return names.join(' & ');
-                                                    };
+                                                                        // Merged row label
+                                                                        const getShortMergedName = (sectionsArray) => {
+                                                                            const names = sectionsArray.map(s => getSectionDisplayName(s));
+                                                                            const firstParts = names[0].split(' ');
+                                                                            let commonPrefixLength = 0;
+                                                                            for (let i = 0; i < firstParts.length; i++) {
+                                                                                const prefix = firstParts.slice(0, i + 1).join(' ');
+                                                                                if (names.every(n => n.startsWith(prefix))) {
+                                                                                    commonPrefixLength = prefix.length;
+                                                                                } else {
+                                                                                    break;
+                                                                                }
+                                                                            }
+                                                                            if (commonPrefixLength > 0) {
+                                                                                const prefix = names[0].substring(0, commonPrefixLength);
+                                                                                const suffixes = names.map(n => n.substring(commonPrefixLength).trim());
+                                                                                return `${prefix} ${suffixes.join(' & ')}`.trim();
+                                                                            }
+                                                                            return names.join(' & ');
+                                                                        };
 
-                                                    const rowLabel = isMerged
-                                                        ? getShortMergedName(row.sections)
-                                                        : getSectionDisplayName(primarySec);
+                                                                        const rowLabel = isMerged
+                                                                            ? getShortMergedName(row.sections)
+                                                                            : getSectionDisplayName(primarySec);
 
-                                                    const roomLabel = isMerged
-                                                        ? [...new Set(row.sections.map(s => s.room_number || '-'))].join(' / ')
-                                                        : (primarySec.room_number || '-');
+                                                                        const roomLabel = isMerged
+                                                                            ? [...new Set(row.sections.map(s => formatHomeRoomName(s)))].join(' / ')
+                                                                            : formatHomeRoomName(primarySec);
 
-                                                    const strengthLabel = isMerged
-                                                        ? `${row.sections.reduce((sum, s) => sum + (s.student_strength || 0), 0)} / ${Array.from(new Map(row.sections.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || '-'}`
-                                                        : `${primarySec.student_strength || '-'} / ${primarySec.capacity || '-'}`;
+                                                                        const strengthLabel = isMerged
+                                                                            ? `${row.sections.reduce((sum, s) => sum + (s.student_strength || 0), 0)} / ${Array.from(new Map(row.sections.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || '-'}`
+                                                                            : `${primarySec.student_strength || '-'} / ${primarySec.capacity || '-'}`;
 
-                                                    return (
-                                                        <tr key={`${day.id}-${isMerged ? `mg${row.groupId}` : primarySec.id}`} className={dayIdx > 0 && rowIdx === 0 ? "day-divider-row" : ""}>
-                                                            {isFirstRow && (
-                                                                <td rowSpan={rows.length} className="bg-light p-0 align-top text-center" style={{ width: '60px', position: 'sticky', left: 0, zIndex: 1 }}>
-                                                                    <div style={{ position: 'sticky', top: '100px', writingMode: 'vertical-rl', transform: 'rotate(180deg)', fontWeight: 'bold', margin: 'auto', paddingTop: '20px', paddingBottom: '20px' }}>
-                                                                        {day.name.toUpperCase()}
-                                                                    </div>
-                                                                </td>
-                                                            )}
-                                                            <td className="fw-bold bg-light align-middle text-start" style={{ whiteSpace: 'nowrap', fontSize: isMerged ? '0.78rem' : '0.85rem' }}>
-                                                                {rowLabel}
-                                                            </td>
-                                                            {schema.slots.map((slot, index) => {
-                                                                if (skipSlotIds.has(slot.id)) return null;
-
-                                                                if (slot.slot_type === 'break') {
-                                                                    if (isFirstRow) {
                                                                         return (
-                                                                            <td key={slot.id} rowSpan={rows.length} className="bg-light text-muted fw-bold p-0 align-top text-center" style={{ width: '60px' }}>
-                                                                                <div style={{ position: 'sticky', top: '100px', writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: 'auto', paddingTop: '20px', paddingBottom: '20px' }}>
-                                                                                    LUNCH
-                                                                                </div>
-                                                                            </td>
-                                                                        );
-                                                                    }
-                                                                    return null;
-                                                                }
-
-                                                                if (!isMerged) {
-                                                                    // Normal single-section rendering
-                                                                    const cls = primarySec;
-                                                                    const cellEntries = departmentTimetable.filter(t => t.day_id === day.id && t.slot_order === slot.slot_order && t.section_id === cls.id);
-                                                                    let colSpan = 1;
-                                                                    const isLabByCredit = (e) => {
-                                                                        if (!e) return false;
-                                                                        const aType = String(e.allocation_type || '').toLowerCase();
-                                                                        const sType = String(e.subject_type || '').toLowerCase();
-                                                                        const pCredit = Number(e.p_credit || e.weekly_practicals || 0);
-                                                                        return aType === 'lab' || (aType !== 'theory' && (sType === 'lab' || sType === 'practical' || pCredit > 0 || Boolean(e.lab_group_id)));
-                                                                    };
-                                                                    const labEntry = cellEntries.find(e => isLabByCredit(e));
-                                                                    if (labEntry) {
-                                                                        const nextSlot = schema.slots[index + 1];
-                                                                        if (nextSlot && nextSlot.slot_type !== 'break') {
-                                                                            const hasNextSlot = departmentTimetable.some(t =>
-                                                                                ((labEntry.lab_group_id && t.lab_group_id === labEntry.lab_group_id) || t.subject_id === labEntry.subject_id) &&
-                                                                                t.day_id === day.id && t.section_id === cls.id && t.time_slot_id === nextSlot.id
-                                                                            );
-                                                                            if (hasNextSlot) { colSpan = 2; skipSlotIds.add(nextSlot.id); }
-                                                                        }
-                                                                    }
-                                                                    return (
-                                                                        <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>
-                                                                            {cellEntries.map((e, idx) => {
-                                                                                const isLibrary = isLibraryEntry(e);
-                                                                                const isRem = isRemedialEntry(e);
-                                                                                const isSL = isSelfLearningEntry(e);
-                                                                                const colorStyle = isLibrary
-                                                                                    ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
-                                                                                    : isRem ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
-                                                                                    : isSL ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
-                                                                                    : getSubjectColor(e.subject_code);
-                                                                                const isLab = !isLibrary && isLabByCredit(e);
-                                                                                const baseName = e.subject_name || e.subject_code;
-                                                                                const shortName = getShortSubjectName(baseName);
-                                                                                const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
-
-                                                                                const tags = [];
-                                                                                if (!isLibrary && Number(e.is_online) === 1) tags.push('ONLINE');
-                                                                                if (!isLibrary && isNptelSubject(e)) tags.push('MOOC');
-                                                                                const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
-
-                                                                                return (
-                                                                                    <div key={idx}
-                                                                                        className={`p-0 px-1 py-1 rounded ${idx < cellEntries.length - 1 ? 'mb-1' : ''} d-flex flex-column justify-content-center position-relative`}
-                                                                                        style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '40px', overflow: 'hidden', opacity: e.is_hidden ? 0.4 : 1 }}
-                                                                                        onMouseEnter={(ev) => ev.currentTarget.querySelector('.edit-btn')?.classList.remove('d-none')}
-                                                                                        onMouseLeave={(ev) => ev.currentTarget.querySelector('.edit-btn')?.classList.add('d-none')}
-                                                                                    >
-                                                                                        {e.is_hidden === 1 || e.is_hidden === true ? (
-                                                                                            <div className="position-absolute top-0 start-0 m-1">
-                                                                                                <i className="bi bi-eye-slash-fill text-warning" title="Hidden from reports"></i>
-                                                                                            </div>
-                                                                                        ) : null}
-                                                                                        <button
-                                                                                            className="btn btn-sm btn-light border position-absolute top-0 end-0 m-1 edit-btn d-none"
-                                                                                            style={{ padding: '1px 4px', fontSize: '10px', zIndex: 10 }}
-                                                                                            onClick={() => {
-                                                                                                setEditingEntries([e]);
-                                                                                                setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: cls.section_name });
-                                                                                                setShowManualEditModal(true);
-                                                                                            }}
-                                                                                            title="Edit Slot"
-                                                                                        >
-                                                                                            <i className="bi bi-pencil-fill text-primary"></i>
-                                                                                        </button>
-                                                                                        <div className="fw-bold text-truncate" style={{ color: colorStyle.text, fontSize: '12px' }} title={baseName}>
-                                                                                            {displayName}
-                                                                                            {e.room_number && !isLibrary && (isLab || e.room_number !== cls.room_number) && <span className="ms-1" style={{ fontSize: '12px' }}>[{e.room_number}]</span>}
-                                                                                            {tags.length > 0 && <span className="text-primary ms-1">{tagStr}</span>}
+                                                                            <tr key={`${day.id}-${isMerged ? `mg${row.groupId}` : primarySec.id}`} className={dayIdx > 0 && rowIdx === 0 ? "day-divider-row" : ""}>
+                                                                                {isFirstRow && (
+                                                                                    <td rowSpan={rows.length} className="bg-light p-0 align-top text-center" style={{ width: '60px', position: 'sticky', left: 0, zIndex: 1 }}>
+                                                                                        <div style={{ position: 'sticky', top: '100px', writingMode: 'vertical-rl', transform: 'rotate(180deg)', fontWeight: 'bold', margin: 'auto', paddingTop: '20px', paddingBottom: '20px' }}>
+                                                                                            {day.name.toUpperCase()}
                                                                                         </div>
-                                                                                        {(!isLibrary && !isSL) && (
-                                                                                            <div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e.teacher_name}>
-                                                                                                {isRem ? 'Class Teacher' : (isLab ? (e.teacher_name || e.teacher_short_name || 'N/A') : (e.teacher_short_name || 'N/A'))}
-                                                                                            </div>
-                                                                                        )}
-                                                                                    </div>
-                                                                                );
-                                                                            })}
-                                                                        </td>
-                                                                    );
-                                                                }
-
-                                                                // --- MERGED ROW: gather all entries for all sections in this slot ---
-                                                                const allEntries = allSectionIds.flatMap(secId =>
-                                                                    departmentTimetable.filter(t => t.day_id === day.id && t.slot_order === slot.slot_order && t.section_id === secId)
-                                                                );
-
-                                                                // Lab colSpan check across any section in group
-                                                                let colSpan = 1;
-                                                                const isLabByCredit = (e) => {
-                                                                    if (!e) return false;
-                                                                    const aType = String(e.allocation_type || '').toLowerCase();
-                                                                    const sType = String(e.subject_type || '').toLowerCase();
-                                                                    const pCredit = Number(e.p_credit || e.weekly_practicals || 0);
-                                                                    return aType === 'lab' || (aType !== 'theory' && (sType === 'lab' || sType === 'practical' || pCredit > 0 || Boolean(e.lab_group_id)));
-                                                                };
-                                                                const labEntry = allEntries.find(e => isLabByCredit(e));
-                                                                if (labEntry) {
-                                                                    const nextSlot = schema.slots[index + 1];
-                                                                    if (nextSlot && nextSlot.slot_type !== 'break') {
-                                                                        const hasNextSlot = allSectionIds.some(secId =>
-                                                                            departmentTimetable.some(t =>
-                                                                                ((labEntry.lab_group_id && t.lab_group_id === labEntry.lab_group_id) || t.subject_id === labEntry.subject_id) &&
-                                                                                t.day_id === day.id && t.section_id === secId && t.time_slot_id === nextSlot.id
-                                                                            )
-                                                                        );
-                                                                        if (hasNextSlot) { colSpan = 2; skipSlotIds.add(nextSlot.id); }
-                                                                    }
-                                                                }
-
-                                                                if (allEntries.length === 0) {
-                                                                    return <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}></td>;
-                                                                }
-
-                                                                const cleanName = (name) => String(name || '').replace(/^(SEC|MDC|VAC|AEC|C|M|DSE|GE|CC|DSC)[-\s\d:]+/i, '').trim().toLowerCase();
-                                                                const subjectMap = new Map();
-                                                                allEntries.forEach(e => {
-                                                                    const key = `${cleanName(e.subject_name || e.subject_code)}_${e.teacher_id}_${e.room_id}`;
-                                                                    if (!subjectMap.has(key)) subjectMap.set(key, []);
-                                                                    subjectMap.get(key).push(e);
-                                                                });
-
-                                                                const cards = Array.from(subjectMap.entries()).map(([subjectId, entries], cardIdx) => {
-                                                                    const e0 = entries[0];
-                                                                    const isLibrary = isLibraryEntry(e0);
-                                                                    const isRem = isRemedialEntry(e0);
-                                                                    const isSL = isSelfLearningEntry(e0);
-                                                                    const colorStyle = isLibrary
-                                                                        ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
-                                                                        : isRem ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
-                                                                        : isSL ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
-                                                                        : getSubjectColor(e0.subject_code);
-                                                                    const isLab = !isLibrary && isLabByCredit(e0);
-                                                                    const baseName = e0.subject_name || e0.subject_code;
-                                                                    const shortName = getShortSubjectName(baseName);
-                                                                    const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
-                                                                    const isShared = entries.length === allSectionIds.length; // same subject for all merged sections
-
-                                                                    // Collect unique rooms
-                                                                    const rooms = [...new Set(entries.map(e => formatRoomName(e)).filter(Boolean))];
-
-                                                                    const homeRooms = isMerged
-                                                                        ? row.sections.map(s => formatRoomName(s)).filter(Boolean)
-                                                                        : [formatRoomName(primarySec)].filter(Boolean);
-                                                                    const isHomeRoom = rooms.length > 0 && rooms.every(r => homeRooms.includes(r));
-                                                                    const shouldShowRoom = !isShared || !isHomeRoom;
-
-                                                                    const tags = [];
-                                                                    if (!isLibrary && Number(e0.is_online) === 1) tags.push('ONLINE');
-                                                                    if (!isLibrary && isNptelSubject(e0)) tags.push('MOOC');
-                                                                    const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
-
-                                                                    return (
-                                                                        <div key={cardIdx}
-                                                                            className={`p-0 px-1 py-1 rounded ${cardIdx < subjectMap.size - 1 ? 'mb-1' : ''} d-flex flex-column justify-content-center position-relative`}
-                                                                            style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '40px', overflow: 'hidden', opacity: e0.is_hidden ? 0.4 : 1 }}
-                                                                            onMouseEnter={(e) => e.currentTarget.querySelector('.edit-btn')?.classList.remove('d-none')}
-                                                                            onMouseLeave={(e) => e.currentTarget.querySelector('.edit-btn')?.classList.add('d-none')}
-                                                                        >
-                                                                            {e0.is_hidden === 1 || e0.is_hidden === true ? (
-                                                                                <div className="position-absolute top-0 start-0 m-1">
-                                                                                    <i className="bi bi-eye-slash-fill text-warning" title="Hidden from reports"></i>
-                                                                                </div>
-                                                                            ) : null}
-                                                                            <button
-                                                                                className="btn btn-sm btn-light border position-absolute top-0 end-0 m-1 edit-btn d-none"
-                                                                                style={{ padding: '1px 4px', fontSize: '9px', zIndex: 10 }}
-                                                                                onClick={() => {
-                                                                                    setEditingEntries(entries);
-                                                                                    setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: row.sections.map(s => s.section_name).join(', ') });
-                                                                                    setShowManualEditModal(true);
-                                                                                }}
-                                                                                title="Edit Merged Slot"
-                                                                            >
-                                                                                <i className="bi bi-pencil-fill text-primary"></i>
-                                                                            </button>
-                                                                            <div className="fw-bold text-truncate" style={{ color: colorStyle.text, fontSize: '12px' }} title={baseName}>
-                                                                                {displayName}
-                                                                                {rooms.length > 0 && shouldShowRoom && !isLibrary && (
-                                                                                    <span className="ms-1" style={{ fontSize: '12px' }}>
-                                                                                        {isShared ? rooms.map((r, ri) => <React.Fragment key={ri}>{ri > 0 ? ', ' : ''}{renderRoomBadge(r)}</React.Fragment>) : rooms.map((r, ri) => <span key={ri} className="me-1">{renderRoomBadge(r)}</span>)}
-                                                                                    </span>
+                                                                                    </td>
                                                                                 )}
-                                                                                {tags.length > 0 && <span className="text-primary ms-1">{tagStr}</span>}
-                                                                            </div>
-                                                                            {(!isLibrary && !isSL) && (<div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e0.teacher_name}>{isRem ? 'Class Teacher' : (isLab ? (e0.teacher_name || e0.teacher_short_name || 'N/A') : (e0.teacher_short_name || 'N/A'))}</div>)}
-                                                                        </div>
-                                                                    );
-                                                                });
+                                                                                <td className="fw-bold bg-light align-middle text-start" style={{ whiteSpace: 'nowrap', fontSize: isMerged ? '0.78rem' : '0.85rem' }}>
+                                                                                    {rowLabel}
+                                                                                </td>
+                                                                                {schema.slots.map((slot, index) => {
+                                                                                    if (skipSlotIds.has(slot.id)) return null;
+
+                                                                                    if (slot.slot_type === 'break') {
+                                                                                        if (isFirstRow) {
+                                                                                            return (
+                                                                                                <td key={slot.id} rowSpan={rows.length} className="bg-light text-muted fw-bold p-0 align-top text-center" style={{ width: '60px' }}>
+                                                                                                    <div style={{ position: 'sticky', top: '100px', writingMode: 'vertical-rl', transform: 'rotate(180deg)', margin: 'auto', paddingTop: '20px', paddingBottom: '20px' }}>
+                                                                                                        LUNCH
+                                                                                                    </div>
+                                                                                                </td>
+                                                                                            );
+                                                                                        }
+                                                                                        return null;
+                                                                                    }
+
+                                                                                    if (!isMerged) {
+                                                                                        // Normal single-section rendering
+                                                                                        const cls = primarySec;
+                                                                                        const cellEntries = departmentTimetable.filter(t => t.day_id === day.id && t.slot_order === slot.slot_order && t.section_id === cls.id);
+                                                                                        let colSpan = 1;
+                                                                                        const isLabByCredit = (e) => {
+                                                                                            if (!e) return false;
+                                                                                            const aType = String(e.allocation_type || '').toLowerCase();
+                                                                                            const sType = String(e.subject_type || '').toLowerCase();
+                                                                                            const pCredit = Number(e.p_credit || e.weekly_practicals || 0);
+                                                                                            return aType === 'lab' || (aType !== 'theory' && (sType === 'lab' || sType === 'practical' || pCredit > 0 || Boolean(e.lab_group_id)));
+                                                                                        };
+                                                                                        const labEntry = cellEntries.find(e => isLabByCredit(e));
+                                                                                        if (labEntry) {
+                                                                                            const nextSlot = schema.slots[index + 1];
+                                                                                            if (nextSlot && nextSlot.slot_type !== 'break') {
+                                                                                                const hasNextSlot = departmentTimetable.some(t =>
+                                                                                                    ((labEntry.lab_group_id && t.lab_group_id === labEntry.lab_group_id) || t.subject_id === labEntry.subject_id) &&
+                                                                                                    t.day_id === day.id && t.section_id === cls.id && t.time_slot_id === nextSlot.id
+                                                                                                );
+                                                                                                if (hasNextSlot) { colSpan = 2; skipSlotIds.add(nextSlot.id); }
+                                                                                            }
+                                                                                        }
+                                                                                        return (
+                                                                                            <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>
+                                                                                                {cellEntries.map((e, idx) => {
+                                                                                                    const isLibrary = isLibraryEntry(e);
+                                                                                                    const isRem = isRemedialEntry(e);
+                                                                                                    const isSL = isSelfLearningEntry(e);
+                                                                                                    const colorStyle = isLibrary
+                                                                                                        ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                                        : isRem ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
+                                                                                                            : isSL ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                                                : getSubjectColor(e.subject_code);
+                                                                                                    const isLab = !isLibrary && isLabByCredit(e);
+                                                                                                    const baseName = e.subject_name || e.subject_code;
+                                                                                                    const shortName = getShortSubjectName(baseName);
+                                                                                                    const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
+
+                                                                                                    const tags = [];
+                                                                                                    if (!isLibrary && Number(e.is_online) === 1) tags.push('ONLINE');
+                                                                                                    if (!isLibrary && isNptelSubject(e)) tags.push('MOOC');
+                                                                                                    const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
+
+                                                                                                    return (
+                                                                                                        <div key={idx}
+                                                                                                            className={`p-0 px-1 py-1 rounded ${idx < cellEntries.length - 1 ? 'mb-1' : ''} d-flex flex-column justify-content-center position-relative`}
+                                                                                                            style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '40px', overflow: 'hidden', opacity: e.is_hidden ? 0.4 : 1 }}
+                                                                                                            onMouseEnter={(ev) => ev.currentTarget.querySelector('.edit-btn')?.classList.remove('d-none')}
+                                                                                                            onMouseLeave={(ev) => ev.currentTarget.querySelector('.edit-btn')?.classList.add('d-none')}
+                                                                                                        >
+                                                                                                            {e.is_hidden === 1 || e.is_hidden === true ? (
+                                                                                                                <div className="position-absolute top-0 start-0 m-1">
+                                                                                                                    <i className="bi bi-eye-slash-fill text-warning" title="Hidden from reports"></i>
+                                                                                                                </div>
+                                                                                                            ) : null}
+                                                                                                            <button
+                                                                                                                className="btn btn-sm btn-light border position-absolute top-0 end-0 m-1 edit-btn d-none"
+                                                                                                                style={{ padding: '1px 4px', fontSize: '10px', zIndex: 10 }}
+                                                                                                                onClick={() => {
+                                                                                                                    setEditingEntries([e]);
+                                                                                                                    setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
+                                                                                                                    setShowManualEditModal(true);
+                                                                                                                }}
+                                                                                                                title="Edit Slot"
+                                                                                                            >
+                                                                                                                <i className="bi bi-pencil-fill text-primary"></i>
+                                                                                                            </button>
+                                                                                                            {(() => {
+                                                                                                                const entryRoomStr = formatRoomName(e);
+                                                                                                                const clsHomeRoomStr = formatRoomName(cls);
+                                                                                                                return (
+                                                                                                                    <div className="fw-bold d-flex flex-wrap align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
+                                                                                                                        <span>{displayName}</span>
+                                                                                                                        {entryRoomStr && !isLibrary && (isLab || entryRoomStr !== clsHomeRoomStr || entryRoomStr.includes(' - ')) && (
+                                                                                                                            <span style={{ fontSize: '11px' }}>{renderRoomBadge(entryRoomStr)}</span>
+                                                                                                                        )}
+                                                                                                                        {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
+                                                                                                                    </div>
+                                                                                                                );
+                                                                                                            })()}
+                                                                                                            {(!isLibrary && !isSL) && (
+                                                                                                                <div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e.teacher_name}>
+                                                                                                                    {isRem ? 'Class Teacher' : (isLab ? (e.teacher_name || e.teacher_short_name || 'N/A') : (e.teacher_short_name || 'N/A'))}
+                                                                                                                </div>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                    );
+                                                                                                })}
+                                                                                            </td>
+                                                                                        );
+                                                                                    }
+
+                                                                                    // --- MERGED ROW: gather all entries for all sections in this slot ---
+                                                                                    const allEntries = allSectionIds.flatMap(secId =>
+                                                                                        departmentTimetable.filter(t => t.day_id === day.id && t.slot_order === slot.slot_order && t.section_id === secId)
+                                                                                    );
+
+                                                                                    // Lab colSpan check across any section in group
+                                                                                    let colSpan = 1;
+                                                                                    const isLabByCredit = (e) => {
+                                                                                        if (!e) return false;
+                                                                                        const aType = String(e.allocation_type || '').toLowerCase();
+                                                                                        const sType = String(e.subject_type || '').toLowerCase();
+                                                                                        const pCredit = Number(e.p_credit || e.weekly_practicals || 0);
+                                                                                        return aType === 'lab' || (aType !== 'theory' && (sType === 'lab' || sType === 'practical' || pCredit > 0 || Boolean(e.lab_group_id)));
+                                                                                    };
+                                                                                    const labEntry = allEntries.find(e => isLabByCredit(e));
+                                                                                    if (labEntry) {
+                                                                                        const nextSlot = schema.slots[index + 1];
+                                                                                        if (nextSlot && nextSlot.slot_type !== 'break') {
+                                                                                            const hasNextSlot = allSectionIds.some(secId =>
+                                                                                                departmentTimetable.some(t =>
+                                                                                                    ((labEntry.lab_group_id && t.lab_group_id === labEntry.lab_group_id) || t.subject_id === labEntry.subject_id) &&
+                                                                                                    t.day_id === day.id && t.section_id === secId && t.time_slot_id === nextSlot.id
+                                                                                                )
+                                                                                            );
+                                                                                            if (hasNextSlot) { colSpan = 2; skipSlotIds.add(nextSlot.id); }
+                                                                                        }
+                                                                                    }
+
+                                                                                    if (allEntries.length === 0) {
+                                                                                        return <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}></td>;
+                                                                                    }
+
+                                                                                    const cleanName = (name) => String(name || '').replace(/^(SEC|MDC|VAC|AEC|C|M|DSE|GE|CC|DSC)[-\s\d:]+/i, '').trim().toLowerCase();
+                                                                                    const subjectMap = new Map();
+                                                                                    allEntries.forEach(e => {
+                                                                                        const key = `${cleanName(e.subject_name || e.subject_code)}_${e.teacher_id}_${e.room_id}`;
+                                                                                        if (!subjectMap.has(key)) subjectMap.set(key, []);
+                                                                                        subjectMap.get(key).push(e);
+                                                                                    });
+
+                                                                                    const cards = Array.from(subjectMap.entries()).map(([subjectId, entries], cardIdx) => {
+                                                                                        const e0 = entries[0];
+                                                                                        const isLibrary = isLibraryEntry(e0);
+                                                                                        const isRem = isRemedialEntry(e0);
+                                                                                        const isSL = isSelfLearningEntry(e0);
+                                                                                        const colorStyle = isLibrary
+                                                                                            ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                            : isRem ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
+                                                                                                : isSL ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                                    : getSubjectColor(e0.subject_code);
+                                                                                        const isLab = !isLibrary && isLabByCredit(e0);
+                                                                                        const baseName = e0.subject_name || e0.subject_code;
+                                                                                        const shortName = getShortSubjectName(baseName);
+                                                                                        const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
+                                                                                        const isShared = entries.length === allSectionIds.length; // same subject for all merged sections
+
+                                                                                        // Collect unique rooms
+                                                                                        const rooms = [...new Set(entries.map(e => formatRoomName(e)).filter(Boolean))];
+
+                                                                                        const homeRooms = isMerged
+                                                                                            ? row.sections.map(s => formatRoomName(s)).filter(Boolean)
+                                                                                            : [formatRoomName(primarySec)].filter(Boolean);
+                                                                                        const isHomeRoom = rooms.length > 0 && rooms.every(r => homeRooms.includes(r));
+                                                                                        const shouldShowRoom = !isShared || !isHomeRoom;
+
+                                                                                        const tags = [];
+                                                                                        if (!isLibrary && Number(e0.is_online) === 1) tags.push('ONLINE');
+                                                                                        if (!isLibrary && isNptelSubject(e0)) tags.push('MOOC');
+                                                                                        const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
+
+                                                                                        return (
+                                                                                            <div key={cardIdx}
+                                                                                                className={`p-0 px-1 py-1 rounded ${cardIdx < subjectMap.size - 1 ? 'mb-1' : ''} d-flex flex-column justify-content-center position-relative`}
+                                                                                                style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '40px', overflow: 'hidden', opacity: e0.is_hidden ? 0.4 : 1 }}
+                                                                                                onMouseEnter={(e) => e.currentTarget.querySelector('.edit-btn')?.classList.remove('d-none')}
+                                                                                                onMouseLeave={(e) => e.currentTarget.querySelector('.edit-btn')?.classList.add('d-none')}
+                                                                                            >
+                                                                                                {e0.is_hidden === 1 || e0.is_hidden === true ? (
+                                                                                                    <div className="position-absolute top-0 start-0 m-1">
+                                                                                                        <i className="bi bi-eye-slash-fill text-warning" title="Hidden from reports"></i>
+                                                                                                    </div>
+                                                                                                ) : null}
+                                                                                                <button
+                                                                                                    className="btn btn-sm btn-light border position-absolute top-0 end-0 m-1 edit-btn d-none"
+                                                                                                    style={{ padding: '1px 4px', fontSize: '9px', zIndex: 10 }}
+                                                                                                    onClick={() => {
+                                                                                                        setEditingEntries(entries);
+                                                                                                        setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
+                                                                                                        setShowManualEditModal(true);
+                                                                                                    }}
+                                                                                                    title="Edit Merged Slot"
+                                                                                                >
+                                                                                                    <i className="bi bi-pencil-fill text-primary"></i>
+                                                                                                </button>
+                                                                                                <div className="fw-bold d-flex flex-wrap align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
+                                                                                                    <span>{displayName}</span>
+                                                                                                    {rooms.length > 0 && shouldShowRoom && !isLibrary && (
+                                                                                                        <span style={{ fontSize: '11px' }}>
+                                                                                                            {isShared ? rooms.map((r, ri) => <React.Fragment key={ri}>{ri > 0 ? ', ' : ''}{renderRoomBadge(r)}</React.Fragment>) : rooms.map((r, ri) => <span key={ri} className="me-1">{renderRoomBadge(r)}</span>)}
+                                                                                                        </span>
+                                                                                                    )}
+                                                                                                    {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
+                                                                                                </div>
+                                                                                                {(!isLibrary && !isSL) && (<div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e0.teacher_name}>{isRem ? 'Class Teacher' : (isLab ? (e0.teacher_name || e0.teacher_short_name || 'N/A') : (e0.teacher_short_name || 'N/A'))}</div>)}
+                                                                                            </div>
+                                                                                        );
+                                                                                    });
 
 
+                                                                                    return (
+                                                                                        <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>
+                                                                                            {cards}
+                                                                                        </td>
+                                                                                    );
+                                                                                })}
+                                                                                <td className="align-middle bg-light fw-medium" style={{ fontSize: '0.78rem' }}>{renderHomeRoomLabel(roomLabel)}</td>
+                                                                                <td className="align-middle bg-light text-muted small" style={{ fontSize: '0.78rem' }}>{strengthLabel}</td>
+                                                                            </tr>
+                                                                        );
+                                                                    });
+                                                                })}
+                                                            </tbody>
+                                                        </table>
+                                                        {(() => {
+                                                            const nptelSubjects = Array.from(new Set(
+                                                                departmentTimetable
+                                                                    .filter(t => t.is_nptel === 1)
+                                                                    .map(t => `${t.subject_name} (${t.subject_code})`)
+                                                            ));
+                                                            if (nptelSubjects.length > 0) {
                                                                 return (
-                                                                    <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>
-                                                                        {cards}
-                                                                    </td>
+                                                                    <div className="mt-3 p-3 bg-danger bg-opacity-10 border border-danger border-opacity-25 rounded d-flex align-items-center gap-2">
+                                                                        <i className="bi bi-laptop text-danger fs-5"></i>
+                                                                        <div>
+                                                                            <span className="fw-bold text-danger">NPTEL / MOOC Online Course Note: </span>
+                                                                            <span className="small text-dark">
+                                                                                The following subjects are conducted via NPTEL/SWAYAM (MOOC) and are scheduled for 1 weekly interactive session: <strong>{nptelSubjects.join(', ')}</strong>.
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
                                                                 );
-                                                            })}
-                                                            <td className="align-middle bg-light fw-medium" style={{ fontSize: '0.78rem' }}>{roomLabel.split(' / ').map((rl, idx) => <React.Fragment key={idx}>{idx > 0 ? ' / ' : ''}{rl.includes(' - ') ? renderRoomBadge(rl) : rl}</React.Fragment>)}</td>
-                                                            <td className="align-middle bg-light text-muted small" style={{ fontSize: '0.78rem' }}>{strengthLabel}</td>
-                                                        </tr>
-                                                    );
-                                                });
-                                            })}
-                                        </tbody>
-                                    </table>
-                                    {(() => {
-                                        const nptelSubjects = Array.from(new Set(
-                                            departmentTimetable
-                                                .filter(t => t.is_nptel === 1)
-                                                .map(t => `${t.subject_name} (${t.subject_code})`)
-                                        ));
-                                        if (nptelSubjects.length > 0) {
-                                            return (
-                                                <div className="mt-3 p-3 bg-danger bg-opacity-10 border border-danger border-opacity-25 rounded d-flex align-items-center gap-2">
-                                                    <i className="bi bi-laptop text-danger fs-5"></i>
-                                                    <div>
-                                                        <span className="fw-bold text-danger">NPTEL / MOOC Online Course Note: </span>
-                                                        <span className="small text-dark">
-                                                            The following subjects are conducted via NPTEL/SWAYAM (MOOC) and are scheduled for 1 weekly interactive session: <strong>{nptelSubjects.join(', ')}</strong>.
-                                                        </span>
+                                                            }
+                                                            return null;
+                                                        })()}
                                                     </div>
-                                                </div>
-                                            );
-                                        }
-                                        return null;
-                                    })()}
-                                </div>
-                            );
-                        })()}
-                                </div>
-                                {deptIndex < deptEntries.length - 1 && <hr className="my-0" style={{ borderTop: '3px solid var(--app-border-2)', opacity: 1 }} />}
-                                </div>
-                            );
-                        })}
-                    </div>
-                );
-            })()
+                                                );
+                                            })()}
+                                        </div>
+                                        {deptIndex < deptEntries.length - 1 && <hr className="my-0" style={{ borderTop: '3px solid var(--app-border-2)', opacity: 1 }} />}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    );
+                })()
             ) : (
                 <div style={{
                     background: 'var(--app-surface)',
@@ -1223,7 +1222,9 @@ const TimetableManager = () => {
                 show={showManualEditModal}
                 onHide={() => setShowManualEditModal(false)}
                 entries={editingEntries}
-                meta={editMeta}
+                editMeta={editMeta}
+                timetable={departmentTimetable.length > 0 ? departmentTimetable : timetable}
+                departmentId={selectedDepartment}
                 onSuccess={fetchTimetable}
             />
 
@@ -1246,7 +1247,7 @@ const TimetableManager = () => {
                 onClose={() => setShowGapAnalysisModal(false)}
                 sessionId={selectedSession}
                 departmentId={selectedDepartment}
-                departmentName={departments.find(d => d.id.toString() === selectedDepartment)?.name || ''}
+                departmentName={departments.find(d => d.id?.toString() === selectedDepartment?.toString())?.name || ''}
             />
         </div>
     );

@@ -57,14 +57,24 @@ class TimetableEngine {
         teachers.forEach(t => context.teachers.set(t.id, t));
 
         // 4. Rooms
-        const [rooms] = await this.db.query('SELECT * FROM rooms WHERE is_active = 1');
+        const [rooms] = await this.db.query(`
+            SELECT r.*, b.name as building_name, b.name as building, d.short_code as department_code, d.name as department_name
+            FROM rooms r
+            LEFT JOIN buildings b ON r.building_id = b.id
+            LEFT JOIN departments d ON r.department_id = d.id
+            WHERE r.is_active = 1
+        `);
         rooms.forEach(r => context.rooms.set(r.id, r));
 
         // 5. Sections
         const [sections] = await this.db.query(`
-            SELECT s.*, c.session_id, c.department_id, c.class_teacher_id, c.program_name, c.semester, c.building_id 
+            SELECT s.*, c.session_id, c.department_id, c.class_teacher_id, c.program_name, c.semester,
+                   COALESCE(c.building_id, d.building_id) as building_id,
+                   c.building_id as class_override_building_id,
+                   d.building_id as dept_building_id
             FROM sections s 
             JOIN classes c ON s.class_id = c.id 
+            LEFT JOIN departments d ON c.department_id = d.id
             WHERE c.session_id = ?
         `, [sessionId]);
 
@@ -463,9 +473,11 @@ class TimetableEngine {
                     .map(s => s.id);
                 if (targetSectionIds.length > 0) {
                     await connection.query("UPDATE timetable SET status = 'archived' WHERE session_id = ? AND day_id = ? AND section_id IN (?) AND status = 'active'", [sessionId, dayId, targetSectionIds]);
+                    context.timetable = context.timetable.filter(t => !(t.day_id === parseInt(dayId) && targetSectionIds.includes(t.section_id)));
                 }
             } else {
                 await connection.query("UPDATE timetable SET status = 'archived' WHERE session_id = ? AND day_id = ? AND status = 'active'", [sessionId, dayId]);
+                context.timetable = context.timetable.filter(t => t.day_id !== parseInt(dayId));
             }
 
             // Generate slots for this day

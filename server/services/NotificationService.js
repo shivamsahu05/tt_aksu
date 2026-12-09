@@ -526,8 +526,9 @@ export const sendDailyTimetableNotifications = async () => {
             JOIN classes c ON s.class_id = c.id
             JOIN academic_sessions ses ON c.session_id = ses.id
             LEFT JOIN departments dept ON t.department_id = dept.id
+            LEFT JOIN departments class_dept ON c.department_id = class_dept.id
             LEFT JOIN rooms r ON tt.room_id = r.id
-            WHERE tt.day_id = ? AND t.is_active = TRUE AND ses.is_active = 1
+            WHERE tt.day_id = ? AND t.is_active = TRUE AND ses.is_active = 1 AND tt.status = 'active' AND COALESCE(class_dept.timetable_enabled, 1) = 1
             ORDER BY t.id, ts.start_time
         `;
 
@@ -711,6 +712,8 @@ export const checkAndSendUpcomingClassAlerts = async (forceTestTime = null) => {
               AND TIME_FORMAT(ts.start_time, '%H:%i') = ?
               AND ses.is_active = 1
               AND t.is_active = 1
+              AND tt.status = 'active'
+              AND COALESCE(class_dept.timetable_enabled, 1) = 1
         `;
 
         const [slots] = await db.query(query, [todayName, targetHHMM]);
@@ -981,8 +984,11 @@ export const sendNewTimetableNotificationEmails = async ({ session_id, scope = '
             JOIN sections s ON tt.section_id = s.id
             JOIN classes c ON s.class_id = c.id
             LEFT JOIN departments dept ON t.department_id = dept.id
+            LEFT JOIN departments class_dept ON c.department_id = class_dept.id
             WHERE c.session_id = ? 
               AND t.is_active = 1 
+              AND tt.status = 'active'
+              AND COALESCE(class_dept.timetable_enabled, 1) = 1
               AND t.email IS NOT NULL 
               AND t.email != ''
         `;

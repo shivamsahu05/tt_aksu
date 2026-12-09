@@ -10,6 +10,7 @@ import { useForm, Controller } from 'react-hook-form';
 import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
 import Select from 'react-select';
+import { exportToExcel } from '../../utils/exportToExcel';
 
 const Rooms = () => {
     const [rooms, setRooms] = useState([]);
@@ -32,6 +33,7 @@ const Rooms = () => {
     const [isUploading, setIsUploading] = useState(false);
     const [bulkErrors, setBulkErrors] = useState(null);
     const [bulkSummary, setBulkSummary] = useState(null);
+    const [showExportDropdown, setShowExportDropdown] = useState(false);
 
     const [departments, setDepartments] = useState([]);
     const [teachers, setTeachers] = useState([]);
@@ -103,7 +105,7 @@ const Rooms = () => {
 
     const openAddModal = () => {
         setEditItem(null);
-        reset({ room_number: '', building: '', capacity: 30, is_lab: false, is_active: true, is_smart_room: false, department_id: '', incharge_ids: [] });
+        reset({ room_number: '', building: '', capacity: 30, is_lab: false, lab_type: '', is_active: true, is_smart_room: false, department_id: '', incharge_ids: [] });
         setShowModal(true);
     };
 
@@ -115,6 +117,7 @@ const Rooms = () => {
             building: room.building || '',
             capacity: room.capacity,
             is_lab: roomIsLab,
+            lab_type: room.lab_type || '',
             is_smart_room: Number(room.is_smart_room) === 1 || room.is_smart_room === true,
             is_active: Number(room.is_active) === 1 || room.is_active === true,
             department_id: room.department_id || '',
@@ -128,7 +131,8 @@ const Rooms = () => {
             const payload = { 
                 ...data, 
                 capacity: parseInt(data.capacity), 
-                is_lab: data.is_lab ? 1 : 0, 
+                is_lab: data.is_lab ? 1 : 0,
+                lab_type: data.is_lab && data.lab_type ? data.lab_type.trim() : null,
                 is_smart_room: data.is_smart_room ? 1 : 0,
                 is_active: data.is_active ? 1 : 0,
                 incharge_ids: data.incharge_ids ? data.incharge_ids.map(i => i.value) : []
@@ -160,12 +164,13 @@ const Rooms = () => {
     };
 
     const handleDownloadTemplate = () => {
-        const headers = ["Room Number", "Building", "Capacity", "Type", "Department Code"];
+        const headers = ["Room Number", "Building", "Capacity", "Type", "Department Code", "Lab Type (Optional)"];
         const data = [
-            ["101", "Main Block", 60, "theory", "CSE"],
-            ["Lab-1", "Main Block", 30, "lab", "CSE"],
-            ["201", "Main Block", 60, "both", "Shared"],
-            ["301", "Main Block", 60, "theory", ""]
+            ["101", "Main Block", 60, "theory", "CSE", ""],
+            ["Lab-1", "Main Block", 30, "lab", "CSE", "Computer Lab"],
+            ["A14", "B Block", 40, "lab", "Shared", "Chemistry Lab"],
+            ["201", "Main Block", 60, "both", "Shared", ""],
+            ["301", "Main Block", 60, "theory", "", ""]
         ];
 
         const ws = XLSX.utils.aoa_to_sheet([headers, ...data]);
@@ -174,12 +179,105 @@ const Rooms = () => {
             { wch: 20 }, // Building
             { wch: 12 }, // Capacity
             { wch: 15 }, // Type
-            { wch: 20 }  // Department Code
+            { wch: 20 }, // Department Code
+            { wch: 24 }  // Lab Type (Optional)
         ];
 
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "Rooms");
         XLSX.writeFile(wb, "room_upload_template.csv");
+    };
+
+    const handleExportRooms = async (isTemplateOnly = false) => {
+        setShowExportDropdown(false);
+        if (isTemplateOnly) {
+            await exportToExcel({
+                filename: 'Rooms_Bulk_Upload_Template',
+                sheetName: 'Rooms',
+                columns: [
+                    { header: 'Room Number', key: 'room_number' },
+                    { header: 'Building', key: 'building' },
+                    { header: 'Capacity', key: 'capacity' },
+                    { header: 'Type', key: 'type' },
+                    { header: 'Department Code', key: 'department_code' },
+                    { header: 'Lab Type (Optional)', key: 'lab_type' }
+                ],
+                data: [
+                    { room_number: '101', building: 'Main Block', capacity: 60, type: 'theory', department_code: 'CSE', lab_type: '' },
+                    { room_number: 'Lab-1', building: 'Main Block', capacity: 30, type: 'lab', department_code: 'CSE', lab_type: 'Computer Lab' },
+                    { room_number: 'A14', building: 'B Block', capacity: 40, type: 'lab', department_code: 'Shared', lab_type: 'Chemistry Lab' }
+                ],
+                notes: [
+                    '✅ Matches Bulk Upload Rooms column format (Row 1 headers ready for upload)',
+                    '✅ Mandatory fields: Room Number, Capacity'
+                ],
+                excludeTitleAndNotes: true
+            });
+            return;
+        }
+
+        const toastId = toast.info('Preparing rooms export...', { autoClose: false });
+        try {
+            let url = `/rooms?page=1&limit=5000&search=${encodeURIComponent(searchTerm)}`;
+            if (buildingFilter) url += `&building=${encodeURIComponent(buildingFilter)}`;
+            if (deptFilter) url += `&department=${deptFilter}`;
+            if (floorFilter) url += `&floor=${floorFilter}`;
+
+            const res = await api.get(url);
+            toast.dismiss(toastId);
+
+            const allRooms = res.data?.data || [];
+            if (allRooms.length === 0) {
+                return toast.warning('No rooms found to export.');
+            }
+
+            const prepared = allRooms.map(r => {
+                const roomIsLab = Number(r.is_lab) === 1 || r.is_lab === true || r.room_type === 'lab';
+                return {
+                    room_number: r.room_number,
+                    building: r.building || 'Main Block',
+                    capacity: r.capacity,
+                    type: roomIsLab ? 'lab' : 'theory',
+                    department_code: r.department_code || 'Shared',
+                    lab_type: roomIsLab ? (r.lab_type || '') : '',
+                    department_name: r.department_name || 'Shared / Common',
+                    smart_room: (Number(r.is_smart_room) === 1 || r.is_smart_room === true) ? 'Yes' : 'No',
+                    incharges: (r.incharges && r.incharges.length > 0) ? r.incharges.map(i => i.label).join(', ') : '',
+                    status: (Number(r.is_active) === 1 || r.is_active === true) ? 'Active' : 'Inactive'
+                };
+            });
+
+            const currentDate = new Date().toISOString().split('T')[0];
+            const deptLabel = deptFilter
+                ? (departments.find(d => String(d.id) === String(deptFilter))?.short_code || 'Filtered')
+                : 'All_Depts';
+
+            await exportToExcel({
+                filename: `Rooms_${deptLabel}_${currentDate}`,
+                sheetName: 'Rooms',
+                columns: [
+                    { header: 'Room Number', key: 'room_number' },
+                    { header: 'Building', key: 'building' },
+                    { header: 'Capacity', key: 'capacity' },
+                    { header: 'Type', key: 'type' },
+                    { header: 'Department Code', key: 'department_code' },
+                    { header: 'Lab Type (Optional)', key: 'lab_type' },
+                    { header: 'Department Name', key: 'department_name' },
+                    { header: 'Smart Room', key: 'smart_room' },
+                    { header: 'Lab Incharges', key: 'incharges' },
+                    { header: 'Status', key: 'status' }
+                ],
+                data: prepared,
+                notes: [
+                    '✅ Row 1 headers match Bulk Upload Rooms template (re-upload compatible)',
+                    '✅ Includes Smart Room, Lab Type, Lab Incharges, and Status'
+                ],
+                excludeTitleAndNotes: true
+            });
+        } catch (error) {
+            toast.dismiss(toastId);
+            toast.error('Failed to export rooms.');
+        }
     };
 
     const handleBulkUpload = async (e) => {
@@ -331,6 +429,45 @@ const Rooms = () => {
                     <span className="d-none d-sm-inline">Bulk Upload Rooms</span>
                     <span className="d-sm-none">Bulk Upload</span>
                 </button>
+                <div className="dropdown d-inline-block flex-shrink-0" style={{ position: 'relative' }}>
+                    <button
+                        className="btn btn-sm btn-outline-success rounded-pill shadow-sm dropdown-toggle d-inline-flex align-items-center justify-content-center text-nowrap"
+                        type="button"
+                        onClick={() => setShowExportDropdown(prev => !prev)}
+                        onBlur={() => setTimeout(() => setShowExportDropdown(false), 200)}
+                    >
+                        <i className="bi bi-file-earmark-excel me-1"></i>
+                        <span className="d-none d-sm-inline">Export Excel</span>
+                        <span className="d-sm-none">Export</span>
+                    </button>
+                    {showExportDropdown && (
+                        <ul className="dropdown-menu dropdown-menu-end shadow show" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 1050 }}>
+                            <li>
+                                <button className="dropdown-item py-2" onClick={() => handleExportRooms(false)}>
+                                    <div className="d-flex align-items-center">
+                                        <i className="bi bi-download me-2 text-success fs-5"></i>
+                                        <div>
+                                            <strong>Full Data Export (Upload Ready)</strong>
+                                            <div className="small text-muted" style={{ whiteSpace: 'normal', maxWidth: '250px' }}>Download all rooms in Bulk Upload format with Smart &amp; Incharge info.</div>
+                                        </div>
+                                    </div>
+                                </button>
+                            </li>
+                            <li><hr className="dropdown-divider" /></li>
+                            <li>
+                                <button className="dropdown-item py-2" onClick={() => handleExportRooms(true)}>
+                                    <div className="d-flex align-items-center">
+                                        <i className="bi bi-file-earmark-spreadsheet me-2 text-primary fs-5"></i>
+                                        <div>
+                                            <strong>Export Template (Sample)</strong>
+                                            <div className="small text-muted" style={{ whiteSpace: 'normal', maxWidth: '250px' }}>Download clean Bulk Upload Rooms template (.xlsx).</div>
+                                        </div>
+                                    </div>
+                                </button>
+                            </li>
+                        </ul>
+                    )}
+                </div>
             </div>
 
             {/* ── Room Stats Overview ── */}
@@ -483,10 +620,17 @@ const Rooms = () => {
                             </div>
                         </td>
                         <td style={{ color: 'var(--text-secondary)', fontSize: '13.5px' }}>{room.building || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Not specified</span>}</td>
-                        <td style={{ color: 'var(--text-secondary)', fontSize: '13.5px' }}>{room.department_name || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Shared</span>}</td>
+                        <td style={{ color: 'var(--text-secondary)', fontSize: '13.5px' }} title={room.department_name || 'Shared'}>
+                            {room.department_code || room.department_name
+                                ? <span className="fw-semibold text-dark">{room.department_code || room.department_name}</span>
+                                : <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Shared</span>}
+                        </td>
                         <td>
                             {room.is_lab ? (
-                                <span className="badge badge-info"><i className="bi bi-pc-display" style={{ marginRight: '4px' }}/>Lab</span>
+                                <span className="badge badge-info" title={room.lab_type ? `Lab: ${room.lab_type}` : 'Laboratory'}>
+                                    <i className="bi bi-pc-display" style={{ marginRight: '4px' }}/>
+                                    Lab{room.lab_type ? ` - ${room.lab_type}` : ''}
+                                </span>
                             ) : (
                                 <span className="badge badge-secondary"><i className="bi bi-easel2" style={{ marginRight: '4px' }}/>Lecture</span>
                             )}
@@ -617,8 +761,33 @@ const Rooms = () => {
                     </div>
 
                     {isLab && (
-                        <div>
-                            <label className="form-label">Lab Incharge(s)</label>
+                        <>
+                            <div>
+                                <label className="form-label">Lab Specialization / Subject Type (Optional)</label>
+                                <input
+                                    type="text"
+                                    list="labTypeSuggestionsAdmin"
+                                    className="form-control"
+                                    placeholder="e.g., Chemistry Lab, Computer Lab, Electrical Lab, Workshop..."
+                                    {...register('lab_type')}
+                                />
+                                <datalist id="labTypeSuggestionsAdmin">
+                                    <option value="Computer Lab" />
+                                    <option value="Chemistry Lab" />
+                                    <option value="Physics Lab" />
+                                    <option value="Electrical Lab" />
+                                    <option value="Electronics Lab" />
+                                    <option value="Mechanical Workshop" />
+                                    <option value="Civil / Cement Lab" />
+                                    <option value="Biotech / Bio Lab" />
+                                    <option value="Agriculture Lab" />
+                                    <option value="Pharmacy Lab" />
+                                    <option value="Language Lab" />
+                                </datalist>
+                                <div className="form-text mt-1">Helpful especially for Shared labs so Smart Room Allocator suggests the exact lab by subject.</div>
+                            </div>
+                            <div>
+                                <label className="form-label">Lab Incharge(s)</label>
                             <Controller
                                 name="incharge_ids"
                                 control={control}
@@ -639,6 +808,7 @@ const Rooms = () => {
                             />
                             <div className="form-text mt-1">If the room is shared, all faculty will appear. If assigned to a department, only that department's faculty will appear.</div>
                         </div>
+                        </>
                     )}
                     {/* Smart Room explanation */}
                     <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 'var(--radius-md)', padding: '10px 14px', fontSize: '12px', color: '#92400e' }}>
@@ -677,7 +847,8 @@ const Rooms = () => {
                     <h5 className="fw-bold text-dark mt-2">Download Template</h5>
                     <p className="text-muted small mb-2">Please use the standard Excel/CSV template for bulk uploading rooms.</p>
                     <p className="small mb-2 fw-semibold">Mandatory fields: Room Number, Capacity</p>
-                    <p className="small mb-3 text-primary fw-semibold"><i className="bi bi-info-circle me-1"></i>Note: For 'Department Code', enter a department short code (e.g. CSE, ME, CE, BCA). Write 'Shared' or leave blank to make it a Shared / Common room.</p>
+                    <p className="small mb-2 text-primary fw-semibold"><i className="bi bi-info-circle me-1"></i>Note: For 'Department Code', enter a department short code (e.g. CSE, ME, CE, BCA). Write 'Shared' or leave blank to make it a Shared / Common room.</p>
+                    <p className="small mb-3 text-info-emphasis fw-semibold"><i className="bi bi-pc-display me-1"></i>Optional 'Lab Type': For <code>lab</code> rooms (especially Shared labs), specify what lab it is (e.g. <code>Chemistry Lab</code>, <code>Computer Lab</code>, <code>Workshop</code>) for smart suggestions.</p>
                     <button type="button" onClick={handleDownloadTemplate} className="btn btn-sm btn-outline-success rounded-pill px-4">
                         <i className="bi bi-download me-2"></i> Download Template
                     </button>

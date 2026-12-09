@@ -4,6 +4,7 @@ import db from '../config/db.js';
 import nodemailer from 'nodemailer';
 import axios from 'axios';
 import NotificationService from '../services/NotificationService.js';
+import { resolveTeacherIdForUser } from '../middlewares/authMiddleware.js';
 
 const transporter = nodemailer.createTransport({
     host: 'smtp.hostinger.com',
@@ -110,6 +111,7 @@ export const login = async (req, res, next) => {
         // --- NORMAL LOGIN FOR FACULTY ---
         // Update last login
         await db.execute('UPDATE users SET last_login_at = NOW() WHERE id = ?', [user.id]);
+        const resolvedTeacherId = user.teacher_id || await resolveTeacherIdForUser(user);
 
         const payload = {
             id: user.id,
@@ -118,7 +120,7 @@ export const login = async (req, res, next) => {
             full_name: user.full_name,
             role: user.role,
             department_id: user.department_id,
-            teacher_id: user.teacher_id,
+            teacher_id: resolvedTeacherId,
             permissions: user.permissions ? (typeof user.permissions === 'string' ? JSON.parse(user.permissions) : user.permissions) : [],
             accessible_departments: user.accessible_departments ? (typeof user.accessible_departments === 'string' ? JSON.parse(user.accessible_departments) : user.accessible_departments) : []
         };
@@ -508,7 +510,7 @@ export const logout = async (req, res) => {
 export const getMe = async (req, res, next) => {
     try {
         const [users] = await db.execute(`
-            SELECT u.id, u.username, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name, u.role, u.department_id, u.teacher_id, u.accessible_departments, u.permissions 
+            SELECT u.id, u.username, u.mobile, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name, u.role, u.department_id, u.teacher_id, u.accessible_departments, u.permissions 
             FROM users u
             LEFT JOIN teachers t ON u.teacher_id = t.id
             WHERE u.id = ? AND u.is_active = 1
@@ -519,6 +521,9 @@ export const getMe = async (req, res, next) => {
         }
 
         const user = users[0];
+        if (!user.teacher_id && user.role === 'FACULTY') {
+            user.teacher_id = await resolveTeacherIdForUser(user);
+        }
         if(user.accessible_departments && typeof user.accessible_departments === 'string'){
             user.accessible_departments = JSON.parse(user.accessible_departments);
         } else if(!user.accessible_departments) {

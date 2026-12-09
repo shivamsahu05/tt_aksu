@@ -10,7 +10,7 @@ import logoImg from '../../assets/logo.png';
 
 const TimetableAnalysis = () => {
     const { user } = useAuth();
-    const isDeptAdmin = user?.role === 'DEPARTMENT_ADMIN';
+    const isDeptAdmin = ['DEPARTMENT_ADMIN', 'FACULTY'].includes(user?.role);
     const [sessions, setSessions] = useState([]);
     const [departments, setDepartments] = useState([]);
     const [selectedSession, setSelectedSession] = useState('');
@@ -259,9 +259,11 @@ const TimetableAnalysis = () => {
             const body = [];
             matrix.rooms.forEach((data, rIdx) => {
                 const isSharedRoom = !data.room.department_id;
+                const deptPart = data.room.department_code || data.room.department_name || (isSharedRoom ? 'General' : '');
+                const bldgPart = data.room.building ? ` - ${data.room.building}` : '';
                 const roomLabel = isSharedRoom
-                    ? `${data.room.room_number} [SHARED]\n(${data.room.department_code || data.room.department_name || 'General'})`
-                    : `${data.room.room_number}\n(${data.room.department_code || data.room.department_name || ''})`;
+                    ? `${data.room.room_number} [SHARED]\n(${deptPart}${bldgPart})`
+                    : `${data.room.room_number}\n(${deptPart}${bldgPart})`;
                 const row = [roomLabel, data.room.capacity];
 
                 schema.days.forEach(day => {
@@ -356,7 +358,9 @@ const TimetableAnalysis = () => {
             wsData.push(headerRow2);
 
             matrix.rooms.forEach(data => {
-                const row = [`${data.room.room_number} (${data.room.department_code || data.room.department_name || ''})`, data.room.capacity];
+                const deptOrShared = data.room.department_id ? (data.room.department_code || data.room.department_name || '') : 'Shared';
+                const bldgSuffix = data.room.building ? ` - ${data.room.building}` : '';
+                const row = [`${data.room.room_number} (${deptOrShared}${bldgSuffix})`, data.room.capacity];
 
                 schema.days.forEach(day => {
                     schema.slots.forEach(slot => {
@@ -513,13 +517,22 @@ const TimetableAnalysis = () => {
                                         freeRooms.map(room => (
                                             <div key={room.id} className="list-group-item d-flex justify-content-between align-items-center py-2 px-2 px-md-3">
                                                 <div>
-                                                    <div className="fw-bold">{room.room_number}</div>
+                                                    <div className="fw-bold d-flex flex-wrap align-items-center gap-1">
+                                                        <span>{room.room_number}</span>
+                                                        {room.building && (
+                                                            <span className="badge bg-light text-dark border fw-normal" style={{ fontSize: '0.7rem' }}>
+                                                                {room.building}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                     <div className="small text-muted" style={{ textTransform: 'capitalize' }}>
                                                         {room.room_type} Room
-                                                        {!selectedDepartment && room.department_name && (
+                                                        {room.department_name ? (
                                                             <span className="ms-1 border-start ps-1 border-secondary-subtle" title={room.department_name}>
-                                                                {room.department_code || room.department_name} <span className="text-secondary opacity-75">({room.building || 'N/A'})</span>
+                                                                {room.department_code || room.department_name}
                                                             </span>
+                                                        ) : (
+                                                            <span className="ms-1 border-start ps-1 border-secondary-subtle">Shared</span>
                                                         )}
                                                     </div>
                                                 </div>
@@ -663,13 +676,13 @@ const TimetableAnalysis = () => {
                                                                         >SHARED</span>
                                                                     )}
                                                                 </div>
-                                                                {!selectedDepartment && data.room.department_name && (
-                                                                    <div className="text-muted fw-normal text-truncate" style={{ fontSize: '10px', maxWidth: '120px' }} title={`${data.room.department_name} (${data.room.building || 'N/A'})`}>
-                                                                        {data.room.department_code || data.room.department_name} <span className="opacity-75">({data.room.building || 'N/A'})</span>
+                                                                {(data.room.department_name || data.room.building) && (
+                                                                    <div className="text-muted fw-normal text-truncate" style={{ fontSize: '10px', maxWidth: '130px' }} title={`${data.room.department_name || 'Shared Room'} (${data.room.building || 'N/A'})`}>
+                                                                        {data.room.department_id
+                                                                            ? `${!selectedDepartment ? `${data.room.department_code || data.room.department_name || ''} ` : ''}(${data.room.building || 'N/A'})`
+                                                                            : `Shared (${data.room.building || 'N/A'})`
+                                                                        }
                                                                     </div>
-                                                                )}
-                                                                {!data.room.department_id && (
-                                                                    <div className="text-muted fw-normal" style={{ fontSize: '10px' }}>General / Shared Room</div>
                                                                 )}
                                                             </td>
                                                             <td className="text-muted bg-white">{data.room.capacity}</td>

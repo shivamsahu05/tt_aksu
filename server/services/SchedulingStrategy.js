@@ -238,7 +238,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
         const homeRoomIds = new Set(Array.from(context.sections.values()).map(s => s.home_room_id).filter(Boolean));
 
-        const findRoom = (allocOrAllocs, subjectType, dayId, slotId, requiredCapacity, isOnline = false, secondSlotId = null) => {
+        const findRoom = (allocOrAllocs, subjectType, dayId, slotId, requiredCapacity, isOnline = false, secondSlotId = null, strict = true) => {
             const allocs = Array.isArray(allocOrAllocs) ? allocOrAllocs : [allocOrAllocs];
             const primaryAlloc = allocs[0];
             const sectionId = primaryAlloc?.section_id;
@@ -253,11 +253,17 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 return true;
             };
 
-            // 1. Explicitly allocated room on any allocation in the block
-            for (const a of allocs) {
-                if (a && a.room_id && isFree(a.room_id)) {
-                    return a.room_id;
+            // 1. Explicitly allocated room on any allocation in the block (from Smart Room Allocator / manual override)
+            const hasExplicitRoom = allocs.some(a => a && a.room_id);
+            if (hasExplicitRoom) {
+                for (const a of allocs) {
+                    if (a && a.room_id && isFree(a.room_id)) {
+                        return a.room_id;
+                    }
                 }
+                // Respect the Smart Room Allocator room strictly during main scheduling pass
+                // so the scheduler picks a free time slot where that allocated room IS available.
+                if (strict) return null;
             }
 
             // 2. Home room check for theory (check all sections in block)
@@ -286,48 +292,73 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 }
             }
 
-            // Pass 1: Matching room type, matching building & dept, capacity >= requiredCapacity, not home room
+            const matchesDeptOrShared = (room) => {
+                if (subjectType === 'lab' && reqDeptId) {
+                    return !room.department_id || Number(room.department_id) === Number(reqDeptId);
+                }
+                return true;
+            };
+
+            const rankBuildingRoom = (room) => {
+                const targetDept = subjectType === 'lab' ? reqDeptId : section?.department_id;
+                if (targetDept && Number(room.department_id) === Number(targetDept)) return 0;
+                if (!room.department_id) return 1; // Shared room
+                return 2;
+            };
+
+            // Pass 1: Matching room type & building, dept/shared preferred, capacity >= requiredCapacity, not home room
+            const pass1 = [];
             for (const [roomId, room] of context.rooms.entries()) {
                 if (room.room_type === subjectType || room.room_type === 'both') {
-                    if (requiredBuildingId && room.building_id !== requiredBuildingId) continue;
-                    if (subjectType === 'lab' && reqDeptId && room.department_id !== reqDeptId) continue;
-                    if (room.capacity >= requiredCapacity && !homeRoomIds.has(roomId)) {
-                        if (isFree(roomId)) return roomId;
+                    if (requiredBuildingId && Number(room.building_id) !== Number(requiredBuildingId)) continue;
+                    if (!matchesDeptOrShared(room)) continue;
+                    if (room.capacity >= requiredCapacity && !homeRoomIds.has(roomId) && isFree(roomId)) {
+                        pass1.push(room);
                     }
                 }
             }
+            if (pass1.length > 0) {
+                pass1.sort((a, b) => rankBuildingRoom(a) - rankBuildingRoom(b) || a.capacity - b.capacity);
+                return pass1[0].id;
+            }
 
-            // Pass 2: Matching room type, matching building & dept, capacity >= requiredCapacity (including home rooms if unoccupied)
+            // Pass 2: Matching room type & building, dept/shared preferred, capacity >= requiredCapacity (including home rooms if unoccupied)
+            const pass2 = [];
             for (const [roomId, room] of context.rooms.entries()) {
                 if (room.room_type === subjectType || room.room_type === 'both') {
-                    if (requiredBuildingId && room.building_id !== requiredBuildingId) continue;
-                    if (subjectType === 'lab' && reqDeptId && room.department_id !== reqDeptId) continue;
-                    if (room.capacity >= requiredCapacity) {
-                        if (isFree(roomId)) return roomId;
+                    if (requiredBuildingId && Number(room.building_id) !== Number(requiredBuildingId)) continue;
+                    if (!matchesDeptOrShared(room)) continue;
+                    if (room.capacity >= requiredCapacity && isFree(roomId)) {
+                        pass2.push(room);
                     }
                 }
             }
+            if (pass2.length > 0) {
+                pass2.sort((a, b) => rankBuildingRoom(a) - rankBuildingRoom(b) || a.capacity - b.capacity);
+                return pass2[0].id;
+            }
 
-            // Pass 3 (Graceful Fallback - capacity relaxed):
-            // In case combined merged strength exceeds room sizes (e.g. 60+60=120 or large class)
-            // or all exact rooms are busy, find the LARGEST AVAILABLE room in dept/building!
+            // Pass 3 (Graceful Fallback within Building - capacity relaxed):
+            // Find the LARGEST AVAILABLE room inside the class's required building before ever considering another building
             const candidateRooms = [];
             for (const [roomId, room] of context.rooms.entries()) {
                 if (room.room_type === subjectType || room.room_type === 'both') {
-                    if (requiredBuildingId && room.building_id !== requiredBuildingId) continue;
-                    if (subjectType === 'lab' && reqDeptId && room.department_id !== reqDeptId) continue;
+                    if (requiredBuildingId && Number(room.building_id) !== Number(requiredBuildingId)) continue;
+                    if (!matchesDeptOrShared(room)) continue;
                     if (isFree(roomId)) {
                         candidateRooms.push(room);
                     }
                 }
             }
             if (candidateRooms.length > 0) {
-                candidateRooms.sort((a, b) => b.capacity - a.capacity);
+                candidateRooms.sort((a, b) => rankBuildingRoom(a) - rankBuildingRoom(b) || b.capacity - a.capacity);
                 return candidateRooms[0].id;
             }
 
-            // Pass 4 (College-Wide Fallback):
-            // Relax building/department constraints so a class is NEVER dropped for lack of a room
+            // Strict pass stops here so the scheduler looks for another free time slot in the class's building
+            if (strict) return null;
+
+            // Pass 4 (College-Wide Fallback - last resort only when no slot in the building exists):
             const anyCandidates = [];
             for (const [roomId, room] of context.rooms.entries()) {
                 if (room.room_type === subjectType || room.room_type === 'both') {
@@ -468,59 +499,62 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 });
 
 
-                for (const { day, slot } of validSlotsForBlock) {
+                for (const strictPass of [true, false]) {
                     if (scheduled) break;
+                    for (const { day, slot } of validSlotsForBlock) {
+                        if (scheduled) break;
 
-                    let blockValid = true;
-                    let pushedCount = 0;
+                        let blockValid = true;
+                        let pushedCount = 0;
 
-                    const reqCapacityShared = block.allocations.reduce((sum, a) => {
-                        const s = context.sections.get(a.section_id);
-                        return sum + (s ? s.student_strength : 0);
-                    }, 0);
+                        const reqCapacityShared = block.allocations.reduce((sum, a) => {
+                            const s = context.sections.get(a.section_id);
+                            return sum + (s ? s.student_strength : 0);
+                        }, 0);
 
-                    let sharedRoomId = null;
-                    if (block.isShared) {
-                        if (!isOnline) sharedRoomId = findRoom(block.allocations, 'theory', day.id, slot.id, reqCapacityShared, isOnline);
-                        if (!sharedRoomId && !isOnline) blockValid = false;
-                    }
+                        let sharedRoomId = null;
+                        if (block.isShared) {
+                            if (!isOnline) sharedRoomId = findRoom(block.allocations, 'theory', day.id, slot.id, reqCapacityShared, isOnline, null, strictPass);
+                            if (!sharedRoomId && !isOnline) blockValid = false;
+                        }
 
-                    if (blockValid) {
-                        for (const alloc of block.allocations) {
-                            const sec = context.sections.get(alloc.section_id);
-                            const reqCapSplit = sec ? sec.student_strength : 0;
+                        if (blockValid) {
+                            for (const alloc of block.allocations) {
+                                const sec = context.sections.get(alloc.section_id);
+                                const reqCapSplit = sec ? sec.student_strength : 0;
 
-                            let roomId = sharedRoomId;
-                            if (!block.isShared) {
-                                if (!isOnline) roomId = findRoom(alloc, 'theory', day.id, slot.id, reqCapSplit, isOnline);
-                            }
+                                let roomId = sharedRoomId;
+                                if (!block.isShared) {
+                                    if (!isOnline) roomId = findRoom(alloc, 'theory', day.id, slot.id, reqCapSplit, isOnline, null, strictPass);
+                                }
 
-                            if (!roomId && !isOnline) { blockValid = false; break; }
+                                if (!roomId && !isOnline) { blockValid = false; break; }
 
-                            const prop = {
-                                session_id: alloc.session_id, section_id: alloc.section_id, subject_id: alloc.subject_id,
-                                teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId, day_id: day.id, time_slot_id: slot.id, status: 'active',
-                                isShared: block.isShared,
-                                is_online: isOnline ? 1 : 0
-                            };
+                                const prop = {
+                                    session_id: alloc.session_id, section_id: alloc.section_id, subject_id: alloc.subject_id,
+                                    teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId, day_id: day.id, time_slot_id: slot.id, status: 'active',
+                                    isShared: block.isShared,
+                                    is_online: isOnline ? 1 : 0
+                                };
 
-                            const val = this.conflictEngine.validateAssignment(prop);
-                            if (val.valid) {
-                                newEntries.push(prop);
-                                pushedCount++;
-                            } else {
-                                blockValid = false;
-                                break;
+                                const val = this.conflictEngine.validateAssignment(prop);
+                                if (val.valid) {
+                                    newEntries.push(prop);
+                                    pushedCount++;
+                                } else {
+                                    blockValid = false;
+                                    break;
+                                }
                             }
                         }
-                    }
 
-                    if (blockValid) {
-                        scheduled = true;
-                    } else {
-                        // Rollback
-                        for (let p = 0; p < pushedCount; p++) {
-                            newEntries.pop();
+                        if (blockValid) {
+                            scheduled = true;
+                        } else {
+                            // Rollback
+                            for (let p = 0; p < pushedCount; p++) {
+                                newEntries.pop();
+                            }
                         }
                     }
                 }
@@ -646,67 +680,70 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     return score(b) - score(a);
                 });
 
-                for (const { day, slot1, slot2 } of validPairsForBlock) {
+                for (const strictPass of [true, false]) {
                     if (scheduled) break;
+                    for (const { day, slot1, slot2 } of validPairsForBlock) {
+                        if (scheduled) break;
 
-                    let blockValid = true;
-                    let pushedCount = 0;
+                        let blockValid = true;
+                        let pushedCount = 0;
 
-                    const reqCapacityShared = block.allocations.reduce((sum, a) => {
-                        const s = context.sections.get(a.section_id);
-                        return sum + (s ? s.student_strength : 0);
-                    }, 0);
+                        const reqCapacityShared = block.allocations.reduce((sum, a) => {
+                            const s = context.sections.get(a.section_id);
+                            return sum + (s ? s.student_strength : 0);
+                        }, 0);
 
-                    let sharedRoomId = null;
-                    if (block.isShared) {
-                        if (!isOnline) sharedRoomId = findRoom(block.allocations, 'lab', day.id, slot1.id, reqCapacityShared, isOnline, slot2.id);
-                        if (!sharedRoomId && !isOnline) blockValid = false;
-                    }
+                        let sharedRoomId = null;
+                        if (block.isShared) {
+                            if (!isOnline) sharedRoomId = findRoom(block.allocations, 'lab', day.id, slot1.id, reqCapacityShared, isOnline, slot2.id, strictPass);
+                            if (!sharedRoomId && !isOnline) blockValid = false;
+                        }
 
-                    if (blockValid) {
-                        const labGroupId = uuidv4();
-                        for (const alloc of block.allocations) {
-                            const sec = context.sections.get(alloc.section_id);
-                            const reqCapSplit = sec ? sec.student_strength : 0;
+                        if (blockValid) {
+                            const labGroupId = uuidv4();
+                            for (const alloc of block.allocations) {
+                                const sec = context.sections.get(alloc.section_id);
+                                const reqCapSplit = sec ? sec.student_strength : 0;
 
-                            let roomId1 = sharedRoomId;
-                            if (!block.isShared) {
-                                if (!isOnline) roomId1 = findRoom(alloc, 'lab', day.id, slot1.id, reqCapSplit, isOnline, slot2.id);
-                            }
+                                let roomId1 = sharedRoomId;
+                                if (!block.isShared) {
+                                    if (!isOnline) roomId1 = findRoom(alloc, 'lab', day.id, slot1.id, reqCapSplit, isOnline, slot2.id, strictPass);
+                                }
 
-                            if (!roomId1 && !isOnline) { blockValid = false; break; }
+                                if (!roomId1 && !isOnline) { blockValid = false; break; }
 
-                            const prop1 = {
-                                session_id: alloc.session_id, section_id: alloc.section_id, subject_id: alloc.subject_id,
-                                teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId1, day_id: day.id, time_slot_id: slot1.id,
-                                status: 'active', lab_group_id: labGroupId, isShared: block.isShared,
-                                is_online: isOnline ? 1 : 0
-                            };
-                            const prop2 = { ...prop1, time_slot_id: slot2.id };
+                                const prop1 = {
+                                    session_id: alloc.session_id, section_id: alloc.section_id, subject_id: alloc.subject_id,
+                                    teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId1, day_id: day.id, time_slot_id: slot1.id,
+                                    status: 'active', lab_group_id: labGroupId, isShared: block.isShared,
+                                    is_online: isOnline ? 1 : 0
+                                };
+                                const prop2 = { ...prop1, time_slot_id: slot2.id };
 
-                            const val1 = this.conflictEngine.validateAssignment(prop1);
-                            if (val1.valid) {
-                                newEntries.push(prop1);
-                                const val2 = this.conflictEngine.validateAssignment(prop2);
-                                if (val2.valid) {
-                                    newEntries.push(prop2);
-                                    pushedCount += 2;
+                                const val1 = this.conflictEngine.validateAssignment(prop1);
+                                if (val1.valid) {
+                                    newEntries.push(prop1);
+                                    const val2 = this.conflictEngine.validateAssignment(prop2);
+                                    if (val2.valid) {
+                                        newEntries.push(prop2);
+                                        pushedCount += 2;
+                                    } else {
+                                        newEntries.pop(); // rollback prop1
+                                        blockValid = false; break;
+                                    }
                                 } else {
-                                    newEntries.pop(); // rollback prop1
                                     blockValid = false; break;
                                 }
-                            } else {
-                                blockValid = false; break;
                             }
                         }
-                    }
 
-                    if (blockValid) {
-                        scheduled = true;
-                    } else {
-                        // Rollback
-                        for (let p = 0; p < pushedCount; p++) {
-                            newEntries.pop();
+                        if (blockValid) {
+                            scheduled = true;
+                        } else {
+                            // Rollback
+                            for (let p = 0; p < pushedCount; p++) {
+                                newEntries.pop();
+                            }
                         }
                     }
                 }
@@ -1047,7 +1084,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     if (requiredBuildingId && r.building_id !== requiredBuildingId) return false;
                     if (isLab && r.room_type !== 'lab') return false;
                     if (!isLab && r.room_type === 'lab') return false;
-                    if (isLab && reqDeptId && r.department_id !== reqDeptId) return false;
+                    if (isLab && reqDeptId && r.department_id && r.department_id !== reqDeptId) return false;
                     if (r.capacity < minCapacity * 0.70) return false;
                     return true;
                 });
@@ -1558,7 +1595,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
             const findRoom = (dayId, slotId, minCapacity, preferredRoomId, requiredBuildingId) => {
                 if (preferredRoomId) {
-                    const isBusy = newEntries.some(e => e.room_id === preferredRoomId && e.day_id === dayId && e.time_slot_id === slotId);
+                    const isBusy = newEntries.some(e => e.room_id === preferredRoomId && e.day_id === dayId && e.time_slot_id === slotId) ||
+                        (context.timetable && context.timetable.some(e => e.room_id === preferredRoomId && e.day_id === dayId && e.time_slot_id === slotId));
                     if (!isBusy) return preferredRoomId;
                 }
                 const candidates = Array.from(context.rooms.values()).filter(r => {
@@ -1569,7 +1607,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 });
                 candidates.sort((a, b) => a.capacity - b.capacity);
                 for (const room of candidates) {
-                    const isBusy = newEntries.some(e => e.room_id === room.id && e.day_id === dayId && e.time_slot_id === slotId);
+                    const isBusy = newEntries.some(e => e.room_id === room.id && e.day_id === dayId && e.time_slot_id === slotId) ||
+                        (context.timetable && context.timetable.some(e => e.room_id === room.id && e.day_id === dayId && e.time_slot_id === slotId));
                     if (!isBusy) return room.id;
                 }
                 return null;

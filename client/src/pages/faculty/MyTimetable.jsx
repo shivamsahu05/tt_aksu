@@ -179,9 +179,19 @@ const MyTimetable = () => {
                 try {
                     const res = await api.get('/teachers?limit=1000');
                     if (res.data.success) {
-                        setTargets(res.data.data);
-                        if (!selectedTarget || selectedTarget.toString() !== user?.teacher_id?.toString()) {
-                            setSelectedTarget(user?.teacher_id);
+                        const tList = res.data.data || [];
+                        setTargets(tList);
+                        let targetTeacherId = user?.teacher_id || null;
+                        if (!targetTeacherId && user?.username) {
+                            const normName = String(user.full_name || user.username).replace(/\s+/g, ' ').trim().toLowerCase();
+                            const matched = tList.find(t =>
+                                String(t.full_name || '').replace(/\s+/g, ' ').trim().toLowerCase() === normName ||
+                                (user.mobile && t.mobile && String(t.mobile).trim() === String(user.mobile).trim())
+                            );
+                            if (matched) targetTeacherId = matched.id;
+                        }
+                        if (targetTeacherId && String(selectedTarget || '') !== String(targetTeacherId)) {
+                            setSelectedTarget(targetTeacherId);
                         }
                     }
                 } catch (e) {

@@ -316,15 +316,16 @@ export const createAllocation = async (req, res, next) => {
         }
 
         const [existing] = await db.query(
-            'SELECT id FROM section_subjects WHERE section_id = ? AND subject_id = ? AND allocation_type = ?', 
+            'SELECT id, room_id FROM section_subjects WHERE section_id = ? AND subject_id = ? AND allocation_type = ?', 
             [section_id, subject_id, allocation_type]
         );
         
         if (existing.length > 0) {
+            const preservedRoomId = req.body.room_id !== undefined ? req.body.room_id : existing[0].room_id;
             // Self-heal: If an orphaned or hidden allocation exists, update it instead of failing
             await db.query(
                 'UPDATE section_subjects SET teacher_id = ?, room_id = ?, is_online = ?, conduct_in_teacher_dept = ? WHERE id = ?',
-                [teacher_id, room_id, is_online ? 1 : 0, conduct_in_teacher_dept ? 1 : 0, existing[0].id]
+                [teacher_id, preservedRoomId, is_online ? 1 : 0, conduct_in_teacher_dept ? 1 : 0, existing[0].id]
             );
             
             if (is_class_teacher) {
@@ -363,19 +364,25 @@ export const updateAllocation = async (req, res, next) => {
         }
 
         const { id } = req.params;
-        const { teacher_id, is_class_teacher, room_id = null, is_online = 0, conduct_in_teacher_dept = 0 } = req.body;
+        const { teacher_id, is_class_teacher, is_online = 0, conduct_in_teacher_dept = 0 } = req.body;
         
         // Check scope
-        if (req.departmentId) {
-            const [deptCheck] = await db.query('SELECT c.department_id FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE ss.id = ?', [id]);
-            if (deptCheck.length > 0 && deptCheck[0].department_id !== req.departmentId) {
-                return res.status(403).json({ success: false, message: 'Forbidden' });
-            }
+        const [allocRows] = await db.query(
+            'SELECT ss.id, ss.room_id, c.department_id FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE ss.id = ?',
+            [id]
+        );
+        if (allocRows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Allocation not found' });
         }
+        if (req.departmentId && allocRows[0].department_id !== req.departmentId) {
+            return res.status(403).json({ success: false, message: 'Forbidden' });
+        }
+
+        const finalRoomId = req.body.room_id !== undefined ? req.body.room_id : allocRows[0].room_id;
 
         const [result] = await db.query(
             'UPDATE section_subjects SET teacher_id = ?, room_id = ?, is_online = ?, conduct_in_teacher_dept = ? WHERE id = ?',
-            [teacher_id, room_id, is_online ? 1 : 0, conduct_in_teacher_dept ? 1 : 0, id]
+            [teacher_id, finalRoomId, is_online ? 1 : 0, conduct_in_teacher_dept ? 1 : 0, id]
         );
 
         if (result.affectedRows === 0) {

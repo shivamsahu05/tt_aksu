@@ -124,6 +124,7 @@ const Sidebar = ({ isOpen, setIsOpen, isCollapsed, setIsCollapsed }) => {
     // Inject extra menus for FACULTY if they have specific permissions
     if (role === 'FACULTY' && user?.permissions && user.permissions.length > 0) {
         const extraMasterData = [];
+        const extraScheduling = [];
         const extraOperations = [];
         
         if (user.permissions.includes('manage_subjects')) {
@@ -135,6 +136,17 @@ const Sidebar = ({ isOpen, setIsOpen, isCollapsed, setIsCollapsed }) => {
         if (user.permissions.includes('manage_rooms')) {
             extraMasterData.push({ to: '/faculty/rooms', icon: 'bi-building', label: 'Manage Rooms' });
         }
+
+        if (user.permissions.includes('manage_timetable')) {
+            extraScheduling.push({ to: '/faculty/timetable-manager', icon: 'bi-grid-3x3-gap-fill', label: 'Manage Timetable' });
+        }
+        if (user.permissions.includes('manage_daily_timetable')) {
+            extraScheduling.push({ to: '/faculty/timetable/daily', icon: 'bi-calendar-day', label: 'Daily Class TT' });
+        }
+        if (user.permissions.includes('manage_reports')) {
+            extraScheduling.push({ to: '/faculty/timetable/reports', icon: 'bi-file-earmark-bar-graph', label: 'Timetable Reports' });
+            extraScheduling.push({ to: '/faculty/timetable/analysis', icon: 'bi-graph-up-arrow', label: 'Deep Analysis' });
+        }
         
         if (user.permissions.includes('manage_leaves')) {
             extraOperations.push({ to: '/faculty/manage-leaves', icon: 'bi-calendar-check-fill', label: 'Manage Leaves' });
@@ -145,6 +157,9 @@ const Sidebar = ({ isOpen, setIsOpen, isCollapsed, setIsCollapsed }) => {
         
         if (extraMasterData.length > 0) {
             groups.push({ group: 'Delegated Master Data', items: extraMasterData });
+        }
+        if (extraScheduling.length > 0) {
+            groups.push({ group: 'Delegated Scheduling', items: extraScheduling });
         }
         if (extraOperations.length > 0) {
             groups.push({ group: 'Delegated Operations', items: extraOperations });

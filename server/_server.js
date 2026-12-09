@@ -631,6 +631,28 @@ const autoPatchDb = async () => {
         console.error('Error patching classes yearly support:', e.message);
     }
 
+    // Patch 4c: Rooms optional lab_type column (for Shared / Specialized Lab identification)
+    try {
+        const [rCols] = await db.query("SHOW COLUMNS FROM rooms");
+        if (!rCols.some(col => col.Field === 'lab_type')) {
+            await db.query('ALTER TABLE rooms ADD COLUMN lab_type VARCHAR(100) NULL AFTER room_type');
+            console.log('Added lab_type column to rooms table.');
+        }
+    } catch (e) {
+        console.error('Error patching rooms lab_type column:', e.message);
+    }
+
+    // Patch 4d: Department-wise Timetable ON/OFF toggle (Super Admin only)
+    try {
+        const [dCols] = await db.query("SHOW COLUMNS FROM departments");
+        if (!dCols.some(col => col.Field === 'timetable_enabled')) {
+            await db.query('ALTER TABLE departments ADD COLUMN timetable_enabled TINYINT(1) NOT NULL DEFAULT 1 AFTER is_active');
+            console.log('Added timetable_enabled column to departments table.');
+        }
+    } catch (e) {
+        console.error('Error patching departments timetable_enabled column:', e.message);
+    }
+
     // Patch 5: SMS & WhatsApp Logs table for automated pre-class alerts & OTP delivery logs
     try {
         await db.query(`

@@ -9,31 +9,7 @@ import XLSX from 'xlsx-js-style';
 import { useLocation } from 'react-router-dom';
 import logoImg from '../../assets/logo.png';
 import Swal from 'sweetalert2';
-
-
-const renderRoomBadge = (rStr) => {
-    if (!rStr) return null;
-    if (rStr.includes(' - ')) {
-        const parts = rStr.split(' - ');
-        const room = parts[0];
-        const block = parts[1];
-        return (
-            <span className="d-inline-flex align-items-center">
-                [{room}]
-                <span className="badge bg-warning text-dark border border-warning ms-1 px-1 py-0 shadow-sm" style={{ fontSize: '0.65rem', lineHeight: '1.2' }}>{block}</span>
-            </span>
-        );
-    }
-    return <span>[{rStr}]</span>;
-};
-
-const formatRoomName = (entry) => {
-    if (!entry || !entry.room_number) return null;
-    if (entry.room_building_id && entry.class_building_id && entry.room_building_id !== entry.class_building_id) {
-        return `${entry.room_number} - ${entry.room_building_name || 'Other Block'}`;
-    }
-    return entry.room_number;
-};
+import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
 
 
 const getSubjectColor = (subjectStr) => {
@@ -90,7 +66,7 @@ const isLibraryEntry = (e) => {
 
 const TimetableReports = () => {
     const { user } = useAuth();
-    const isDeptAdmin = user?.role === 'DEPARTMENT_ADMIN';
+    const isDeptAdmin = ['DEPARTMENT_ADMIN', 'FACULTY'].includes(user?.role);
     const location = useLocation();
     const [sessions, setSessions] = useState([]);
     const [departments, setDepartments] = useState([]);
@@ -609,7 +585,8 @@ const TimetableReports = () => {
                             allSectionIds: groupSecs.map(s => s.id),
                             name: getShortMergedName(groupSecs),
                             isMerged: true,
-                            room_number: [...new Set(groupSecs.map(s => s.room_number || '-'))].join(' / '),
+                            room_number: [...new Set(groupSecs.map(s => formatHomeRoomName(s)))].join(' / '),
+                            home_room_names: groupSecs.map(s => formatRoomName(s)).filter(Boolean),
                             strength: groupSecs.reduce((sum, s) => sum + (s.student_strength || 0), 0),
                             capacity: Array.from(new Map(groupSecs.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || 0
                         });
@@ -620,7 +597,8 @@ const TimetableReports = () => {
                         allSectionIds: [sec.id],
                         name: getSectionDisplayName(sec),
                         isMerged: false,
-                        room_number: sec.room_number || '-',
+                        room_number: formatHomeRoomName(sec),
+                        home_room_names: [formatRoomName(sec)].filter(Boolean),
                         strength: sec.student_strength || 0,
                         capacity: sec.capacity || 0
                     });
@@ -691,7 +669,8 @@ const TimetableReports = () => {
                                 allSectionIds: groupSecs.map(s => s.id),
                                 name: getShortMergedName(groupSecs),
                                 isMerged: true,
-                                room_number: [...new Set(groupSecs.map(s => s.room_number || '-'))].join(' / '),
+                                room_number: [...new Set(groupSecs.map(s => formatHomeRoomName(s)))].join(' / '),
+                                home_room_names: groupSecs.map(s => formatRoomName(s)).filter(Boolean),
                                 strength: groupSecs.reduce((sum, s) => sum + (s.student_strength || 0), 0),
                                 capacity: Array.from(new Map(groupSecs.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || 0
                             });
@@ -702,7 +681,8 @@ const TimetableReports = () => {
                             allSectionIds: [sec.id],
                             name: getSectionDisplayName(sec),
                             isMerged: false,
-                            room_number: sec.room_number || '-',
+                            room_number: formatHomeRoomName(sec),
+                            home_room_names: [formatRoomName(sec)].filter(Boolean),
                             strength: sec.student_strength || 0,
                             capacity: sec.capacity || 0
                         });
@@ -1061,17 +1041,20 @@ const TimetableReports = () => {
                                                                                     if (!isLib && !isRem && Number(e.is_online) === 1) tags.push('ONLINE');
                                                                                     if (!isLib && !isRem && isNptelSubject(e)) tags.push('MOOC');
                                                                                     const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
-                                                                                    const roomStr = isLib ? '' : (e.room_number && (isLab || e.room_number !== cls.room_number)) ? `[${e.room_number}]` : (e.room_number ? `[${e.room_number}]` : '');
+                                                                                    const formattedRoom = isLib ? null : formatRoomName(e);
+                                                                                    const isSL = isSelfLearningEntry(e);
+                                                                                    const teacherPart = isRem ? 'Class Teacher' : (isSL || isLib) ? '' : (isLab ? (e.teacher_name || e.teacher_short_name || 'N/A') : (e.teacher_short_name || 'N/A'));
 
                                                                                     return (
-                                                                                        <div key={idx} className={`p-0 px-1 ${idx < cellEntries.length - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`} style={{ minHeight: '32px', overflow: 'hidden' }}>
-                                                                                            <div className="fw-bold text-truncate" style={{ color: colorStyle.text, fontSize: '12px' }} title={baseName}>
-                                                                                                {labDisplayName}{roomStr}
-                                                                                                {tags.length > 0 && <span className="text-primary ms-1">{tagStr}</span>}
+                                                                                        <div key={idx} className={`p-0 px-1 ${idx < cellEntries.length - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`} style={{ minHeight: '32px' }}>
+                                                                                            <div className="fw-bold d-flex flex-wrap justify-content-center align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
+                                                                                                <span>{labDisplayName}</span>
+                                                                                                {formattedRoom && <span style={{ fontSize: '11px' }}>{renderRoomBadge(formattedRoom)}</span>}
+                                                                                                {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
                                                                                             </div>
-                                                                                            {!isLib && (
-                                                                                                <div className="text-dark fw-bold text-truncate" style={{ fontSize: '13px' }} title={isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : e.teacher_name}>
-                                                                                                    {isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : (isLab ? (e.teacher_name || e.teacher_short_name || 'N/A') : (e.teacher_short_name || 'N/A'))}
+                                                                                            {!isLib && teacherPart && (
+                                                                                                <div className="text-dark fw-bold text-truncate" style={{ fontSize: '13px' }} title={isRem ? 'Class Teacher' : e.teacher_name}>
+                                                                                                    {teacherPart}
                                                                                                 </div>
                                                                                             )}
                                                                                         </div>
@@ -1129,9 +1112,9 @@ const TimetableReports = () => {
                                                                         const isShared = entries.length === cls.allSectionIds.length;
                                                                         const rooms = [...new Set(entries.map(e => formatRoomName(e)).filter(Boolean))];
 
-                                                                        const homeRooms = cls.room_number ? cls.room_number.split(' / ') : [];
+                                                                        const homeRooms = cls.home_room_names || (cls.room_number ? cls.room_number.split(' / ') : []);
                                                                         const isHomeRoom = rooms.length > 0 && rooms.every(r => homeRooms.includes(r));
-                                                                        const shouldShowRoom = !isShared || !isHomeRoom;
+                                                                        const shouldShowRoom = !isShared || !isHomeRoom || rooms.some(r => r.includes(' - '));
 
                                                                         const tags = [];
                                                                         if (!isLib && !isRem && Number(e0.is_online) === 1) tags.push('ONLINE');
@@ -1140,15 +1123,15 @@ const TimetableReports = () => {
 
                                                                         return (
                                                                             <div key={cardIdx} className={`p-0 px-1 ${cardIdx < subjectMap.size - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
-                                                                                style={{ minHeight: '32px', overflow: 'hidden' }}>
-                                                                                <div className="fw-bold text-truncate" style={{ color: colorStyle.text, fontSize: '12px' }} title={baseName0}>
-                                                                                    {displayName}
+                                                                                style={{ minHeight: '32px' }}>
+                                                                                <div className="fw-bold d-flex flex-wrap justify-content-center align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName0}>
+                                                                                    <span>{displayName}</span>
                                                                                     {rooms.length > 0 && shouldShowRoom && !isLib && (
-                                                                                        <span className="ms-1" style={{ fontSize: '12px' }}>
+                                                                                        <span style={{ fontSize: '11px' }}>
                                                                                             {isShared ? rooms.map((r, ri) => <React.Fragment key={ri}>{ri > 0 ? ', ' : ''}{renderRoomBadge(r)}</React.Fragment>) : rooms.map((r, ri) => <span key={ri} className="me-1">{renderRoomBadge(r)}</span>)}
                                                                                         </span>
                                                                                     )}
-                                                                                    {tags.length > 0 && <span className="text-primary ms-1">{tagStr}</span>}
+                                                                                    {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
                                                                                 </div>
                                                                                 {!isLib && (
                                                                                     <div className="text-dark fw-bold text-truncate" style={{ fontSize: '13px' }} title={isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : e0.teacher_name}>
@@ -1170,7 +1153,7 @@ const TimetableReports = () => {
                                                                         </td>
                                                                     );
                                                                 })}
-                                                                <td className="bg-light text-center fw-bold align-middle text-muted">{cls.room_number}</td>
+                                                                <td className="bg-light text-center fw-bold align-middle text-muted">{renderHomeRoomLabel(cls.room_number)}</td>
                                                                 <td className="bg-light text-center align-middle">
                                                                     <span className={cls.strength > cls.capacity && cls.capacity > 0 ? 'text-danger fw-bold' : ''}>{cls.strength}</span> / {cls.capacity || '-'}
                                                                 </td>

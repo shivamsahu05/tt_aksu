@@ -115,6 +115,41 @@ export const updateDepartment = async (req, res, next) => {
     }
 };
 
+// @route   PATCH /api/departments/:id/timetable-status
+// Toggle department timetable ON (1) or OFF (0) — Super Admin only
+export const toggleDepartmentTimetableStatus = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        const { timetable_enabled } = req.body;
+        if (timetable_enabled === undefined) {
+            return res.status(400).json({ success: false, message: 'timetable_enabled is required' });
+        }
+
+        const nextVal = (timetable_enabled === true || Number(timetable_enabled) === 1) ? 1 : 0;
+        const [result] = await db.query(
+            'UPDATE departments SET timetable_enabled = ? WHERE id = ?',
+            [nextVal, id]
+        );
+
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ success: false, message: 'Department not found' });
+        }
+
+        await db.query(
+            `INSERT INTO audit_logs (user_id, action, table_name, record_id, new_value) VALUES (?, ?, ?, ?, ?)`,
+            [req.user.id, nextVal ? 'department_tt_on' : 'department_tt_off', 'departments', id, JSON.stringify({ timetable_enabled: nextVal })]
+        );
+
+        res.json({
+            success: true,
+            message: `Timetable turned ${nextVal ? 'ON' : 'OFF'} for department.`,
+            timetable_enabled: nextVal
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 // @route   DELETE /api/departments/:id
 export const deleteDepartment = async (req, res, next) => {
     try {

@@ -1,5 +1,6 @@
-Room Number,Building,Capacity,Type,Department Code
-101,Main Block,60,theory,CSE
-Lab-1,Main Block,30,lab,CSE
-201,Main Block,60,both,Shared
-301,Main Block,60,theory,
+Room Number,Building,Capacity,Type,Department Code,Lab Type (Optional)
+101,Main Block,60,theory,CSE,
+Lab-1,Main Block,30,lab,CSE,Computer Lab
+A14,B Block,40,lab,Shared,Chemistry Lab
+201,Main Block,60,both,Shared,
+301,Main Block,60,theory,,

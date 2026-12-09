@@ -11,14 +11,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { useReactToPrint } from 'react-to-print';
 import logoImg from '../../assets/logo.png';
-
-const formatRoomName = (entry) => {
-    if (!entry || !entry.room_number) return null;
-    if (entry.room_building_id && entry.class_building_id && entry.room_building_id !== entry.class_building_id) {
-        return `${entry.room_number} - ${entry.room_building_name || 'Other Block'}`;
-    }
-    return entry.room_number;
-};
+import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
 
 
 const isNptelSubject = (item) => {
@@ -59,7 +52,7 @@ const isLibraryEntry = (e) => {
 
 const DailyTimetable = () => {
     const { user } = useAuth();
-    const isDeptAdmin = user?.role === 'DEPARTMENT_ADMIN';
+    const isDeptAdmin = ['DEPARTMENT_ADMIN', 'FACULTY'].includes(user?.role);
     const [logoBase64, setLogoBase64] = useState(null);
     const [orientation, setOrientation] = useState('landscape');
     const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
@@ -557,6 +550,9 @@ const DailyTimetable = () => {
                         semester: t.semester,
                         section_name: t.section_name,
                         room_number: t.room_number,
+                        room_building_id: t.room_building_id,
+                        room_building_name: t.room_building_name,
+                        class_building_id: t.class_building_id,
                         student_strength: t.student_strength || '-',
                         capacity: t.capacity || '-'
                     });
@@ -618,7 +614,13 @@ const DailyTimetable = () => {
                     const entry = timetable.find(t => t.section_id === cls.id && t.slot_order === slot.slot_order);
                     if (entry) {
                         const onlineTag = Number(entry.is_online) === 1 ? ' [ONLINE]' : '';
-                        let cellText = `${entry.subject_code}\n${entry.teacher_name || entry.teacher_short_name || 'N/A'}${onlineTag}`;
+                        const entryRoomStr = formatRoomName(entry);
+                        const clsHomeRoomStr = formatRoomName(cls);
+                        const isEntryLab = entry.subject_type === 'lab' || (entry.subject_type === 'both' && entry.lab_group_id);
+                        const roomSuffix = !isLibraryEntry(entry) && entryRoomStr && (isEntryLab || entryRoomStr !== clsHomeRoomStr || entryRoomStr.includes(' - '))
+                            ? ` [${entryRoomStr}]`
+                            : '';
+                        let cellText = `${entry.subject_code}${roomSuffix}\n${entry.teacher_name || entry.teacher_short_name || 'N/A'}${onlineTag}`;
                         if (entry.replacement_teacher_name) {
                             cellText += `\n[ENGAGED] ${entry.replacement_teacher_name}`;
                         } else if (entry.is_on_leave) {
@@ -630,7 +632,7 @@ const DailyTimetable = () => {
                     }
                 }
             });
-            row1.push(cls.room_number || '-');
+            row1.push(formatHomeRoomName(cls));
             row1.push(`${cls.student_strength || '-'} / ${cls.capacity || '-'}`);
             aoaData.push(row1);
         });
@@ -1175,8 +1177,8 @@ const DailyTimetable = () => {
                                                                 : getSectionName(primarySec);
 
                                                             const roomLabel = isMerged
-                                                                ? [...new Set(row.sections.map(s => s.room_number || '-'))].join(' / ')
-                                                                : (primarySec.room_number || '-');
+                                                                ? [...new Set(row.sections.map(s => formatHomeRoomName(s)))].join(' / ')
+                                                                : formatHomeRoomName(primarySec);
 
                                                             const strengthLabel = isMerged
                                                                 ? `${row.sections.reduce((sum, s) => sum + (s.student_strength || 0), 0)} / ${Array.from(new Map(row.sections.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || '-'}`
@@ -1232,13 +1234,18 @@ const DailyTimetable = () => {
                                                                                 const cellStyle = isLib ? { backgroundColor: '#e8f4f8' } : isRem ? { backgroundColor: '#fff3e0' } : isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) ? { backgroundColor: '#e8f4f8' } : {};
                                                                                 if (isEngaged) cellClass = 'bg-warning';
 
+                                                                                const entryRoomStr = formatRoomName(entry);
+                                                                                const clsHomeRoomStr = formatRoomName(cls);
+
                                                                                 return (
                                                                                     <td key={slot.id} colSpan={colSpan} className={`p-0 align-middle ${cellClass}`} style={{ width: `${120 * colSpan}px`, height: '100%', ...cellStyle }}>
                                                                                         <div className="d-flex flex-column justify-content-center align-items-center p-1 w-100 h-100 text-center" style={{ minHeight: '60px' }}>
-                                                                                            <div className="fw-bold text-dark text-truncate d-block" style={{ fontSize: '14px', maxWidth: '100%' }} title={entry.subject_name}>
-                                                                                                {displayName}
-                                                                                                {!isLib && !isRem && entry.room_number && (isLab || entry.room_number !== cls.room_number) && <span className="ms-1" style={{ fontSize: '11px', color: '#666' }}>[{entry.room_number}]</span>}
-                                                                                                <span className="text-muted fw-normal ms-1" style={{ fontSize: '11px' }}>{tagStr}</span>
+                                                                                            <div className="fw-bold text-dark d-flex flex-wrap justify-content-center align-items-center gap-1" style={{ fontSize: '13px', maxWidth: '100%', lineHeight: '1.2' }} title={entry.subject_name}>
+                                                                                                <span>{displayName}</span>
+                                                                                                {!isLib && entryRoomStr && (isLab || entryRoomStr !== clsHomeRoomStr || entryRoomStr.includes(' - ')) && (
+                                                                                                    <span style={{ fontSize: '11px' }}>{renderRoomBadge(entryRoomStr)}</span>
+                                                                                                )}
+                                                                                                {tags.length > 0 && <span className="text-muted fw-normal" style={{ fontSize: '11px' }}>{tagStr}</span>}
                                                                                             </div>
                                                                                             {!isLib && !isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) && (isEngaged ? (
 
@@ -1323,12 +1330,21 @@ const DailyTimetable = () => {
                                                                                         tags.push([...new Set(bNames)].join(','));
                                                                                     }
                                                                                     const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
+                                                                                    const rooms = [...new Set(grp.map(g => formatRoomName(g)).filter(Boolean))];
+                                                                                    const homeRooms = row.sections.map(s => formatRoomName(s)).filter(Boolean);
+                                                                                    const isHomeRoom = rooms.length > 0 && rooms.every(r => homeRooms.includes(r));
+                                                                                    const shouldShowRoom = !isLib && rooms.length > 0 && (isLab || grp.length < row.sections.length || !isHomeRoom || rooms.some(r => r.includes(' - ')));
 
                                                                                     return (
                                                                                         <div key={i} className={`d-flex flex-column justify-content-center align-items-center p-1 w-100 ${i > 0 ? 'border-top border-dark border-opacity-25' : ''}`} style={{ minHeight: '60px' }}>
-                                                                                            <div className="fw-bold text-dark text-truncate d-block" style={{ fontSize: '14px', maxWidth: '100%' }} title={e0.subject_name}>
-                                                                                                {displayName}
-                                                                                                <span className="text-muted fw-normal" style={{ fontSize: '11px' }}>{tagStr}</span>
+                                                                                            <div className="fw-bold text-dark d-flex flex-wrap justify-content-center align-items-center gap-1" style={{ fontSize: '13px', maxWidth: '100%', lineHeight: '1.2' }} title={e0.subject_name}>
+                                                                                                <span>{displayName}</span>
+                                                                                                {shouldShowRoom && (
+                                                                                                    <span style={{ fontSize: '11px' }}>
+                                                                                                        {rooms.map((r, ri) => <React.Fragment key={ri}>{ri > 0 ? ' ' : ''}{renderRoomBadge(r)}</React.Fragment>)}
+                                                                                                    </span>
+                                                                                                )}
+                                                                                                {tags.length > 0 && <span className="text-muted fw-normal" style={{ fontSize: '11px' }}>{tagStr}</span>}
                                                                                             </div>
                                                                                             {isEngaged ? (
                                                                                                 <>
@@ -1378,7 +1394,7 @@ const DailyTimetable = () => {
                                                                                 );
                                                                             }
                                                                         })}
-                                                                        <td className="align-middle bg-light fw-medium" style={{ fontSize: '0.8rem' }}>{roomLabel}</td>
+                                                                        <td className="align-middle bg-light fw-medium" style={{ fontSize: '0.8rem' }}>{renderHomeRoomLabel(roomLabel)}</td>
                                                                         <td className="align-middle bg-light text-muted small" style={{ fontSize: '0.8rem' }}>{strengthLabel}</td>
                                                                     </tr>
                                                                 </React.Fragment>
