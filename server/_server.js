@@ -653,6 +653,19 @@ const autoPatchDb = async () => {
         console.error('Error patching departments timetable_enabled column:', e.message);
     }
 
+    // Patch 4e: Academic Session cycle_type (odd = July-Dec, even = Jan-June, annual = Full Year)
+    try {
+        const [sessCols] = await db.query("SHOW COLUMNS FROM academic_sessions");
+        if (!sessCols.some(col => col.Field === 'session_cycle')) {
+            await db.query("ALTER TABLE academic_sessions ADD COLUMN session_cycle ENUM('odd', 'even', 'annual') NULL DEFAULT NULL AFTER is_active");
+            console.log('Added session_cycle column to academic_sessions table.');
+        }
+        await db.query("UPDATE academic_sessions SET session_cycle = 'odd' WHERE session_cycle IS NULL AND LOWER(name) REGEXP 'jul|aug|sep|oct|nov|odd'");
+        await db.query("UPDATE academic_sessions SET session_cycle = 'even' WHERE session_cycle IS NULL AND LOWER(name) REGEXP 'jan|feb|mar|apr|may|even'");
+    } catch (e) {
+        console.error('Error patching academic_sessions session_cycle column:', e.message);
+    }
+
     // Patch 5: SMS & WhatsApp Logs table for automated pre-class alerts & OTP delivery logs
     try {
         await db.query(`

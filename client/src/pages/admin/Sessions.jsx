@@ -8,6 +8,14 @@ import ActionButtons from '../../components/common/ActionButtons';
 import FormModal from '../../components/common/FormModal';
 import { useForm } from 'react-hook-form';
 
+const inferCycleFromSession = (s) => {
+    if (['odd', 'even', 'annual'].includes(s?.session_cycle)) return s.session_cycle;
+    const lower = String(s?.name || '').toLowerCase();
+    if (/jan|feb|even/.test(lower)) return 'even';
+    if (/annual|yearly/.test(lower)) return 'annual';
+    return 'odd';
+};
+
 const Sessions = () => {
     const [sessions, setSessions] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -37,7 +45,7 @@ const Sessions = () => {
 
     const openAddModal = () => {
         setEditItem(null);
-        reset({ name: '', start_date: '', end_date: '', is_active: false });
+        reset({ name: '', start_date: '', end_date: '', session_cycle: 'odd', is_active: false });
         setShowModal(true);
     };
 
@@ -47,6 +55,7 @@ const Sessions = () => {
             name: s.name,
             start_date: s.start_date?.substring(0, 10),
             end_date: s.end_date?.substring(0, 10),
+            session_cycle: inferCycleFromSession(s),
             is_active: s.is_active === 1
         });
         setShowModal(true);
@@ -83,6 +92,7 @@ const Sessions = () => {
 
     const columns = [
         { label: 'Session Name' },
+        { label: 'Cycle', headerStyle: { width: '165px' } },
         { label: 'Duration' },
         { label: 'Status', headerStyle: { width: '100px' } },
         { label: 'Actions', headerStyle: { width: '100px', textAlign: 'right' } },
@@ -106,7 +116,9 @@ const Sessions = () => {
                 setPage={setPage}
                 emptyMessage="No sessions found. Create your first academic session."
                 emptyIcon="bi-calendar-range"
-                renderRow={(s) => (
+                renderRow={(s) => {
+                    const cycle = inferCycleFromSession(s);
+                    return (
                     <tr key={s.id}>
                         <td style={{ paddingLeft: '16px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -125,6 +137,15 @@ const Sessions = () => {
                                     <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{s.name}</div>
                                 </div>
                             </div>
+                        </td>
+                        <td>
+                            {cycle === 'even' ? (
+                                <span className="badge bg-info bg-opacity-10 text-info-emphasis border border-info-subtle">Even (Jan–June)</span>
+                            ) : cycle === 'annual' ? (
+                                <span className="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle">Annual (Full Year)</span>
+                            ) : (
+                                <span className="badge bg-warning bg-opacity-10 text-warning-emphasis border border-warning-subtle">Odd (July–Dec)</span>
+                            )}
                         </td>
                         <td style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
                             {s.start_date ? new Date(s.start_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '–'}
@@ -145,7 +166,8 @@ const Sessions = () => {
                             />
                         </td>
                     </tr>
-                )}
+                    );
+                }}
             />
 
             <FormModal
@@ -187,6 +209,16 @@ const Sessions = () => {
                             />
                             {errors.end_date && <div className="invalid-feedback">{errors.end_date.message}</div>}
                         </div>
+                    </div>
+
+                    <div>
+                        <label className="form-label">Session Cycle</label>
+                        <select className="form-select" {...register('session_cycle')}>
+                            <option value="odd">Odd Cycle (July – Dec | Sem 1, 3, 5, 7, 9 &amp; Yearly Start)</option>
+                            <option value="even">Even / Continuing Cycle (Jan – June | Sem 2, 4, 6, 8, 10 &amp; Ongoing Yearly)</option>
+                            <option value="annual">Annual (Full Year)</option>
+                        </select>
+                        <div className="form-text">Used during session reset to protect continuing batch &amp; yearly student strengths.</div>
                     </div>
 
                     <div style={{

@@ -52,9 +52,18 @@ export const getClasses = async (req, res, next) => {
             params.push(department_id);
         }
 
-        if (session_id) {
+        const term_type = req.query.term_type;
+
+        if (session_id === 'yearly') {
+            whereConditions.push("c.term_type = 'yearly'");
+        } else if (session_id) {
             whereConditions.push('c.session_id = ?');
             params.push(session_id);
+        }
+
+        if (term_type === 'semester' || term_type === 'yearly') {
+            whereConditions.push('c.term_type = ?');
+            params.push(term_type);
         }
 
         if (whereConditions.length > 0) {
@@ -130,9 +139,15 @@ export const getAllSections = async (req, res, next) => {
             query += ' AND c.department_id = ?';
             params.push(department_id);
         }
-        if (session_id) {
+        if (session_id === 'yearly') {
+            query += " AND c.term_type = 'yearly'";
+        } else if (session_id) {
             query += ' AND c.session_id = ?';
             params.push(session_id);
+        }
+        if (req.query.term_type === 'semester' || req.query.term_type === 'yearly') {
+            query += ' AND c.term_type = ?';
+            params.push(req.query.term_type);
         }
         
         query += ' ORDER BY c.semester ASC, c.program_name ASC, sec.section_name ASC';

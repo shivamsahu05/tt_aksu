@@ -126,7 +126,39 @@ const Settings = () => {
     // Session reset state
     const [sessions, setSessions] = useState([]);
     const [selectedSession, setSelectedSession] = useState('');
+    const [resetPreview, setResetPreview] = useState(null);
+    const [loadingPreview, setLoadingPreview] = useState(false);
+    const [includeYearlyInReset, setIncludeYearlyInReset] = useState(false);
+    const [clearSemesterStrength, setClearSemesterStrength] = useState(false);
+    const [clearYearlyStrength, setClearYearlyStrength] = useState(false);
     const [resetting, setResetting] = useState(false);
+
+    useEffect(() => {
+        setClearSemesterStrength(false);
+        setClearYearlyStrength(false);
+        setIncludeYearlyInReset(false);
+        if (!selectedSession) {
+            setResetPreview(null);
+            return;
+        }
+        let cancelled = false;
+        setLoadingPreview(true);
+        api.get(`/settings/reset-session-preview?session_id=${selectedSession}`)
+            .then(res => {
+                if (!cancelled && res.data?.success) {
+                    const data = res.data.data;
+                    setResetPreview(data);
+                    setIncludeYearlyInReset(Boolean(data.rules?.yearly_included_by_default));
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setResetPreview(null);
+            })
+            .finally(() => {
+                if (!cancelled) setLoadingPreview(false);
+            });
+        return () => { cancelled = true; };
+    }, [selectedSession]);
 
     // Departments for dropdowns
     const [departments, setDepartments] = useState([]);
@@ -332,18 +364,52 @@ const Settings = () => {
             return;
         }
 
+        const isYearlyOnly = String(selectedSession) === 'yearly';
         const sessionObj = sessions.find(s => String(s.id) === String(selectedSession));
-        const sessionName = sessionObj?.name || `Session #${selectedSession}`;
+        const sessionName = isYearlyOnly ? 'Yearly Wise Classes (All Sessions)' : (sessionObj?.name || `Session #${selectedSession}`);
+        const isContinuation = Boolean(resetPreview?.is_continuation_session);
+        const finalIncludeYearly = isYearlyOnly ? true : includeYearlyInReset;
+        const willClearSemStrength = !isContinuation && !isYearlyOnly && clearSemesterStrength;
+        const willClearYrStrength = !isContinuation && finalIncludeYearly && clearYearlyStrength;
 
         const Swal = (await import('sweetalert2')).default;
+
+        const yearlyCount = resetPreview?.counts?.yearly_sections ?? 0;
+        const roomsToClear = isYearlyOnly
+            ? (resetPreview?.counts?.yearly_home_rooms ?? 0)
+            : (finalIncludeYearly ? (resetPreview?.counts?.assigned_home_rooms ?? 'all') : (resetPreview?.counts?.semester_home_rooms ?? 0));
+        const allocsToClear = isYearlyOnly
+            ? (resetPreview?.counts?.yearly_allocations_count ?? 0)
+            : (finalIncludeYearly ? (resetPreview?.counts?.allocations_count ?? 'all') : (resetPreview?.counts?.semester_allocations_count ?? 0));
+
+        const yearlySummaryHtml = (!isYearlyOnly && yearlyCount > 0)
+            ? `<li style="color:${finalIncludeYearly ? '#b45309' : '#15803d'};"><strong>Yearly Wise Classes (${yearlyCount} sections):</strong> ${
+                finalIncludeYearly
+                    ? 'Included — Home Rooms &amp; Allocations <strong>WILL be cleared</strong>.'
+                    : 'Skipped / Protected — Yearly classrooms, allocations &amp; strengths stay <strong>UNTOUCHED</strong>.'
+            }</li>`
+            : '';
+
+        const strengthSummaryHtml = isContinuation
+            ? `<li style="color:#15803d;"><strong>Student Strength Preserved:</strong> Continuing session (${sessionName}) &amp; Yearly classes retain all existing student strengths.</li>`
+            : `<li style="color:${willClearSemStrength || willClearYrStrength ? '#dc2626' : '#15803d'};"><strong>Student Strength:</strong> ${
+                (!willClearSemStrength && !willClearYrStrength)
+                    ? 'All selected student strengths will be <strong>PRESERVED</strong>.'
+                    : [
+                        !isYearlyOnly && (willClearSemStrength ? 'Semester class strengths reset to <strong>0</strong>' : 'Semester strengths <strong>preserved</strong>'),
+                        finalIncludeYearly && yearlyCount > 0 && (willClearYrStrength ? 'Yearly class strengths reset to <strong>0</strong>' : 'Yearly (July–June) strengths <strong>preserved</strong>')
+                    ].filter(Boolean).join('; ')
+            }</li>`;
 
         const step1 = await Swal.fire({
             title: '⚠️ Reset Session Assignments?',
             html: `
                 <p style="color:#374151;font-size:14px;text-align:left;">This will <strong>permanently clear</strong> the following for <strong>"${sessionName}"</strong>:</p>
                 <ul style="color:#6b7280;font-size:13px;text-align:left;padding-left:20px;margin-top:8px;">
-                    <li>All <strong>Classroom (Home Room)</strong> assignments from sections</li>
-                    <li>All <strong>Teacher–Subject</strong> allocations</li>
+                    <li><strong>Classroom (Home Room)</strong> assignments from selected sections (${roomsToClear})</li>
+                    <li><strong>Teacher–Subject</strong> allocations for selected sections (${allocsToClear})</li>
+                    ${yearlySummaryHtml}
+                    ${strengthSummaryHtml}
                 </ul>
                 <p style="color:#374151;font-size:13px;margin-top:12px;text-align:left;">The timetable entries and class/section structure are <strong>not deleted</strong>. You will need to re-assign rooms and teachers for the new session.</p>
             `,
@@ -360,7 +426,7 @@ const Settings = () => {
             title: '🔴 Final Confirmation',
             html: `
                 <p style="color:#dc2626;font-size:14px;font-weight:600;margin-bottom:12px;">This action cannot be undone!</p>
-                <p style="color:#374151;font-size:13px;">Type <strong>RESET</strong> below to confirm clearing all assignments for <strong>"${sessionName}"</strong>:</p>
+                <p style="color:#374151;font-size:13px;">Type <strong>RESET</strong> below to confirm clearing room &amp; allocation assignments for <strong>"${sessionName}"</strong>:</p>
             `,
             input: 'text',
             inputPlaceholder: 'Type RESET here',
@@ -382,7 +448,12 @@ const Settings = () => {
 
         setResetting(true);
         try {
-            const res = await api.post('/settings/reset-session-assignments', { session_id: parseInt(selectedSession) });
+            const res = await api.post('/settings/reset-session-assignments', {
+                session_id: isYearlyOnly ? 'yearly' : parseInt(selectedSession),
+                include_yearly: finalIncludeYearly,
+                clear_semester_strength: willClearSemStrength,
+                clear_yearly_strength: willClearYrStrength
+            });
             if (res.data.success) {
                 const d = res.data.details;
                 Swal.fire({
@@ -390,15 +461,21 @@ const Settings = () => {
                     html: `
                         <p style="font-size:14px;color:#374151;">${res.data.message}</p>
                         <hr style="border-color:#e5e7eb;margin:12px 0;"/>
-                        <div style="text-align:left;font-size:13px;color:#6b7280;">
+                        <div style="text-align:left;font-size:13px;color:#6b7280;line-height:1.8;">
                             <div>📋 Sections processed: <strong>${d.sections_processed}</strong></div>
                             <div>🏫 Classrooms cleared: <strong>${d.home_rooms_cleared}</strong></div>
                             <div>👨‍🏫 Allocations removed: <strong>${d.allocations_deleted}</strong></div>
+                            <div>👥 Student strengths preserved: <strong style="color:#16a34a;">${d.strengths_preserved ?? d.sections_processed}</strong></div>
+                            ${d.yearly_sections_skipped > 0 ? `<div>🛡️ Yearly-wise sections skipped/protected: <strong style="color:#16a34a;">${d.yearly_sections_skipped}</strong></div>` : ''}
+                            ${(d.semester_strengths_cleared > 0 || d.yearly_strengths_cleared > 0)
+                                ? `<div>🧹 Strengths reset to 0: <strong>Sem: ${d.semester_strengths_cleared}, Yearly: ${d.yearly_strengths_cleared}</strong></div>`
+                                : ''}
                         </div>
                     `,
                     icon: 'success'
                 });
                 setSelectedSession('');
+                setResetPreview(null);
             }
         } catch (error) {
             Swal.fire('Reset Failed', error.response?.data?.message || 'Something went wrong during reset.', 'error');
@@ -843,17 +920,114 @@ const Settings = () => {
                             </InfoBanner>
 
                             <div>
-                                <label className="form-label">Select Session to Reset</label>
+                                <label className="form-label">Select Session / Target to Reset</label>
                                 <select className="form-select" value={selectedSession} onChange={e => setSelectedSession(e.target.value)}>
-                                    <option value="">— Choose an academic session —</option>
+                                    <option value="">— Choose an academic session or Yearly Wise —</option>
                                     {sessions.map(s => (
                                         <option key={s.id} value={s.id}>
                                             {s.name}{s.is_active ? ' (Active)' : ''}
                                         </option>
                                     ))}
+                                    <option value="yearly">Yearly Wise Classes Only (Across All Sessions)</option>
                                 </select>
-                                <div className="form-text">Select the session whose class-room and teacher assignments you want to clear.</div>
+                                <div className="form-text">Select a session (or Yearly Wise separately) whose class-room and teacher assignments you want to clear. Student strengths stay protected for continuing &amp; yearly batches.</div>
                             </div>
+
+                            {loadingPreview && (
+                                <div className="p-3 border rounded-3 bg-light text-muted small d-flex align-items-center gap-2">
+                                    <span className="spinner-border spinner-border-sm"></span> Checking session structure &amp; strength protection rules...
+                                </div>
+                            )}
+
+                            {!loadingPreview && resetPreview && (
+                                <div className="p-3 border rounded-3" style={{ background: 'var(--app-surface-2)' }}>
+                                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                        <div className="fw-semibold small text-dark">
+                                            Session Analysis: <span className="text-primary">{resetPreview.session.name}</span>
+                                        </div>
+                                        <span className={`badge ${resetPreview.is_yearly_only_target ? 'bg-success bg-opacity-10 text-success border border-success-subtle' : resetPreview.is_continuation_session ? 'bg-info bg-opacity-10 text-info-emphasis border border-info-subtle' : 'bg-warning bg-opacity-10 text-warning-emphasis border border-warning-subtle'}`}>
+                                            {resetPreview.is_yearly_only_target
+                                                ? 'Yearly Wise Target (Full Year Cycle)'
+                                                : resetPreview.is_continuation_session
+                                                    ? 'Continuing Cycle (Jan–June / Even Sem)'
+                                                    : (resetPreview.session.resolved_cycle === 'annual' ? 'Annual Cycle' : 'Academic Year Start (July–Dec / Odd Sem)')}
+                                        </span>
+                                    </div>
+
+                                    <div className="d-flex flex-wrap gap-3 small text-muted mb-3">
+                                        <span>Sections: <strong className="text-dark">{resetPreview.counts.total_sections}</strong></span>
+                                        <span>Semester: <strong className="text-dark">{resetPreview.counts.semester_sections}</strong></span>
+                                        <span>Yearly Wise: <strong className="text-dark">{resetPreview.counts.yearly_sections}</strong></span>
+                                        <span>Assigned Rooms: <strong className="text-dark">{resetPreview.counts.assigned_home_rooms}</strong></span>
+                                        <span>Teacher Allocations: <strong className="text-dark">{resetPreview.counts.allocations_count}</strong></span>
+                                    </div>
+
+                                    {!resetPreview.is_yearly_only_target && resetPreview.counts.yearly_sections > 0 && (
+                                        <div className="p-2 px-3 rounded-3 mb-2 border bg-white">
+                                            <div className="form-check mb-0">
+                                                <input
+                                                    className="form-check-input"
+                                                    type="checkbox"
+                                                    id="includeYearlyInResetCheck"
+                                                    checked={includeYearlyInReset}
+                                                    onChange={e => setIncludeYearlyInReset(e.target.checked)}
+                                                />
+                                                <label className="form-check-label small fw-semibold text-dark" htmlFor="includeYearlyInResetCheck">
+                                                    Include Yearly-wise classes ({resetPreview.counts.yearly_sections} section{resetPreview.counts.yearly_sections > 1 ? 's' : ''}) in this reset?
+                                                </label>
+                                                <div className="text-muted" style={{ fontSize: '11.5px' }}>
+                                                    {includeYearlyInReset
+                                                        ? 'Checked: Yearly classes will also have their Home Rooms & Teacher Allocations cleared (student strength stays protected on Jan–June).'
+                                                        : 'Unchecked (Recommended for Jan–June): Yearly classes run 1 full year (July → June), so their rooms, allocations & strengths will remain untouched.'}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {resetPreview.is_continuation_session ? (
+                                        <InfoBanner type="success">
+                                            <strong>Student Strength Protected (JAN – JUNE Rule):</strong> Because this is a continuing mid-year session (Semesters 2, 4, 6, 8, 10 carry the same students from July–Dec) and Yearly-wise courses run 1 full year (July → next June), <strong>all existing student strengths ({resetPreview.counts.semester_with_strength + resetPreview.counts.yearly_with_strength} populated sections) will be preserved</strong> and NOT cleared.
+                                        </InfoBanner>
+                                    ) : (
+                                        <div className="border-top pt-2 mt-2">
+                                            <div className="small fw-semibold text-dark mb-2">
+                                                Student Strength Options (Preserved by Default):
+                                            </div>
+                                            {!resetPreview.is_yearly_only_target && (
+                                                <div className="form-check mb-2">
+                                                    <input
+                                                        className="form-check-input"
+                                                        type="checkbox"
+                                                        id="clearSemStrengthCheck"
+                                                        checked={clearSemesterStrength}
+                                                        disabled={resetPreview.counts.semester_sections === 0}
+                                                        onChange={e => setClearSemesterStrength(e.target.checked)}
+                                                    />
+                                                    <label className="form-check-label small" htmlFor="clearSemStrengthCheck">
+                                                        Also reset <strong>Semester-wise</strong> class student strength to 0 ({resetPreview.counts.semester_sections} sections)
+                                                    </label>
+                                                </div>
+                                            )}
+                                            <div className="form-check">
+                                                <input
+                                                    className="form-check-input"
+                                                    type="checkbox"
+                                                    id="clearYearlyStrengthCheck"
+                                                    checked={clearYearlyStrength}
+                                                    disabled={resetPreview.counts.yearly_sections === 0 || (!resetPreview.is_yearly_only_target && !includeYearlyInReset)}
+                                                    onChange={e => setClearYearlyStrength(e.target.checked)}
+                                                />
+                                                <label className="form-check-label small" htmlFor="clearYearlyStrengthCheck">
+                                                    Also reset <strong>Yearly-wise</strong> class student strength to 0 ({resetPreview.counts.yearly_sections} sections)
+                                                    <span className="text-muted d-block" style={{ fontSize: '11.5px' }}>
+                                                        Yearly courses run 1 full year (July → June); keep unchecked to preserve ongoing batch strength.
+                                                    </span>
+                                                </label>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                                 <button

@@ -153,13 +153,30 @@ export const getHolidays = async (req, res) => {
         const params = [];
 
         if (session_id) {
-            query += ' AND h.session_id = ?';
-            params.push(session_id);
+            const [sessRows] = await db.query('SELECT id, name, start_date, end_date FROM academic_sessions WHERE id = ? LIMIT 1', [session_id]);
+            if (sessRows.length > 0) {
+                const sRow = sessRows[0];
+                const sName = String(sRow.name || '').toLowerCase();
+                if (/jan|feb|even/.test(sName)) {
+                    query += ' AND (h.session_id = ? OR (MONTH(h.holiday_date) >= 1 AND MONTH(h.holiday_date) <= 6))';
+                    params.push(session_id);
+                } else if (/jul|aug|odd/.test(sName)) {
+                    query += ' AND (h.session_id = ? OR (MONTH(h.holiday_date) >= 7 AND MONTH(h.holiday_date) <= 12))';
+                    params.push(session_id);
+                } else {
+                    query += ' AND h.session_id = ?';
+                    params.push(session_id);
+                }
+            } else {
+                query += ' AND h.session_id = ?';
+                params.push(session_id);
+            }
         }
 
         if (year) {
-            query += ' AND h.year = ?';
-            params.push(parseInt(year));
+            const yr = parseInt(year, 10);
+            query += ' AND (h.year = ? OR YEAR(h.holiday_date) = ?)';
+            params.push(yr, yr);
         }
 
         if (req.user && req.user.role === 'DEPARTMENT_ADMIN') {
@@ -251,9 +268,9 @@ export const createHoliday = async (req, res) => {
             finalDeptId = req.departmentId || req.user.department_id || null;
         }
 
-        // Check existing duplicates across all dates in range
-        let dupQuery = 'SELECT DATE_FORMAT(holiday_date, "%Y-%m-%d") as holiday_date FROM holidays WHERE session_id = ? AND holiday_date IN (?)';
-        let dupParams = [session_id, dates];
+        // Check existing duplicates across all dates in range (year/calendar-wide per department scope)
+        let dupQuery = 'SELECT DATE_FORMAT(holiday_date, "%Y-%m-%d") as holiday_date FROM holidays WHERE holiday_date IN (?)';
+        let dupParams = [dates];
         if (finalDeptId === null) {
             dupQuery += ' AND department_id IS NULL';
         } else {
@@ -368,9 +385,9 @@ export const updateHoliday = async (req, res) => {
             finalDeptId = isNaN(parsed) ? null : parsed;
         }
 
-        // Check duplicate excluding this ID for primary date
-        let dupQuery = 'SELECT id FROM holidays WHERE session_id = ? AND holiday_date = ? AND id != ?';
-        let dupParams = [targetSessionId, normalizedFrom, id];
+        // Check duplicate excluding this ID for primary date (calendar-wide per department scope)
+        let dupQuery = 'SELECT id FROM holidays WHERE holiday_date = ? AND id != ?';
+        let dupParams = [normalizedFrom, id];
         if (finalDeptId === null) {
             dupQuery += ' AND department_id IS NULL';
         } else {
@@ -411,8 +428,8 @@ export const updateHoliday = async (req, res) => {
         let extraInserted = 0;
         if (dates.length > 1) {
             const extraDates = dates.slice(1);
-            let extraDupQuery = 'SELECT DATE_FORMAT(holiday_date, "%Y-%m-%d") as holiday_date FROM holidays WHERE session_id = ? AND holiday_date IN (?)';
-            let extraDupParams = [targetSessionId, extraDates];
+            let extraDupQuery = 'SELECT DATE_FORMAT(holiday_date, "%Y-%m-%d") as holiday_date FROM holidays WHERE holiday_date IN (?)';
+            let extraDupParams = [extraDates];
             if (finalDeptId === null) {
                 extraDupQuery += ' AND department_id IS NULL';
             } else {
@@ -535,16 +552,11 @@ export const checkHoliday = async (req, res) => {
         let query = `
             SELECT h.*, DATE_FORMAT(h.holiday_date, '%Y-%m-%d') as holiday_date, s.name as session_name, d.name as department_name
             FROM holidays h
-            JOIN academic_sessions s ON h.session_id = s.id
+            LEFT JOIN academic_sessions s ON h.session_id = s.id
             LEFT JOIN departments d ON h.department_id = d.id
             WHERE h.holiday_date = ? AND h.is_active = 1
         `;
         const params = [date];
-
-        if (session_id) {
-            query += ' AND h.session_id = ?';
-            params.push(session_id);
-        }
 
         let deptId = null;
         if (req.user?.role === 'DEPARTMENT_ADMIN') {
@@ -881,9 +893,9 @@ export const bulkUploadHolidays = async (req, res) => {
 
                 if (validDatesForYear.length === 0) continue;
 
-                // Check existing duplicates for this row's dates & resolved department scope
-                let dupQuery = 'SELECT DATE_FORMAT(holiday_date, "%Y-%m-%d") as holiday_date FROM holidays WHERE session_id = ? AND holiday_date IN (?)';
-                let dupParams = [resolvedSessionId, validDatesForYear];
+                // Check existing duplicates for this row's dates & resolved department scope (calendar-wide)
+                let dupQuery = 'SELECT DATE_FORMAT(holiday_date, "%Y-%m-%d") as holiday_date FROM holidays WHERE holiday_date IN (?)';
+                let dupParams = [validDatesForYear];
                 if (rowDeptId === null) {
                     dupQuery += ' AND department_id IS NULL';
                 } else {

@@ -189,11 +189,15 @@ const Subjects = () => {
             } else if (sessionFilter) {
                 const selectedSession = sessions.find(s => s.id === Number(sessionFilter));
                 if (selectedSession) {
-                    const name = selectedSession.name.toLowerCase();
-                    if (name.includes('jul') || name.includes('aug') || name.includes('odd')) {
-                        url += '&semester_type=odd';
-                    } else if (name.includes('jan') || name.includes('feb') || name.includes('even')) {
-                        url += '&semester_type=even';
+                    if (selectedSession.session_cycle === 'odd' || selectedSession.session_cycle === 'even') {
+                        url += `&semester_type=${selectedSession.session_cycle}`;
+                    } else {
+                        const name = (selectedSession.name || '').toLowerCase();
+                        if (name.includes('jul') || name.includes('aug') || name.includes('odd')) {
+                            url += '&semester_type=odd';
+                        } else if (name.includes('jan') || name.includes('feb') || name.includes('even')) {
+                            url += '&semester_type=even';
+                        }
                     }
                 }
             }

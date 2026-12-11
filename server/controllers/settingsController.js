@@ -124,54 +124,266 @@ export const testSmtp = async (req, res, next) => {
     }
 };
 
+const detectSessionCycle = (session) => {
+    if (!session) return 'odd';
+    if (['odd', 'even', 'annual'].includes(session.session_cycle)) {
+        return session.session_cycle;
+    }
+    const lower = String(session.name || '').toLowerCase();
+    if (/jan|feb|even/.test(lower)) return 'even';
+    if (/jul|aug|odd/.test(lower)) return 'odd';
+    if (/annual|yearly/.test(lower)) return 'annual';
+    if (session.start_date) {
+        const dt = new Date(session.start_date);
+        if (!isNaN(dt.getTime())) {
+            const m = dt.getMonth() + 1;
+            if (m === 12 || (m >= 1 && m <= 5)) return 'even';
+            if (m >= 6 && m <= 10) return 'odd';
+        }
+    }
+    return 'odd';
+};
+
+// @route   GET /api/settings/reset-session-preview
+// Preview section/room/allocation breakdown and strength protection rules before resetting
+export const getResetSessionPreview = async (req, res, next) => {
+    try {
+        const { session_id } = req.query;
+        if (!session_id) {
+            return res.status(400).json({ success: false, message: 'session_id is required' });
+        }
+
+        const isYearlyOnlyTarget = String(session_id) === 'yearly';
+        let session = null;
+        let resolvedCycle = 'annual';
+        let isContinuationSession = false;
+        let sections = [];
+
+        if (isYearlyOnlyTarget) {
+            session = {
+                id: 'yearly',
+                name: 'Yearly Wise Classes (All Sessions)',
+                start_date: null,
+                end_date: null,
+                is_active: 1,
+                session_cycle: 'annual'
+            };
+            const [yrSections] = await db.query(`
+                SELECT s.id as section_id, s.home_room_id, s.student_strength,
+                       c.term_type, c.semester
+                FROM sections s
+                JOIN classes c ON s.class_id = c.id
+                WHERE c.term_type = 'yearly'
+            `);
+            sections = yrSections;
+        } else {
+            const [sessions] = await db.query('SELECT * FROM academic_sessions WHERE id = ?', [session_id]);
+            if (sessions.length === 0) {
+                return res.status(404).json({ success: false, message: 'Session not found' });
+            }
+            session = sessions[0];
+            resolvedCycle = detectSessionCycle(session);
+            isContinuationSession = resolvedCycle === 'even';
+
+            const [sessSections] = await db.query(`
+                SELECT s.id as section_id, s.home_room_id, s.student_strength,
+                       c.term_type, c.semester
+                FROM sections s
+                JOIN classes c ON s.class_id = c.id
+                WHERE c.session_id = ?
+            `, [session_id]);
+            sections = sessSections;
+        }
+
+        let allocationsCount = 0;
+        let yearlyAllocationsCount = 0;
+        let semesterAllocationsCount = 0;
+        const semesterSections = sections.filter(s => (s.term_type || 'semester') !== 'yearly');
+        const yearlySections = sections.filter(s => s.term_type === 'yearly');
+
+        if (sections.length > 0) {
+            const sectionIds = sections.map(s => s.section_id);
+            const [allocCountRows] = await db.query(
+                `SELECT ss.section_id FROM section_subjects ss WHERE ss.section_id IN (${sectionIds.map(() => '?').join(',')})`,
+                sectionIds
+            );
+            const yearlySet = new Set(yearlySections.map(s => s.section_id));
+            allocationsCount = allocCountRows.length;
+            yearlyAllocationsCount = allocCountRows.filter(a => yearlySet.has(a.section_id)).length;
+            semesterAllocationsCount = allocationsCount - yearlyAllocationsCount;
+        }
+
+        res.json({
+            success: true,
+            data: {
+                session: {
+                    id: session.id,
+                    name: session.name,
+                    start_date: session.start_date,
+                    end_date: session.end_date,
+                    is_active: session.is_active,
+                    session_cycle: session.session_cycle || null,
+                    resolved_cycle: resolvedCycle
+                },
+                is_yearly_only_target: isYearlyOnlyTarget,
+                is_continuation_session: isContinuationSession,
+                counts: {
+                    total_sections: sections.length,
+                    semester_sections: semesterSections.length,
+                    yearly_sections: yearlySections.length,
+                    semester_with_strength: semesterSections.filter(s => Number(s.student_strength || 0) > 0).length,
+                    yearly_with_strength: yearlySections.filter(s => Number(s.student_strength || 0) > 0).length,
+                    assigned_home_rooms: sections.filter(s => s.home_room_id != null).length,
+                    semester_home_rooms: semesterSections.filter(s => s.home_room_id != null).length,
+                    yearly_home_rooms: yearlySections.filter(s => s.home_room_id != null).length,
+                    allocations_count: allocationsCount,
+                    semester_allocations_count: semesterAllocationsCount,
+                    yearly_allocations_count: yearlyAllocationsCount
+                },
+                rules: {
+                    strength_preserved_by_default: true,
+                    can_clear_semester_strength: !isContinuationSession && !isYearlyOnlyTarget,
+                    can_clear_yearly_strength: !isContinuationSession,
+                    yearly_included_by_default: isYearlyOnlyTarget || !isContinuationSession
+                }
+            }
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 // @route   POST /api/settings/reset-session-assignments
-// Clear home_room_id from sections + all section_subjects entries for a given session's classes
+// Clear home_room_id from sections + all section_subjects entries for a given session's classes (or 'yearly'),
+// while allowing separate control over Yearly-wise classes and protecting student_strength on JAN-JUNE & Yearly courses
 export const resetSessionAssignments = async (req, res, next) => {
     try {
-        const { session_id } = req.body;
+        const {
+            session_id,
+            include_yearly = true,
+            clear_semester_strength = false,
+            clear_yearly_strength = false
+        } = req.body;
 
         if (!session_id) {
             return res.status(400).json({ success: false, message: 'session_id is required' });
         }
 
-        // Verify session exists
-        const [sessions] = await db.query('SELECT id, name FROM academic_sessions WHERE id = ?', [session_id]);
-        if (sessions.length === 0) {
-            return res.status(404).json({ success: false, message: 'Session not found' });
+        const isYearlyOnlyTarget = String(session_id) === 'yearly';
+        let sessionName = 'Yearly Wise Classes (All Sessions)';
+        let resolvedCycle = 'annual';
+        let isContinuationSession = false;
+        let sections = [];
+
+        if (isYearlyOnlyTarget) {
+            const [yrSections] = await db.query(`
+                SELECT s.id as section_id, s.section_name, s.home_room_id, s.student_strength,
+                       c.program_name, c.term_type, c.semester
+                FROM sections s
+                JOIN classes c ON s.class_id = c.id
+                WHERE c.term_type = 'yearly'
+            `);
+            sections = yrSections;
+        } else {
+            const [sessions] = await db.query('SELECT * FROM academic_sessions WHERE id = ?', [session_id]);
+            if (sessions.length === 0) {
+                return res.status(404).json({ success: false, message: 'Session not found' });
+            }
+            const session = sessions[0];
+            sessionName = session.name;
+            resolvedCycle = detectSessionCycle(session);
+            // JAN - JUNE (even) continues existing batches (Sem 2/4/6/8/10) & Yearly courses (July -> next June)
+            isContinuationSession = resolvedCycle === 'even';
+
+            const [sessSections] = await db.query(`
+                SELECT s.id as section_id, s.section_name, s.home_room_id, s.student_strength,
+                       c.program_name, c.term_type, c.semester
+                FROM sections s
+                JOIN classes c ON s.class_id = c.id
+                WHERE c.session_id = ?
+            `, [session_id]);
+            sections = sessSections;
         }
-        const sessionName = sessions[0].name;
 
-        // Get all section IDs for classes in this session
-        const [sections] = await db.query(`
-            SELECT s.id as section_id, s.section_name, c.program_name
-            FROM sections s
-            JOIN classes c ON s.class_id = c.id
-            WHERE c.session_id = ?
-        `, [session_id]);
+        const semesterSections = sections.filter(s => (s.term_type || 'semester') !== 'yearly');
+        const yearlySections = sections.filter(s => s.term_type === 'yearly');
+        const targetSections = isYearlyOnlyTarget
+            ? yearlySections
+            : (include_yearly ? sections : semesterSections);
 
-        if (sections.length === 0) {
-            return res.json({ success: true, message: 'No sections found for this session. Nothing to reset.', details: { sections_reset: 0, allocations_deleted: 0 } });
+        const yearlySectionsSkipped = isYearlyOnlyTarget || include_yearly ? 0 : yearlySections.length;
+
+        if (targetSections.length === 0) {
+            return res.json({
+                success: true,
+                message: yearlySectionsSkipped > 0
+                    ? `No Semester sections to reset in "${sessionName}". ${yearlySectionsSkipped} Yearly-wise section(s) were kept untouched.`
+                    : 'No matching sections found to reset.',
+                details: {
+                    session_name: sessionName,
+                    session_cycle: resolvedCycle,
+                    is_continuation_session: isContinuationSession,
+                    sections_processed: 0,
+                    yearly_sections_skipped: yearlySectionsSkipped,
+                    home_rooms_cleared: 0,
+                    allocations_deleted: 0,
+                    semester_strengths_cleared: 0,
+                    yearly_strengths_cleared: 0,
+                    strengths_preserved: 0
+                }
+            });
         }
 
-        const sectionIds = sections.map(s => s.section_id);
+        const targetIds = targetSections.map(s => s.section_id);
+        const targetSemesterIds = targetSections.filter(s => (s.term_type || 'semester') !== 'yearly').map(s => s.section_id);
+        const targetYearlyIds = targetSections.filter(s => s.term_type === 'yearly').map(s => s.section_id);
 
-        // 1. Clear home_room_id and reset student_strength from sections
+        // 1. Always clear home_room_id ONLY for selected target sections (never blindly zero student_strength)
         const [roomResult] = await db.query(
-            `UPDATE sections SET home_room_id = NULL, student_strength = 0 WHERE id IN (${sectionIds.map(() => '?').join(',')})`,
-            sectionIds
+            `UPDATE sections SET home_room_id = NULL WHERE id IN (${targetIds.map(() => '?').join(',')})`,
+            targetIds
         );
 
-        // 2. Delete all teacher-subject allocations (section_subjects) for these sections
+        // 2. Clear student_strength ONLY when explicitly requested AND NOT in a continuation (JAN - JUNE) session
+        let semesterStrengthsCleared = 0;
+        let yearlyStrengthsCleared = 0;
+
+        if (!isContinuationSession && clear_semester_strength === true && targetSemesterIds.length > 0) {
+            const [semRes] = await db.query(
+                `UPDATE sections SET student_strength = 0 WHERE id IN (${targetSemesterIds.map(() => '?').join(',')})`,
+                targetSemesterIds
+            );
+            semesterStrengthsCleared = semRes.affectedRows;
+        }
+
+        if (!isContinuationSession && clear_yearly_strength === true && targetYearlyIds.length > 0) {
+            const [yrRes] = await db.query(
+                `UPDATE sections SET student_strength = 0 WHERE id IN (${targetYearlyIds.map(() => '?').join(',')})`,
+                targetYearlyIds
+            );
+            yearlyStrengthsCleared = yrRes.affectedRows;
+        }
+
+        const strengthsPreserved = targetIds.length - semesterStrengthsCleared - yearlyStrengthsCleared;
+
+        // 3. Delete all teacher-subject allocations (section_subjects) for selected target sections
         const [allocResult] = await db.query(
-            `DELETE FROM section_subjects WHERE section_id IN (${sectionIds.map(() => '?').join(',')})`,
-            sectionIds
+            `DELETE FROM section_subjects WHERE section_id IN (${targetIds.map(() => '?').join(',')})`,
+            targetIds
         );
 
         const details = {
             session_name: sessionName,
-            sections_processed: sectionIds.length,
+            session_cycle: resolvedCycle,
+            is_continuation_session: isContinuationSession,
+            include_yearly: Boolean(include_yearly),
+            sections_processed: targetIds.length,
+            yearly_sections_skipped: yearlySectionsSkipped,
             home_rooms_cleared: roomResult.affectedRows,
-            allocations_deleted: allocResult.affectedRows
+            allocations_deleted: allocResult.affectedRows,
+            semester_strengths_cleared: semesterStrengthsCleared,
+            yearly_strengths_cleared: yearlyStrengthsCleared,
+            strengths_preserved: strengthsPreserved
         };
 
         await db.query('INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)',
@@ -179,7 +391,7 @@ export const resetSessionAssignments = async (req, res, next) => {
 
         res.json({
             success: true,
-            message: `Session "${sessionName}" assignments reset successfully. ${details.home_rooms_cleared} classroom assignments and ${details.allocations_deleted} teacher/subject allocations cleared.`,
+            message: `Reset complete for "${sessionName}": ${details.home_rooms_cleared} rooms & ${details.allocations_deleted} allocations cleared; ${details.strengths_preserved} strengths preserved${yearlySectionsSkipped > 0 ? `; ${yearlySectionsSkipped} Yearly-wise section(s) skipped/protected` : ''}.`,
             details
         });
     } catch (error) {

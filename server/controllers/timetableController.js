@@ -271,17 +271,16 @@ export const regenerateDailyTimetable = async (req, res, next) => {
             return res.status(403).json({ success: false, message: 'Forbidden' });
         }
 
-        // Check if date is declared as a holiday
+        // Check if date is declared as a holiday (year/calendar-wide regardless of active session)
         const [holidayCheck] = await db.query(`
             SELECT h.*, d.name as department_name 
             FROM holidays h
             LEFT JOIN departments d ON h.department_id = d.id
             WHERE h.holiday_date = ? 
               AND h.is_active = 1
-              AND (h.session_id = ? OR h.session_id IS NULL)
               AND (h.department_id IS NULL OR h.department_id = ?)
             LIMIT 1
-        `, [date, session_id, target_id || null]);
+        `, [date, target_id || null]);
 
         if (holidayCheck.length > 0) {
             const h = holidayCheck[0];
@@ -788,11 +787,11 @@ export const getDailyTimetable = async (req, res, next) => {
         let holidayQuery = `
             SELECT h.*, s.name as session_name, d.name as department_name 
             FROM holidays h
-            JOIN academic_sessions s ON h.session_id = s.id
+            LEFT JOIN academic_sessions s ON h.session_id = s.id
             LEFT JOIN departments d ON h.department_id = d.id
-            WHERE h.holiday_date = ? AND h.is_active = 1 AND (h.session_id = ? OR h.session_id IS NULL)
+            WHERE h.holiday_date = ? AND h.is_active = 1
         `;
-        const holidayParams = [date, session_id];
+        const holidayParams = [date];
         if (targetDeptId) {
             holidayQuery += ' AND (h.department_id IS NULL OR h.department_id = ?)';
             holidayParams.push(targetDeptId);

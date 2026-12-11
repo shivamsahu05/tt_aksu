@@ -27,6 +27,7 @@ const Classes = () => {
     const [searchTerm, setSearchTerm] = useState('');
     const [deptFilter, setDeptFilter] = useState('');
     const [sessionFilter, setSessionFilter] = useState('');
+    const [termTypeFilter, setTermTypeFilter] = useState('');
 
     // Pagination
     const [page, setPage] = useState(1);
@@ -88,6 +89,7 @@ const Classes = () => {
             let url = `/classes?page=${page}&limit=10&search=${searchTerm}`;
             if (deptFilter) url += `&department_id=${deptFilter}`;
             if (sessionFilter) url += `&session_id=${sessionFilter}`;
+            if (termTypeFilter) url += `&term_type=${termTypeFilter}`;
 
             const res = await api.get(url);
             if (res.data.success) {
@@ -109,7 +111,7 @@ const Classes = () => {
 
     useEffect(() => {
         fetchClasses();
-    }, [page, searchTerm, deptFilter, sessionFilter]);
+    }, [page, searchTerm, deptFilter, sessionFilter, termTypeFilter]);
 
     const watchDept = watch('department_id');
     const watchProgram = watch('program_name');
@@ -647,17 +649,23 @@ const Classes = () => {
                             onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
                         />
                     </div>
-                    <div className="d-flex gap-2 w-auto">
-                        <select className="form-select bg-light rounded-pill border-0 px-4" value={deptFilter} onChange={(e) => { setDeptFilter(e.target.value); setPage(1); }}>
+                    <div className="d-flex flex-wrap gap-2 w-auto">
+                        <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={deptFilter} onChange={(e) => { setDeptFilter(e.target.value); setPage(1); }}>
                             <option value="">All Departments</option>
                             {departments.map(dept => (
                                 <option key={dept.id} value={dept.id}>{dept.short_code}</option>
                             ))}
                         </select>
-                        <select className="form-select bg-light rounded-pill border-0 px-4" value={sessionFilter} onChange={(e) => { setSessionFilter(e.target.value); setPage(1); }}>
+                        <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={termTypeFilter} onChange={(e) => { setTermTypeFilter(e.target.value); setPage(1); }}>
+                            <option value="">All Systems</option>
+                            <option value="semester">Semester Wise</option>
+                            <option value="yearly">Yearly Wise</option>
+                        </select>
+                        <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={sessionFilter} onChange={(e) => { setSessionFilter(e.target.value); setPage(1); }}>
                             <option value="">All Sessions</option>
+                            <option value="yearly">Yearly Wise (All)</option>
                             {sessions.map(s => (
-                                <option key={s.id} value={s.id}>{s.name} {s.is_active && '(Current)'}</option>
+                                <option key={s.id} value={s.id}>{s.name} {s.is_active ? '(Current)' : ''}</option>
                             ))}
                         </select>
                     </div>

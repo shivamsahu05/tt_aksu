@@ -1302,7 +1302,7 @@ const InternalTests = () => {
                                         >
                                             <option value="" disabled>Select Class...</option>
                                             {filteredClasses.map(c => (
-                                                <option key={c.id} value={c.id}>{c.semester} {c.program_name} (Strength: {c.total_strength || 0})</option>
+                                                <option key={c.id} value={c.id}>{c.term_type === 'yearly' ? `Year ${c.semester}` : c.semester} {c.program_name} (Strength: {c.total_strength || 0})</option>
                                             ))}
                                         </select>
                                     </div>
@@ -1688,8 +1688,8 @@ const InternalTests = () => {
                             const deptA = departments.find(d => d.id === a.department_id)?.name || '';
                             const deptB = departments.find(d => d.id === b.department_id)?.name || '';
                             if (deptA !== deptB) return deptA.localeCompare(deptB);
-                            const classA = `${a.semester} ${a.program_name}`;
-                            const classB = `${b.semester} ${b.program_name}`;
+                            const classA = `${a.term_type === 'yearly' ? `Year ${a.semester}` : a.semester} ${a.program_name}`;
+                            const classB = `${b.term_type === 'yearly' ? `Year ${b.semester}` : b.semester} ${b.program_name}`;
                             return classA.localeCompare(classB);
                         });
 
@@ -1701,7 +1701,7 @@ const InternalTests = () => {
                                     return d ? (d.short_code || d.name) : '-';
                                 }
                             },
-                            { header: 'Class', accessor: (row) => `${row.semester} ${row.program_name}` },
+                            { header: 'Class', accessor: (row) => `${row.term_type === 'yearly' ? `Year ${row.semester}` : row.semester} ${row.program_name}` },
                             { header: 'Subject Code', accessor: (row) => <span className="badge bg-secondary">{row.subject_code || row.short_code}</span> },
                             { header: 'Subject Name', accessor: (row) => row.full_name }
                         ];

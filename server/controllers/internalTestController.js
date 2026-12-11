@@ -39,9 +39,12 @@ export const getInternalTests = async (req, res) => {
         const teacherMap = {};
         teachers.forEach(t => teacherMap[t.id] = t.short_name);
 
-        const [classes] = await db.query('SELECT id, semester, program_name FROM classes');
+        const [classes] = await db.query('SELECT id, semester, term_type, program_name FROM classes');
         const classMap = {};
-        classes.forEach(c => classMap[c.id] = `${c.semester} ${c.program_name}`);
+        classes.forEach(c => {
+            const semLabel = c.semester ? (c.term_type === 'yearly' ? `Year ${c.semester}` : c.semester) : 'Unset';
+            classMap[c.id] = `${semLabel} ${c.program_name}`;
+        });
 
         const mappedTests = tests.map(test => {
             if (test.invigilator_ids) {

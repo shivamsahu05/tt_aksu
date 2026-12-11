@@ -214,9 +214,7 @@ const Holidays = () => {
     }, []);
 
     useEffect(() => {
-        if (selectedSession) {
-            fetchHolidays();
-        }
+        fetchHolidays();
     }, [selectedSession, selectedYear, filterDepartment]);
 
     useEffect(() => {
@@ -234,12 +232,8 @@ const Holidays = () => {
 
             const fetchedSessions = sessionRes.data.data || sessionRes.data || [];
             setSessions(fetchedSessions);
-            const activeSession = fetchedSessions.find(s => s.is_active);
-            if (activeSession) {
-                setSelectedSession(activeSession.id);
-            } else if (fetchedSessions.length > 0) {
-                setSelectedSession(fetchedSessions[0].id);
-            }
+            // Default to Year-wise Jan-Dec (All Sessions) so full calendar year holidays appear automatically
+            setSelectedSession('');
         } catch (error) {
             toast.error('Failed to load initial data');
         } finally {
@@ -250,7 +244,8 @@ const Holidays = () => {
     const fetchHolidays = async () => {
         setLoading(true);
         try {
-            let url = `/holidays?session_id=${selectedSession}`;
+            let url = `/holidays?1=1`;
+            if (selectedSession) url += `&session_id=${selectedSession}`;
             if (selectedYear) url += `&year=${selectedYear}`;
             if (filterDepartment) url += `&department_id=${filterDepartment}`;
             if (searchQuery) url += `&search=${encodeURIComponent(searchQuery)}`;
@@ -792,12 +787,13 @@ const Holidays = () => {
                 <div className="card-body p-3">
                     <div className="row g-3 align-items-center">
                         <div className="col-12 col-sm-6 col-md-3">
-                            <label className="form-label small fw-semibold text-muted mb-1">Academic Session</label>
+                            <label className="form-label small fw-semibold text-muted mb-1">Academic Session (Optional)</label>
                             <select
                                 className="form-select form-select-sm"
                                 value={selectedSession}
                                 onChange={(e) => setSelectedSession(e.target.value)}
                             >
+                                <option value="">All Sessions (Year-wise Jan–Dec)</option>
                                 {sessions.map(s => (
                                     <option key={s.id} value={s.id}>
                                         {s.name} {s.is_active ? '(Active)' : ''}

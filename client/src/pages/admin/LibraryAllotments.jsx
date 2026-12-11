@@ -344,7 +344,7 @@ const LibraryAllotments = () => {
                                             }}
                                         />
                                         <label className="form-check-label" htmlFor={`class_${c.id}`}>
-                                            {c.semester} {c.program_name}
+                                            {c.term_type === 'yearly' ? `Year ${c.semester}` : c.semester} {c.program_name}
                                         </label>
                                     </div>
                                 ))

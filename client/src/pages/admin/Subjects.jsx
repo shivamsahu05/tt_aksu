@@ -135,6 +135,17 @@ const Subjects = () => {
         }
     };
 
+    const getSemesterTypeForSession = (selectedSession) => {
+        if (!selectedSession) return '';
+        if (selectedSession.session_cycle === 'odd' || selectedSession.session_cycle === 'even') {
+            return selectedSession.session_cycle;
+        }
+        const name = (selectedSession.name || '').toLowerCase();
+        if (name.includes('jul') || name.includes('aug') || name.includes('odd')) return 'odd';
+        if (name.includes('jan') || name.includes('feb') || name.includes('even')) return 'even';
+        return '';
+    };
+
     const fetchSubjectStats = async () => {
         try {
             let url = '/subjects/stats';
@@ -142,12 +153,8 @@ const Subjects = () => {
                 const selectedSession = sessions.find(s => s.id === Number(sessionFilter));
                 if (selectedSession) {
                     url += `?session_id=${sessionFilter}`;
-                    const name = selectedSession.name.toLowerCase();
-                    if (name.includes('jul') || name.includes('aug') || name.includes('odd')) {
-                        url += '&semester_type=odd';
-                    } else if (name.includes('jan') || name.includes('feb') || name.includes('even')) {
-                        url += '&semester_type=even';
-                    }
+                    const semType = getSemesterTypeForSession(selectedSession);
+                    if (semType) url += `&semester_type=${semType}`;
                 }
             } else {
                 url += '?_t=' + Date.now(); // cache buster
@@ -169,12 +176,8 @@ const Subjects = () => {
                 const selectedSession = sessions.find(s => s.id === Number(sessionFilter));
                 if (selectedSession) {
                     url += `&session_id=${sessionFilter}`;
-                    const name = selectedSession.name.toLowerCase();
-                    if (name.includes('jul') || name.includes('aug') || name.includes('odd')) {
-                        url += '&semester_type=odd';
-                    } else if (name.includes('jan') || name.includes('feb') || name.includes('even')) {
-                        url += '&semester_type=even';
-                    }
+                    const semType = getSemesterTypeForSession(selectedSession);
+                    if (semType) url += `&semester_type=${semType}`;
                 }
             }
             if (tab === 'theory') url += '&subject_type=theory';
@@ -213,12 +216,8 @@ const Subjects = () => {
                 const selectedSession = sessions.find(s => s.id === Number(sessionFilter));
                 if (selectedSession) {
                     url += `?session_id=${sessionFilter}`;
-                    const name = selectedSession.name.toLowerCase();
-                    if (name.includes('jul') || name.includes('aug') || name.includes('odd')) {
-                        url += '&semester_type=odd';
-                    } else if (name.includes('jan') || name.includes('feb') || name.includes('even')) {
-                        url += '&semester_type=even';
-                    }
+                    const semType = getSemesterTypeForSession(selectedSession);
+                    if (semType) url += `&semester_type=${semType}`;
                 }
             } else {
                 url += '?_t=' + Date.now();
@@ -282,12 +281,8 @@ const Subjects = () => {
             } else if (sessionFilter && sessionFilter !== 'all') {
                 const selectedSession = sessions.find(s => s.id === Number(sessionFilter));
                 if (selectedSession) {
-                    const name = selectedSession.name.toLowerCase();
-                    if (name.includes('jul') || name.includes('aug') || name.includes('odd')) {
-                        url += '&semester_type=odd';
-                    } else if (name.includes('jan') || name.includes('feb') || name.includes('even')) {
-                        url += '&semester_type=even';
-                    }
+                    const semType = getSemesterTypeForSession(selectedSession);
+                    if (semType) url += `&semester_type=${semType}`;
                 }
             }
 

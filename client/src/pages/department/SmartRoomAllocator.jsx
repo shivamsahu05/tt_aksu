@@ -16,18 +16,20 @@ const formatClassName = (sec, sectionCounts = {}) => {
         return ` ${secName.trim()}`;
     };
 
+    const semLabel = sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester;
+
     if (sec.isMergedGroup) {
         const names = sec.originalSections.map(s => {
             const key = `${s.program_name}_${s.semester}`;
             const total = sectionCounts[key] || 1;
             return `${s.program_name}${mapSection(s.section_name, total)}`;
         });
-        return `${sec.semester} ${names.join(' & ')}`;
+        return `${semLabel} ${names.join(' & ')}`;
     }
 
     const key = `${sec.program_name}_${sec.semester}`;
     const total = sectionCounts[key] || 1;
-    return `${sec.semester} ${sec.program_name}${mapSection(sec.section_name, total)}`.trim();
+    return `${semLabel} ${sec.program_name}${mapSection(sec.section_name, total)}`.trim();
 };
 
 const normalizeSubjectName = (name) => {
@@ -131,6 +133,7 @@ const SmartRoomAllocator = () => {
                 program_name: groupSecs[0].program_name,
                 section_name: 'Merged',
                 semester: groupSecs[0].semester,
+                term_type: groupSecs[0].term_type,
                 student_strength: totalStrength,
                 mode: groupSecs.some(s => s.mode === 'Online') ? 'Online' : 'Offline',
                 home_room_id: groupSecs[0].home_room_id,

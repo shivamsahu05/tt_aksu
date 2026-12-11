@@ -112,10 +112,16 @@ export const getSubjects = async (req, res, next) => {
         }
 
         if (req.query.semester_type) {
+            const sessIdNum = req.query.session_id ? parseInt(req.query.session_id, 10) : null;
+            const sessCond = sessIdNum && !isNaN(sessIdNum) ? ` AND yc.session_id = ${sessIdNum}` : '';
+            const yearlyExists = `EXISTS (
+                SELECT 1 FROM classes yc WHERE yc.is_active = 1 AND yc.term_type = 'yearly' AND yc.semester = s.semester${sessCond}
+                AND (s.program_name IS NULL OR s.program_name = '' OR LOWER(REPLACE(REPLACE(yc.program_name,'.',''),' ','')) = LOWER(REPLACE(REPLACE(s.program_name,'.',''),' ','')))
+            )`;
             if (req.query.semester_type === 'odd') {
-                whereConditions.push('(s.semester % 2 != 0 OR s.semester IS NULL)');
+                whereConditions.push(`(s.semester % 2 != 0 OR s.semester IS NULL OR ${yearlyExists})`);
             } else if (req.query.semester_type === 'even') {
-                whereConditions.push('(s.semester % 2 = 0 OR s.semester IS NULL)');
+                whereConditions.push(`(s.semester % 2 = 0 OR s.semester IS NULL OR ${yearlyExists})`);
             }
         }
 
