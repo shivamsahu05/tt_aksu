@@ -25,6 +25,8 @@ const LibraryAllotments = () => {
     
     const [filterDepartment, setFilterDepartment] = useState('');
     const [page, setPage] = useState(1);
+    const [deptTimeSlots, setDeptTimeSlots] = useState([]);
+    const [loadingSlots, setLoadingSlots] = useState(false);
 
     const [formData, setFormData] = useState({
         id: '',
@@ -37,6 +39,54 @@ const LibraryAllotments = () => {
     });
 
     const DAYS_OF_WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+    const formatTime12Hr = (timeStr) => {
+        if (!timeStr) return '';
+        const parts = String(timeStr).split(':');
+        if (parts.length < 2) return timeStr;
+        let h = parseInt(parts[0], 10);
+        const m = parts[1].padStart(2, '0');
+        if (isNaN(h)) return timeStr;
+        const ampm = h >= 12 ? 'PM' : 'AM';
+        h = h % 12 || 12;
+        return `${String(h).padStart(2, '0')}:${m} ${ampm}`;
+    };
+
+    const getDeptScheduleBounds = (slotsList) => {
+        const list = (slotsList || []).slice().sort((a, b) => (a.slot_order || 0) - (b.slot_order || 0));
+        const active = list.filter(s => s.slot_type !== 'break');
+        const source = active.length > 0 ? active : list;
+        if (source.length === 0) return { defaultStart: '', defaultEnd: '', activeSlots: [] };
+        return {
+            defaultStart: (source[0].start_time || '').slice(0, 5),
+            defaultEnd: (source[source.length - 1].end_time || '').slice(0, 5),
+            activeSlots: source
+        };
+    };
+
+    const fetchDeptTimeSlots = async (targetDeptId, applyDefaults = false, clearClasses = false) => {
+        try {
+            setLoadingSlots(true);
+            const url = targetDeptId ? `/timeslots?department_id=${targetDeptId}` : '/timeslots';
+            const res = await api.get(url);
+            const slots = (res.data?.data || res.data || []).slice().sort((a, b) => (a.slot_order || 0) - (b.slot_order || 0));
+            setDeptTimeSlots(slots);
+            if (applyDefaults) {
+                const { defaultStart, defaultEnd } = getDeptScheduleBounds(slots);
+                setFormData(prev => ({
+                    ...prev,
+                    ...(targetDeptId !== undefined ? { department_id: targetDeptId } : {}),
+                    ...(clearClasses ? { class_ids: [] } : {}),
+                    start_time: defaultStart,
+                    end_time: defaultEnd
+                }));
+            }
+        } catch (error) {
+            console.error('Failed to fetch time slots', error);
+        } finally {
+            setLoadingSlots(false);
+        }
+    };
 
     useEffect(() => {
         fetchInitialData();
@@ -90,30 +140,39 @@ const LibraryAllotments = () => {
 
     const handleOpenModal = () => {
         setIsEditMode(false);
+        const initialDept = isDepartmentAdmin ? deptId : '';
         setFormData({
             id: '',
             session_id: selectedSession,
-            department_id: isDepartmentAdmin ? deptId : '',
+            department_id: initialDept,
             class_ids: [],
             days: [],
             start_time: '',
             end_time: ''
         });
         setModalOpen(true);
+        if (initialDept) {
+            fetchDeptTimeSlots(initialDept, true, false);
+        } else {
+            fetchDeptTimeSlots('', false, false);
+        }
     };
 
     const handleEdit = (row) => {
         setIsEditMode(true);
+        const parsedStart = row.start_time ? String(row.start_time).slice(0, 5) : '';
+        const parsedEnd = row.end_time ? String(row.end_time).slice(0, 5) : '';
         setFormData({
             id: row.id,
             session_id: row.session_id,
             department_id: row.department_id,
-            class_ids: (row.class_ids || '').split(',').map(Number),
-            days: (row.days || '').split(','),
-            start_time: row.start_time || '',
-            end_time: row.end_time || ''
+            class_ids: (row.class_ids || '').split(',').map(Number).filter(Boolean),
+            days: (row.days || '').split(',').map(d => d.trim()).filter(Boolean),
+            start_time: parsedStart,
+            end_time: parsedEnd
         });
         setModalOpen(true);
+        fetchDeptTimeSlots(row.department_id, !parsedStart && !parsedEnd, false);
     };
 
     const handleDelete = async (id) => {
@@ -146,6 +205,9 @@ const LibraryAllotments = () => {
         }
         if (formData.days.length === 0) {
             return toast.error('Please select at least one day');
+        }
+        if (formData.start_time && formData.end_time && formData.end_time <= formData.start_time) {
+            return toast.error('End Time must be after Start Time');
         }
 
         try {
@@ -207,7 +269,7 @@ const LibraryAllotments = () => {
             header: 'Timing', 
             accessor: (row) => {
                 if (row.start_time && row.end_time) {
-                    return `${row.start_time.substring(0, 5)} - ${row.end_time.substring(0, 5)}`;
+                    return `${formatTime12Hr(row.start_time)} - ${formatTime12Hr(row.end_time)}`;
                 }
                 return <span className="text-muted fst-italic">All Day</span>;
             },
@@ -312,7 +374,15 @@ const LibraryAllotments = () => {
                             <select
                                 className="form-select"
                                 value={formData.department_id}
-                                onChange={(e) => setFormData({ ...formData, department_id: e.target.value, class_ids: [] })}
+                                onChange={(e) => {
+                                    const newDept = e.target.value;
+                                    setFormData(prev => ({ ...prev, department_id: newDept, class_ids: [], start_time: '', end_time: '' }));
+                                    if (newDept) {
+                                        fetchDeptTimeSlots(newDept, true, true);
+                                    } else {
+                                        fetchDeptTimeSlots('', false, true);
+                                    }
+                                }}
                                 required
                             >
                                 <option value="">Select Department...</option>
@@ -324,10 +394,43 @@ const LibraryAllotments = () => {
                     )}
 
                     <div className="col-md-12 mb-3">
-                        <label className="form-label">Classes <span className="text-danger">*</span></label>
-                        <div className="border rounded p-2" style={{ maxHeight: '150px', overflowY: 'auto' }}>
+                        <div className="d-flex flex-wrap justify-content-between align-items-center mb-1 gap-2">
+                            <label className="form-label mb-0">
+                                Classes <span className="text-danger">*</span>
+                                {filteredClasses.length > 0 && (
+                                    <span className="badge bg-primary bg-opacity-10 text-primary rounded-pill ms-2">
+                                        {formData.class_ids.filter(id => filteredClasses.some(c => c.id === id)).length} / {filteredClasses.length} selected
+                                    </span>
+                                )}
+                            </label>
+                            {filteredClasses.length > 0 && (
+                                <div className="d-flex gap-2">
+                                    <button
+                                        type="button"
+                                        className="btn btn-xs btn-outline-primary rounded-pill px-2 py-0"
+                                        style={{ fontSize: '0.75rem' }}
+                                        onClick={() => setFormData(prev => ({ ...prev, class_ids: filteredClasses.map(c => c.id) }))}
+                                    >
+                                        <i className="bi bi-check2-all me-1"></i>Select All
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="btn btn-xs btn-outline-secondary rounded-pill px-2 py-0"
+                                        style={{ fontSize: '0.75rem' }}
+                                        onClick={() => setFormData(prev => ({ ...prev, class_ids: [] }))}
+                                    >
+                                        <i className="bi bi-x-lg me-1"></i>Unselect All
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                        <div className="border rounded p-2" style={{ maxHeight: '170px', overflowY: 'auto' }}>
                             {filteredClasses.length === 0 ? (
-                                <div className="text-muted small p-2">No classes available</div>
+                                <div className="text-muted small p-2">
+                                    {!isDepartmentAdmin && !formData.department_id
+                                        ? 'Please select a Department first to see its classes.'
+                                        : 'No classes available for this department and session.'}
+                                </div>
                             ) : (
                                 filteredClasses.map(c => (
                                     <div className="form-check" key={c.id}>
@@ -377,12 +480,58 @@ const LibraryAllotments = () => {
                         </div>
                     </div>
                     
-                    <div className="col-md-12">
-                        <label className="form-label text-muted d-block mb-2">Specific Timing (Optional)</label>
+                    <div className="col-md-12 mb-2">
+                        {(() => {
+                            const { defaultStart, defaultEnd, activeSlots } = getDeptScheduleBounds(deptTimeSlots);
+                            return (
+                                <>
+                                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                        <label className="form-label text-muted mb-0">
+                                            Specific Timing (Optional)
+                                            {loadingSlots && <span className="ms-2 small text-primary">Loading dept slots...</span>}
+                                        </label>
+                                        {defaultStart && defaultEnd && (
+                                            <button
+                                                type="button"
+                                                className="btn btn-sm btn-outline-info rounded-pill px-2 py-0"
+                                                style={{ fontSize: '0.75rem' }}
+                                                onClick={() => setFormData(prev => ({ ...prev, start_time: defaultStart, end_time: defaultEnd }))}
+                                                title="Reset Start & End Time to this department's full Time Slots schedule"
+                                            >
+                                                <i className="bi bi-clock-history me-1"></i>
+                                                Dept Full Schedule ({formatTime12Hr(defaultStart)} – {formatTime12Hr(defaultEnd)})
+                                            </button>
+                                        )}
+                                    </div>
+                                    {activeSlots.length > 0 && (
+                                        <div className="d-flex flex-wrap gap-1 mb-2">
+                                            {activeSlots.map((slot, idx) => {
+                                                const sStart = (slot.start_time || '').slice(0, 5);
+                                                const sEnd = (slot.end_time || '').slice(0, 5);
+                                                const isMatched = formData.start_time === sStart && formData.end_time === sEnd;
+                                                return (
+                                                    <button
+                                                        key={slot.id}
+                                                        type="button"
+                                                        className={`btn btn-sm rounded-pill px-2 py-0 ${isMatched ? 'btn-primary' : 'btn-outline-secondary'}`}
+                                                        style={{ fontSize: '0.72rem' }}
+                                                        onClick={() => setFormData(prev => ({ ...prev, start_time: sStart, end_time: sEnd }))}
+                                                    >
+                                                        P{idx + 1}: {formatTime12Hr(sStart)}–{formatTime12Hr(sEnd)}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </>
+                            );
+                        })()}
                     </div>
 
                     <div className="col-md-6 mb-3">
-                        <label className="form-label">Start Time</label>
+                        <label className="form-label">
+                            Start Time {formData.start_time && <span className="text-primary small fw-semibold ms-1">({formatTime12Hr(formData.start_time)})</span>}
+                        </label>
                         <input
                             type="time"
                             className="form-control"
@@ -392,7 +541,9 @@ const LibraryAllotments = () => {
                     </div>
                     
                     <div className="col-md-6 mb-3">
-                        <label className="form-label">End Time</label>
+                        <label className="form-label">
+                            End Time {formData.end_time && <span className="text-primary small fw-semibold ms-1">({formatTime12Hr(formData.end_time)})</span>}
+                        </label>
                         <input
                             type="time"
                             className="form-control"

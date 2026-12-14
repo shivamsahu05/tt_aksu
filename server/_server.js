@@ -53,6 +53,7 @@ import internalTestRoutes from './routes/internalTestRoutes.js';
 import libraryAllotmentRoutes from './routes/libraryAllotmentRoutes.js';
 import messageRoutes from './routes/messageRoutes.js';
 import holidayRoutes from './routes/holidayRoutes.js';
+import hodDeanOfficeRoutes from './routes/hodDeanOfficeRoutes.js';
 import { errorHandler, notFound } from './middlewares/errorHandler.js';
 import { fileURLToPath } from 'url';
 import db from './config/db.js';
@@ -115,6 +116,7 @@ app.use('/api/internal-tests', internalTestRoutes);
 app.use('/api/library-allotments', libraryAllotmentRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/holidays', holidayRoutes);
+app.use('/api/hod-dean-offices', hodDeanOfficeRoutes);
 
 // Health Check Endpoints (prevent hosting container restart loops & 503 errors)
 app.get(['/health', '/api/health', '/ping'], (req, res) => {
@@ -664,6 +666,66 @@ const autoPatchDb = async () => {
         await db.query("UPDATE academic_sessions SET session_cycle = 'even' WHERE session_cycle IS NULL AND LOWER(name) REGEXP 'jan|feb|mar|apr|may|even'");
     } catch (e) {
         console.error('Error patching academic_sessions session_cycle column:', e.message);
+    }
+
+    // Patch 4f: Multi-department assignment support for rooms & labs (room_departments)
+    try {
+        await db.query(`
+            CREATE TABLE IF NOT EXISTS room_departments (
+                room_id INT(10) UNSIGNED NOT NULL,
+                department_id INT(10) UNSIGNED NOT NULL,
+                PRIMARY KEY (room_id, department_id),
+                KEY idx_rd_dept (department_id),
+                CONSTRAINT fk_rd_room FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+                CONSTRAINT fk_rd_dept FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+        `);
+        await db.query(`
+            INSERT IGNORE INTO room_departments (room_id, department_id)
+            SELECT id, department_id FROM rooms WHERE department_id IS NOT NULL
+        `);
+    } catch (e) {
+        console.error('Error patching room_departments table:', e.message);
+    }
+
+    // Patch 4g: Office and Office + Lab room flags (rooms.is_office & room_type 'office')
+    try {
+        const [roomCols] = await db.query("SHOW COLUMNS FROM rooms");
+        const typeCol = roomCols.find(col => col.Field === 'room_type');
+        if (typeCol && !String(typeCol.Type).includes("'office'")) {
+            await db.query("ALTER TABLE rooms MODIFY COLUMN room_type ENUM('theory', 'lab', 'hall', 'office') NOT NULL DEFAULT 'theory'");
+            console.log("Added 'office' to rooms.room_type enum.");
+        }
+        if (!roomCols.some(col => col.Field === 'is_office')) {
+            await db.query("ALTER TABLE rooms ADD COLUMN is_office TINYINT(1) NOT NULL DEFAULT 0 AFTER lab_type");
+            console.log('Added is_office column to rooms table.');
+        }
+    } catch (e) {
+        console.error('Error patching rooms office support:', e.message);
+    }
+
+    // Patch 4h: Separate HOD / Dean Office directory table (independent from teaching teachers)
+    try {
+        await db.query(`
+            CREATE TABLE IF NOT EXISTS hod_dean_offices (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                department_id INT(10) UNSIGNED NULL,
+                department_code VARCHAR(50) NULL,
+                name VARCHAR(150) NOT NULL,
+                designation VARCHAR(120) NULL,
+                office_role VARCHAR(50) NOT NULL DEFAULT 'HOD',
+                intercom VARCHAR(50) NULL,
+                room_no VARCHAR(100) NULL,
+                building_name VARCHAR(100) NULL,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY idx_hdo_dept (department_id),
+                CONSTRAINT fk_hdo_dept FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+        `);
+    } catch (e) {
+        console.error('Error patching hod_dean_offices table:', e.message);
     }
 
     // Patch 5: SMS & WhatsApp Logs table for automated pre-class alerts & OTP delivery logs

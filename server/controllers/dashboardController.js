@@ -3,6 +3,12 @@ import db from '../config/db.js';
 export const getDashboardStats = async (req, res, next) => {
     try {
         const deptFilter = req.departmentId ? ' AND department_id = ' + db.escape(req.departmentId) : '';
+        const roomDeptFilter = req.departmentId
+            ? ` AND (department_id = ${db.escape(req.departmentId)} OR id IN (SELECT room_id FROM room_departments WHERE department_id = ${db.escape(req.departmentId)}))`
+            : '';
+        const roomAliasDeptFilter = req.departmentId
+            ? ` AND (r.department_id = ${db.escape(req.departmentId)} OR r.id IN (SELECT room_id FROM room_departments WHERE department_id = ${db.escape(req.departmentId)}))`
+            : '';
         const deptId = req.departmentId ? ' AND id = ' + db.escape(req.departmentId) : '';
         
         // 1. Basic Stats
@@ -15,7 +21,7 @@ export const getDashboardStats = async (req, res, next) => {
         const [deptCount] = await db.query('SELECT COUNT(*) as count FROM departments WHERE is_active = 1' + deptId);
         const [teacherCount] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE is_active = 1' + deptFilter);
         const [subjectCount] = await db.query('SELECT COUNT(*) as count FROM subjects WHERE is_active = 1' + deptFilter);
-        const [roomCount] = await db.query('SELECT COUNT(*) as count FROM rooms WHERE is_active = 1' + deptFilter);
+        const [roomCount] = await db.query('SELECT COUNT(*) as count FROM rooms WHERE is_active = 1' + roomDeptFilter);
 
         // 2. Active Session
         const [session] = await db.query('SELECT id, name FROM academic_sessions WHERE is_active = 1 LIMIT 1');
@@ -114,10 +120,10 @@ export const getDashboardStats = async (req, res, next) => {
         let totalLabRooms = 0;
         let teachersOnLeave = 0;
         
-        const [theoryCount] = await db.query('SELECT COUNT(*) as count FROM rooms WHERE room_type != "lab" AND is_active = 1' + deptFilter);
+        const [theoryCount] = await db.query('SELECT COUNT(*) as count FROM rooms WHERE room_type != "lab" AND room_type != "office" AND IFNULL(is_office, 0) = 0 AND is_active = 1' + roomDeptFilter);
         totalTheoryRooms = theoryCount[0].count;
 
-        const [labCount] = await db.query('SELECT COUNT(*) as count FROM rooms WHERE room_type = "lab" AND is_active = 1' + deptFilter);
+        const [labCount] = await db.query('SELECT COUNT(*) as count FROM rooms WHERE room_type = "lab" AND is_active = 1' + roomDeptFilter);
         totalLabRooms = labCount[0].count;
 
         // Occupied Theory Rooms = Count of distinct home_room_ids in active-session sections
@@ -130,8 +136,10 @@ export const getDashboardStats = async (req, res, next) => {
             JOIN rooms r ON s.home_room_id = r.id
             WHERE r.is_active = 1
               AND r.room_type != 'lab'
+              AND r.room_type != 'office'
+              AND IFNULL(r.is_office, 0) = 0
               AND sess.is_active = 1
-            ${req.departmentId ? ' AND r.department_id = ' + db.escape(req.departmentId) : ''}
+            ${roomAliasDeptFilter}
         `);
         occupiedRoomsCount = occR[0].count;
 
@@ -140,8 +148,10 @@ export const getDashboardStats = async (req, res, next) => {
             SELECT COUNT(*) as count
             FROM rooms r
             WHERE r.room_type != 'lab'
+              AND r.room_type != 'office'
+              AND IFNULL(r.is_office, 0) = 0
               AND r.is_active = 1
-              ${req.departmentId ? ' AND r.department_id = ' + db.escape(req.departmentId) : ''}
+              ${roomAliasDeptFilter}
               AND r.id NOT IN (
                   SELECT sec.home_room_id
                   FROM sections sec

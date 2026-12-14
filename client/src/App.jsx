@@ -50,6 +50,7 @@ const AuditLogs = lazyWithRetry(() => import('./pages/admin/AuditLogs'));
 const InternalTests = lazyWithRetry(() => import('./pages/admin/InternalTests'));
 const LibraryAllotments = lazyWithRetry(() => import('./pages/admin/LibraryAllotments'));
 const Holidays = lazyWithRetry(() => import('./pages/admin/Holidays'));
+const HodDeanOffices = lazyWithRetry(() => import('./pages/admin/HodDeanOffices'));
 
 // --- Department Admin Pages ---
 const DeptDashboard = lazyWithRetry(() => import('./pages/department/Dashboard'));
@@ -122,6 +123,7 @@ function App() {
                   <Route path="/admin/internal-tests" element={<InternalTests />} />
                   <Route path="/admin/library-allotments" element={<LibraryAllotments />} />
                   <Route path="/admin/holidays" element={<Holidays />} />
+                  <Route path="/admin/hod-dean-offices" element={<HodDeanOffices />} />
                   
                   <Route path="/admin/users" element={<UserManagement />} />
                   <Route path="/admin/settings" element={<Settings />} />

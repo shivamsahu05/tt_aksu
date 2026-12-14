@@ -3,48 +3,7 @@ import Select from 'react-select';
 import { toast } from 'react-toastify';
 import Swal from 'sweetalert2';
 import api from '../../utils/api';
-
-const DESIGNATION_SHORT_CODES = {
-    'ASSISTANT PROFESSOR': 'AP',
-    'ASSOCIATE PROFESSOR': 'Assoc. Prof',
-    'PROFESSOR': 'Prof',
-    'TEACHING ASSOCIATE': 'TA',
-    'LAB ASSISTANT': 'LA',
-    'LAB INSTRUCTOR': 'LI',
-    'LAB TECHNICIAN': 'LT',
-    'LAB DEMONSTRATOR': 'LD',
-    'GUEST LECTURER': 'GL',
-    'ADJUNCT LECTURER': 'AL',
-    'LECTURER - PART TIME': 'PT Lec',
-    'LECTURER': 'Lec',
-    'HARDWARE NETWORK ENGINEER': 'HNE',
-    'IBM TRAINER': 'IBM',
-    'WORKSHOP INCHARGE': 'WI',
-    'RESEARCH OFFICER': 'RO',
-    'SENIOR FACULTY': 'SF',
-    'ADMINISTRATOR': 'Admin',
-    'DIRECTOR AND HEAD': 'Director & Head',
-    'DIRECTOR': 'Director',
-    'DEAN': 'Dean',
-    'WELDER': 'Welder'
-};
-
-const getDesignationShortCode = (designation) => {
-    if (!designation) return '';
-    const upper = String(designation).trim().toUpperCase();
-    if (DESIGNATION_SHORT_CODES[upper]) return DESIGNATION_SHORT_CODES[upper];
-    const initials = upper
-        .split(/[\s\-/]+/)
-        .filter(w => w && !['OF', 'AND', 'IN', 'THE'].includes(w))
-        .map(w => w[0])
-        .join('');
-    return initials || upper;
-};
-
-const isLabStaffDesignation = (designation) => {
-    if (!designation) return false;
-    return /lab|workshop|technician|demonstrator|hardware|welder/i.test(String(designation));
-};
+import { getDesignationShortCode, isLabStaffDesignation } from '../../utils/teacherDesignationUtils';
 
 const selectPortalStyles = {
     menuPortal: (base) => ({ ...base, zIndex: 1085 }),
@@ -501,10 +460,19 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             const isSameBlock = classBuildingId ? Number(r.building_id) === classBuildingId : true;
             if (isSameBlock && r.building) classBlockName = r.building;
 
+            if (r.room_type === 'office') return;
+
             const isOccupied = occupiedRoomIds.has(rid);
-            const isShared = !r.department_id;
+            const rDeptIds = Array.isArray(r.department_ids) && r.department_ids.length > 0
+                ? r.department_ids.map(Number)
+                : (r.department_id ? [Number(r.department_id)] : []);
+            const isShared = rDeptIds.length === 0;
             const isLabRoom = r.room_type === 'lab';
-            const isOwnDept = classDeptId && r.department_id && Number(r.department_id) === Number(classDeptId);
+            const isOfficeRoom = Number(r.is_office) === 1 || r.room_type === 'office';
+            const isOwnDept = classDeptId ? rDeptIds.includes(Number(classDeptId)) : false;
+
+            // Office + Lab rooms are ONLY available for Lab slots, never Theory classes
+            if (isOfficeRoom && !isLabSlot) return;
 
             const option = {
                 value: rid,
@@ -513,8 +481,9 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                 isOccupied,
                 isShared,
                 isLabRoom,
+                isOfficeRoom,
                 isOwnDept,
-                label: `${r.room_number} ${r.building || ''} ${r.room_type} ${r.lab_type || ''} ${isShared ? 'Shared' : (r.department_code || '')}`
+                label: `${r.room_number} ${r.building || ''} ${r.room_type} ${isOfficeRoom ? 'Office' : ''} ${r.lab_type || ''} ${isShared ? 'Shared' : (r.department_code || '')}`
             };
 
             lookupMap.set(rid, option);
@@ -822,7 +791,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                                         {opt.isLabRoom ? (
                                                             <>
                                                                 <span className="badge rounded-pill" style={{ backgroundColor: '#f3e8ff', color: '#6b21a8', border: '1px solid #d8b4fe', fontSize: '0.68rem' }}>
-                                                                    {r.lab_type ? `Lab · ${r.lab_type}` : 'Lab'}
+                                                                    {opt.isOfficeRoom ? 'Office + Lab' : 'Lab'}{r.lab_type ? ` · ${r.lab_type}` : ''}
                                                                 </span>
                                                                 {opt.isShared ? (
                                                                     <span className="badge rounded-pill" style={{ backgroundColor: '#cffafe', color: '#155e75', border: '1px solid #67e8f9', fontSize: '0.68rem' }}>

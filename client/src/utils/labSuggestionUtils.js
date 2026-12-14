@@ -113,9 +113,12 @@ export const rankLabRoomsForSubject = ({
         : matchesAnyKeyword(classDeptText, domainTargetKeywords);
 
     const scored = labOnlyRooms.map(r => {
-        const isShared = !r.department_id || Number(r.department_id) === 0;
-        const isOwnDept = Number(r.department_id) === Number(item?.department_id);
-        const isSubjectDept = subject?.department_id && Number(r.department_id) === Number(subject.department_id);
+        const deptIds = Array.isArray(r.department_ids) && r.department_ids.length > 0
+            ? r.department_ids.map(Number)
+            : (r.department_id ? [Number(r.department_id)] : []);
+        const isShared = deptIds.length === 0;
+        const isOwnDept = item?.department_id ? deptIds.includes(Number(item.department_id)) : false;
+        const isSubjectDept = subject?.department_id ? deptIds.includes(Number(subject.department_id)) : false;
 
         const roomDeptText = `${r.department_name || ''} ${r.department_short_code || ''}`;
         const roomLabelText = `${r.room_number || ''} ${r.lab_type || ''}`;

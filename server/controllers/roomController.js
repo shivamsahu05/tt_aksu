@@ -1,6 +1,43 @@
 import db from '../config/db.js';
 import { validationResult } from 'express-validator';
 
+const normalizeDeptIds = (body, reqDepartmentId) => {
+    if (body.is_shared === true || body.is_shared === 1 || body.is_shared === 'true') {
+        return [];
+    }
+    let parsed = [];
+    if (Array.isArray(body.department_ids)) {
+        const hasSharedMarker = body.department_ids.some(v => {
+            const raw = typeof v === 'object' && v !== null ? (v.value ?? v.id) : v;
+            return String(raw).toUpperCase() === 'SHARED';
+        });
+        if (hasSharedMarker) return [];
+        parsed = body.department_ids
+            .map(v => parseInt(typeof v === 'object' && v !== null ? (v.value ?? v.id) : v, 10))
+            .filter(id => !isNaN(id) && id > 0);
+    } else if (body.department_id !== undefined && body.department_id !== null && body.department_id !== '') {
+        if (String(body.department_id).toUpperCase() === 'SHARED') return [];
+        const single = parseInt(body.department_id, 10);
+        if (!isNaN(single) && single > 0) parsed = [single];
+    }
+    const unique = [...new Set(parsed)];
+    if (reqDepartmentId && unique.length > 0) {
+        const ownId = parseInt(reqDepartmentId, 10);
+        if (!isNaN(ownId) && ownId > 0 && !unique.includes(ownId)) {
+            return [ownId, ...unique];
+        }
+    }
+    return unique;
+};
+
+const syncRoomDepartments = async (roomId, deptIds) => {
+    await db.query('DELETE FROM room_departments WHERE room_id = ?', [roomId]);
+    if (Array.isArray(deptIds) && deptIds.length > 0) {
+        const values = deptIds.map(dId => [roomId, dId]);
+        await db.query('INSERT IGNORE INTO room_departments (room_id, department_id) VALUES ?', [values]);
+    }
+};
+
 // @route   GET /api/rooms
 export const getRooms = async (req, res, next) => {
     try {
@@ -10,24 +47,44 @@ export const getRooms = async (req, res, next) => {
         const building = req.query.building || '';
         const floor = req.query.floor || '';
         const department = req.query.department || '';
+        const roomTypeFilter = req.query.type || '';
         const offset = (page - 1) * limit;
 
-        let query = 'SELECT r.*, r.room_type = "lab" as is_lab, b.name as building, d.name as department_name, d.short_code as department_code, (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE sec.home_room_id = r.id AND sess.is_active = 1) as theory_allocation_count, (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE ss.room_id = r.id AND sess.is_active = 1) as lab_allocation_count FROM rooms r LEFT JOIN buildings b ON r.building_id = b.id LEFT JOIN departments d ON r.department_id = d.id';
+        let query = 'SELECT r.*, r.room_type = "lab" as is_lab, (r.room_type = "office" OR IFNULL(r.is_office, 0) = 1) as is_office, b.name as building, d.name as department_name, d.short_code as department_code, (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE sec.home_room_id = r.id AND sess.is_active = 1) as theory_allocation_count, (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE ss.room_id = r.id AND sess.is_active = 1) as lab_allocation_count FROM rooms r LEFT JOIN buildings b ON r.building_id = b.id LEFT JOIN departments d ON r.department_id = d.id';
         let countQuery = 'SELECT COUNT(*) as total FROM rooms r LEFT JOIN buildings b ON r.building_id = b.id LEFT JOIN departments d ON r.department_id = d.id';
         const params = [];
         const whereConditions = [];
 
         if (req.departmentId) {
             if (req.query.for_timetable === 'true') {
-                whereConditions.push('(r.department_id = ? OR r.department_id IS NULL OR r.room_type = "lab")');
-                params.push(req.departmentId);
+                whereConditions.push('(r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?) OR r.department_id IS NULL OR r.room_type = "lab")');
+                params.push(req.departmentId, req.departmentId);
+            } else if (department === 'shared') {
+                whereConditions.push('r.department_id IS NULL');
+            } else if (department === 'all_accessible') {
+                whereConditions.push('(r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?) OR r.department_id IS NULL)');
+                params.push(req.departmentId, req.departmentId);
             } else {
-                whereConditions.push('r.department_id = ?');
-                params.push(req.departmentId);
+                whereConditions.push('(r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?))');
+                params.push(req.departmentId, req.departmentId);
             }
         } else if (department) {
-            whereConditions.push('r.department_id = ?');
-            params.push(department);
+            if (department === 'shared') {
+                whereConditions.push('r.department_id IS NULL');
+            } else {
+                whereConditions.push('(r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?))');
+                params.push(department, department);
+            }
+        }
+
+        if (roomTypeFilter === 'theory') {
+            whereConditions.push('(r.room_type != "lab" AND r.room_type != "office" AND IFNULL(r.is_office, 0) = 0)');
+        } else if (roomTypeFilter === 'lab') {
+            whereConditions.push('r.room_type = "lab"');
+        } else if (roomTypeFilter === 'office') {
+            whereConditions.push('(r.room_type = "office" AND IFNULL(r.is_office, 0) = 1)');
+        } else if (roomTypeFilter === 'office_lab') {
+            whereConditions.push('(r.room_type = "lab" AND IFNULL(r.is_office, 0) = 1)');
         }
 
         if (search) {
@@ -60,7 +117,8 @@ export const getRooms = async (req, res, next) => {
         let statsQuery = countQuery.replace('COUNT(*) as total', `
             COUNT(*) as totalRooms,
             SUM(CASE WHEN r.room_type = "lab" THEN 1 ELSE 0 END) as totalLab,
-            SUM(CASE WHEN r.room_type != "lab" THEN 1 ELSE 0 END) as totalTheory,
+            SUM(CASE WHEN r.room_type != "lab" AND r.room_type != "office" AND IFNULL(r.is_office, 0) = 0 THEN 1 ELSE 0 END) as totalTheory,
+            SUM(CASE WHEN r.room_type = "office" OR IFNULL(r.is_office, 0) = 1 THEN 1 ELSE 0 END) as totalOffice,
             SUM(CASE WHEN r.id IN (SELECT home_room_id FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE home_room_id IS NOT NULL AND sess.is_active = 1) OR r.id IN (SELECT room_id FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE room_id IS NOT NULL AND sess.is_active = 1) THEN 1 ELSE 0 END) as assignedRooms,
             SUM(CASE WHEN r.id NOT IN (SELECT home_room_id FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE home_room_id IS NOT NULL AND sess.is_active = 1) AND r.id NOT IN (SELECT room_id FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE room_id IS NOT NULL AND sess.is_active = 1) THEN 1 ELSE 0 END) as unassignedRooms
         `);
@@ -75,6 +133,7 @@ export const getRooms = async (req, res, next) => {
             total: parseInt(statsResult[0].totalRooms || 0),
             theory: parseInt(statsResult[0].totalTheory || 0),
             lab: parseInt(statsResult[0].totalLab || 0),
+            office: parseInt(statsResult[0].totalOffice || 0),
             assigned: parseInt(statsResult[0].assignedRooms || 0),
             unassigned: parseInt(statsResult[0].unassignedRooms || 0)
         };
@@ -84,19 +143,49 @@ export const getRooms = async (req, res, next) => {
 
         if (rows.length > 0) {
             const roomIds = rows.map(r => r.id);
+            const placeholders = roomIds.map(() => '?').join(',');
             const [incharges] = await db.query(`
-                SELECT ri.room_id, ri.teacher_id, t.full_name as name, t.employee_code as employee_id 
+                SELECT ri.room_id, ri.teacher_id, t.full_name as name, t.employee_code as employee_id, t.designation, dt.short_code as dept_code
                 FROM room_incharges ri 
                 JOIN teachers t ON ri.teacher_id = t.id 
-                WHERE ri.room_id IN (${roomIds.map(() => '?').join(',')})
+                LEFT JOIN departments dt ON t.department_id = dt.id
+                WHERE ri.room_id IN (${placeholders})
+            `, roomIds);
+
+            const [roomDepts] = await db.query(`
+                SELECT rd.room_id, rd.department_id, d.name, d.short_code
+                FROM room_departments rd
+                JOIN departments d ON rd.department_id = d.id
+                WHERE rd.room_id IN (${placeholders})
+                ORDER BY d.short_code ASC, d.name ASC
             `, roomIds);
             
             rows.forEach(r => {
                 r.incharge_ids = incharges.filter(i => i.room_id === r.id).map(i => i.teacher_id);
                 r.incharges = incharges.filter(i => i.room_id === r.id).map(i => ({
                     value: i.teacher_id,
-                    label: `${i.name} (${i.employee_id || 'No ID'})`
+                    label: `${i.name} (${i.employee_id || 'No ID'})`,
+                    name: i.name,
+                    employee_id: i.employee_id || 'No ID',
+                    designation: i.designation || '',
+                    dept_code: i.dept_code || ''
                 }));
+
+                let assignedDepts = roomDepts
+                    .filter(rd => rd.room_id === r.id)
+                    .map(rd => ({ id: rd.department_id, name: rd.name, short_code: rd.short_code }));
+                if (assignedDepts.length === 0 && r.department_id) {
+                    assignedDepts = [{ id: r.department_id, name: r.department_name, short_code: r.department_code }];
+                }
+                if (r.department_id) {
+                    assignedDepts.sort((a, b) => (a.id === r.department_id ? -1 : b.id === r.department_id ? 1 : 0));
+                }
+                r.department_ids = assignedDepts.map(d => d.id);
+                r.departments = assignedDepts;
+                if (assignedDepts.length > 0) {
+                    r.department_code = assignedDepts.map(d => d.short_code || d.name).join(' + ');
+                    r.department_name = assignedDepts.map(d => d.name).join(' + ');
+                }
             });
         }
 
@@ -120,7 +209,7 @@ export const getRooms = async (req, res, next) => {
 export const getBuildings = async (req, res, next) => {
     try {
         const [rows] = await db.query('SELECT id, name FROM buildings ORDER BY name ASC');
-        const [mappings] = await db.query('SELECT DISTINCT building_id, department_id FROM rooms WHERE department_id IS NOT NULL');
+        const [mappings] = await db.query('SELECT DISTINCT r.building_id, COALESCE(rd.department_id, r.department_id) as department_id FROM rooms r LEFT JOIN room_departments rd ON r.id = rd.room_id WHERE r.department_id IS NOT NULL OR rd.department_id IS NOT NULL');
         
         const data = rows.map(b => {
             const depts = mappings.filter(m => m.building_id === b.id).map(m => m.department_id);
@@ -144,9 +233,11 @@ export const createRoom = async (req, res, next) => {
             return res.status(400).json({ success: false, errors: errors.array() });
         }
 
-        const { room_number, building, capacity, is_lab, lab_type, is_active, is_smart_room, incharge_ids } = req.body;
+        const { room_number, building, capacity, is_lab, is_office, lab_type, is_active, is_smart_room, incharge_ids } = req.body;
         const active = is_active !== undefined ? is_active : 1;
-        const lab = is_lab !== undefined ? is_lab : 0;
+        const lab = Number(is_lab) === 1 || is_lab === true ? 1 : 0;
+        const office = Number(is_office) === 1 || is_office === true ? 1 : 0;
+        const roomTypeVal = lab ? 'lab' : (office ? 'office' : 'theory');
         const cleanLabType = lab && lab_type ? String(lab_type).trim().slice(0, 100) : null;
         const smart = is_smart_room !== undefined ? (is_smart_room ? 1 : 0) : 0;
 
@@ -160,21 +251,23 @@ export const createRoom = async (req, res, next) => {
             building_id = bRes.insertId;
         }
 
-        const final_department_id = req.departmentId || req.body.department_id || null;
+        const deptIds = normalizeDeptIds(req.body, req.departmentId);
+        const final_department_id = deptIds.length > 0 ? deptIds[0] : null;
 
-        const [existing] = await db.query('SELECT id FROM rooms WHERE room_number = ? AND building_id = ? AND (department_id = ? OR department_id IS NULL)', [room_number, building_id, final_department_id]);
+        const [existing] = await db.query('SELECT id FROM rooms WHERE room_number = ? AND building_id = ?', [room_number, building_id]);
         if (existing.length > 0) {
             return res.status(409).json({ success: false, message: 'Room number already exists in this building' });
         }
 
         const [result] = await db.query(
-            'INSERT INTO rooms (building_id, room_number, capacity, room_type, lab_type, is_active, department_id, is_smart_room) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [building_id, room_number, capacity, lab ? 'lab' : 'theory', cleanLabType, active, final_department_id, smart]
+            'INSERT INTO rooms (building_id, room_number, capacity, room_type, lab_type, is_office, is_active, department_id, is_smart_room) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [building_id, room_number, capacity, roomTypeVal, cleanLabType, office, active, final_department_id, smart]
         );
 
         const roomId = result.insertId;
+        await syncRoomDepartments(roomId, deptIds);
 
-        if (lab && Array.isArray(incharge_ids) && incharge_ids.length > 0) {
+        if ((lab || office) && Array.isArray(incharge_ids) && incharge_ids.length > 0) {
             const values = incharge_ids.map(t_id => [roomId, t_id]);
             if (values.length > 0) {
                 await db.query('INSERT INTO room_incharges (room_id, teacher_id) VALUES ?', [values]);
@@ -196,12 +289,15 @@ export const updateRoom = async (req, res, next) => {
         }
 
         const { id } = req.params;
-        const { room_number, building, capacity, is_lab, lab_type, is_active, department_id, is_smart_room, incharge_ids } = req.body;
+        const { room_number, building, capacity, is_lab, is_office, lab_type, is_active, is_smart_room, incharge_ids } = req.body;
         const active = is_active !== undefined ? is_active : 1;
-        const lab = is_lab !== undefined ? is_lab : 0;
+        const lab = Number(is_lab) === 1 || is_lab === true ? 1 : 0;
+        const office = Number(is_office) === 1 || is_office === true ? 1 : 0;
+        const roomTypeVal = lab ? 'lab' : (office ? 'office' : 'theory');
         const cleanLabType = lab && lab_type ? String(lab_type).trim().slice(0, 100) : null;
         const smart = is_smart_room !== undefined ? (is_smart_room ? 1 : 0) : 0;
-        const final_department_id = req.departmentId || department_id || null;
+        const deptIds = normalizeDeptIds(req.body, req.departmentId);
+        const final_department_id = deptIds.length > 0 ? deptIds[0] : null;
 
         const buildingName = building || 'Main Block';
         let [existingBuilding] = await db.query('SELECT id FROM buildings WHERE name = ?', [buildingName]);
@@ -213,18 +309,19 @@ export const updateRoom = async (req, res, next) => {
             building_id = bRes.insertId;
         }
 
-        const [existing] = await db.query('SELECT id FROM rooms WHERE room_number = ? AND building_id = ? AND id != ? AND (department_id = ? OR department_id IS NULL)', [room_number, building_id, id, final_department_id]);
+        const [existing] = await db.query('SELECT id FROM rooms WHERE room_number = ? AND building_id = ? AND id != ?', [room_number, building_id, id]);
         if (existing.length > 0) {
             return res.status(409).json({ success: false, message: 'Room number already exists in this building' });
         }
 
         await db.query(
-            'UPDATE rooms SET room_number = ?, building_id = ?, capacity = ?, room_type = ?, lab_type = ?, is_active = ?, department_id = ?, is_smart_room = ? WHERE id = ?',
-            [room_number, building_id, capacity, lab ? 'lab' : 'theory', cleanLabType, active, final_department_id, smart, id]
+            'UPDATE rooms SET room_number = ?, building_id = ?, capacity = ?, room_type = ?, lab_type = ?, is_office = ?, is_active = ?, department_id = ?, is_smart_room = ? WHERE id = ?',
+            [room_number, building_id, capacity, roomTypeVal, cleanLabType, office, active, final_department_id, smart, id]
         );
+        await syncRoomDepartments(id, deptIds);
 
         await db.query('DELETE FROM room_incharges WHERE room_id = ?', [id]);
-        if (lab && Array.isArray(incharge_ids) && incharge_ids.length > 0) {
+        if ((lab || office) && Array.isArray(incharge_ids) && incharge_ids.length > 0) {
             const values = incharge_ids.map(t_id => [id, t_id]);
             if (values.length > 0) {
                 await db.query('INSERT INTO room_incharges (room_id, teacher_id) VALUES ?', [values]);
@@ -295,6 +392,94 @@ export const bulkUploadRooms = async (req, res, next) => {
             deptMap[d.id.toString()] = d.id;
         });
 
+        // Fetch teachers for optional Lab Incharge / Office Faculty lookup
+        const [allTeachers] = await db.query('SELECT id, full_name, short_name, employee_code, department_id, secondary_departments FROM teachers WHERE is_active = 1');
+        const teacherByCode = new Map();
+        const teachersByFullName = new Map();
+        const teachersByNormName = new Map();
+        const teachersByShortName = new Map();
+
+        const stripHonorificAndClean = (val) => String(val || '')
+            .toLowerCase()
+            .replace(/^(dr|prof|mr|mrs|ms)\.?\s+/i, '')
+            .replace(/[^a-z0-9]/g, '');
+
+        allTeachers.forEach(t => {
+            if (t.employee_code) {
+                teacherByCode.set(t.employee_code.trim().toLowerCase(), t.id);
+                teacherByCode.set(t.employee_code.trim().toLowerCase().replace(/[^a-z0-9]/g, ''), t.id);
+            }
+            if (t.full_name) {
+                const k = t.full_name.trim().toLowerCase().replace(/\s+/g, ' ');
+                if (!teachersByFullName.has(k)) teachersByFullName.set(k, []);
+                teachersByFullName.get(k).push(t);
+
+                const nk = stripHonorificAndClean(t.full_name);
+                if (nk) {
+                    if (!teachersByNormName.has(nk)) teachersByNormName.set(nk, []);
+                    teachersByNormName.get(nk).push(t);
+                }
+            }
+            if (t.short_name) {
+                const k = t.short_name.trim().toLowerCase();
+                if (!teachersByShortName.has(k)) teachersByShortName.set(k, []);
+                teachersByShortName.get(k).push(t);
+                const sk = k.replace(/[^a-z0-9]/g, '');
+                if (sk && sk !== k) {
+                    if (!teachersByShortName.has(sk)) teachersByShortName.set(sk, []);
+                    teachersByShortName.get(sk).push(t);
+                }
+            }
+        });
+
+        const teacherMatchesPrefDepts = (t, prefDeptIds) => {
+            if (!prefDeptIds || prefDeptIds.length === 0) return false;
+            if (prefDeptIds.includes(Number(t.department_id))) return true;
+            if (t.secondary_departments) {
+                try {
+                    const sec = typeof t.secondary_departments === 'string'
+                        ? JSON.parse(t.secondary_departments)
+                        : t.secondary_departments;
+                    if (Array.isArray(sec) && sec.some(id => prefDeptIds.includes(Number(id)))) return true;
+                } catch { /* ignore */ }
+            }
+            return false;
+        };
+
+        const resolveTeacherToken = (token, prefDeptIds = []) => {
+            const raw = String(token || '').trim();
+            if (!raw) return null;
+            // 1. Check employee code inside parentheses e.g. "ROOPESH JAISWAL (E1985)"
+            const parenMatch = raw.match(/\(([^)]+)\)\s*$/);
+            if (parenMatch) {
+                const codeInside = parenMatch[1].trim().toLowerCase();
+                if (teacherByCode.has(codeInside)) return teacherByCode.get(codeInside);
+            }
+            // 2. Direct employee_code match (e.g. "emp001" or "E1985")
+            const lower = raw.toLowerCase();
+            if (teacherByCode.has(lower)) return teacherByCode.get(lower);
+
+            // 3. Name / Short Name match (strip parenthesized part if present), preferring room's department(s)
+            const nameOnly = raw.replace(/\([^)]*\)\s*$/, '').trim().toLowerCase().replace(/\s+/g, ' ');
+            const pickPreferred = (list) => {
+                if (!list || list.length === 0) return null;
+                const preferred = list.find(t => teacherMatchesPrefDepts(t, prefDeptIds));
+                return (preferred || list[0]).id;
+            };
+
+            const fullMatch = pickPreferred(teachersByFullName.get(nameOnly));
+            if (fullMatch) return fullMatch;
+
+            const shortMatch = pickPreferred(teachersByShortName.get(nameOnly));
+            if (shortMatch) return shortMatch;
+
+            const normName = stripHonorificAndClean(nameOnly);
+            const normFullMatch = pickPreferred(teachersByNormName.get(normName));
+            if (normFullMatch) return normFullMatch;
+
+            return pickPreferred(teachersByShortName.get(normName));
+        };
+
         // Parse CSV/Excel
         try {
             const workbook = xlsx.readFile(req.file.path);
@@ -316,27 +501,48 @@ export const bulkUploadRooms = async (req, res, next) => {
                         const roomNumber = row['Room Number']?.toString().trim();
                         const buildingName = row['Building']?.toString().trim() || 'Main Block';
                         const capacityStr = row['Capacity']?.toString().trim();
-                        const typeStr = (row['Type'] || row['Type (theory/lab/both)'])?.toString().trim().toLowerCase();
+                        const typeStr = (row['Type'] || row['Type (theory/lab/both)'] || row['Type (theory/lab/office/office+lab)'])?.toString().trim().toLowerCase();
                         const labTypeRaw = (row['Lab Type (Optional)'] || row['Lab Type'] || row['Lab Specialization'] || row['Lab Name'] || row['lab_type'])?.toString().trim();
 
-                        if (!roomNumber || !capacityStr) {
-                            errors.push(`Row ${rowIndex}: Missing required fields (Room Number, Capacity)`);
-                            continue;
-                        }
-
-                        const capacity = parseInt(capacityStr);
-                        if (isNaN(capacity) || capacity < 1) {
-                            errors.push(`Row ${rowIndex}: Capacity must be at least 1.`);
-                            continue;
-                        }
-
                         let type = 'theory';
-                        if (typeStr && ['theory', 'lab', 'both'].includes(typeStr)) {
-                            type = typeStr === 'both' ? 'theory' : typeStr; // fallback 'both' to 'theory' or handle as needed
-                        } else if (typeStr) {
-                            errors.push(`Row ${rowIndex}: Invalid Type '${typeStr}'. Must be theory or lab.`);
+                        let isOffice = 0;
+                        if (typeStr) {
+                            const normalizedType = typeStr.replace(/\s+/g, ' ');
+                            const hasOffice = /\b(office|cabin|staff\s*room)\b/.test(normalizedType) || normalizedType.includes('office');
+                            const hasLab = /\b(lab|laboratory|labratory|labrotary|practical)\b/.test(normalizedType) || normalizedType.includes('lab');
+                            if (hasOffice && hasLab) {
+                                type = 'lab';
+                                isOffice = 1;
+                            } else if (hasOffice) {
+                                type = 'office';
+                                isOffice = 1;
+                            } else if (hasLab) {
+                                type = 'lab';
+                                isOffice = 0;
+                            } else if (['theory', 'lecture', 'class', 'classroom', 'class room', 'both', 'hall'].includes(normalizedType)) {
+                                type = normalizedType === 'hall' ? 'hall' : 'theory';
+                                isOffice = 0;
+                            } else {
+                                errors.push(`Row ${rowIndex}: Invalid Type '${typeStr}'. Must be Classroom (or theory), Laboratory (or lab/Labratory), Office, or Office + Laboratory.`);
+                                continue;
+                            }
+                        }
+
+                        if (!roomNumber) {
+                            errors.push(`Row ${rowIndex}: Missing required field (Room Number)`);
                             continue;
                         }
+
+                        const isEmptyCapacity = !capacityStr || ['-', 'na', 'n/a', 'null', 'nil'].includes(capacityStr.toLowerCase());
+                        let capacity = 0;
+                        if (!isEmptyCapacity) {
+                            capacity = parseInt(capacityStr, 10);
+                            if (isNaN(capacity) || capacity < 0) {
+                                errors.push(`Row ${rowIndex}: Capacity must be a valid positive number (or leave blank to set later).`);
+                                continue;
+                            }
+                        }
+
                         const labTypeVal = type === 'lab' && labTypeRaw ? labTypeRaw.slice(0, 100) : null;
 
                         let buildingId = buildingMap[buildingName.toLowerCase()];
@@ -346,28 +552,43 @@ export const bulkUploadRooms = async (req, res, next) => {
                             buildingMap[buildingName.toLowerCase()] = buildingId;
                         }
 
-                        const deptName = (row['Department Code'] || row['Department'] || row['Department Short Name'] || row['Department Short Code'] || row['Dept Code'] || row['Dept'] || row['department_code'] || row['department'])?.toString().trim();
+                        const deptName = (row['Department Code'] || row['Department Codes'] || row['Department'] || row['Department Short Name'] || row['Department Short Code'] || row['Dept Code'] || row['Dept'] || row['department_code'] || row['department'])?.toString().trim();
                         const isExplicitShared = deptName && ['shared', 'common', 'general', 'all'].includes(deptName.toLowerCase());
-                        let finalDeptId = req.departmentId || null;
+                        let finalDeptIds = [];
                         if (isExplicitShared) {
-                            finalDeptId = null;
-                        } else if (!finalDeptId && deptName) {
-                            const normalizedDept = deptName.toLowerCase();
-                            const strippedDept = normalizedDept.replace(/[^a-z0-9]/g, '');
-                            finalDeptId = deptMap[normalizedDept] || deptMap[strippedDept];
-                            if (!finalDeptId) {
+                            finalDeptIds = [];
+                        } else if (deptName) {
+                            const parts = deptName.split(/[+,]/).map(s => s.trim()).filter(Boolean);
+                            let invalidDept = null;
+                            for (const part of parts) {
+                                if (['shared', 'common', 'general', 'all'].includes(part.toLowerCase())) continue;
+                                const normalizedPart = part.toLowerCase();
+                                const strippedPart = normalizedPart.replace(/[^a-z0-9]/g, '');
+                                const resolvedId = deptMap[normalizedPart] || deptMap[strippedPart];
+                                if (!resolvedId) {
+                                    invalidDept = part;
+                                    break;
+                                }
+                                if (!finalDeptIds.includes(resolvedId)) {
+                                    finalDeptIds.push(resolvedId);
+                                }
+                            }
+                            if (invalidDept) {
                                 const availableCodes = depts.map(d => d.short_code || d.name).filter(Boolean).join(', ');
-                                errors.push(`Row ${rowIndex}: Department '${deptName}' not found. Valid codes: ${availableCodes}`);
+                                errors.push(`Row ${rowIndex}: Department '${invalidDept}' not found. Valid codes: ${availableCodes}`);
                                 continue;
                             }
-                        } else if (req.departmentId && deptName) {
-                            const normalizedDept = deptName.toLowerCase();
-                            const strippedDept = normalizedDept.replace(/[^a-z0-9]/g, '');
-                            const resolvedDeptId = deptMap[normalizedDept] || deptMap[strippedDept];
-                            if (resolvedDeptId) {
-                                finalDeptId = resolvedDeptId;
+                            if (req.departmentId) {
+                                const ownId = parseInt(req.departmentId, 10);
+                                if (!isNaN(ownId) && ownId > 0 && !finalDeptIds.includes(ownId)) {
+                                    finalDeptIds = [ownId, ...finalDeptIds];
+                                }
                             }
+                        } else if (req.departmentId) {
+                            finalDeptIds = [parseInt(req.departmentId, 10)];
                         }
+
+                        const finalDeptId = finalDeptIds.length > 0 ? finalDeptIds[0] : null;
 
                         // Duplicate check
                         const [existing] = await db.query('SELECT id FROM rooms WHERE room_number = ? AND building_id = ?', [roomNumber, buildingId]);
@@ -377,10 +598,46 @@ export const bulkUploadRooms = async (req, res, next) => {
                             continue;
                         }
 
-                        await db.query(
-                            'INSERT INTO rooms (room_number, building_id, capacity, room_type, lab_type, is_active, department_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                            [roomNumber, buildingId, capacity, type, labTypeVal, 1, finalDeptId]
+                        const inchargesRaw = (
+                            row['Lab Incharge / Faculty (Optional)'] ||
+                            row['Lab Incharge (Optional)'] ||
+                            row['Lab Incharges'] ||
+                            row['Lab Incharge'] ||
+                            row['Incharges'] ||
+                            row['Faculty'] ||
+                            row['Office Faculty'] ||
+                            row['incharges'] ||
+                            ''
+                        ).toString().trim();
+
+                        const [insRes] = await db.query(
+                            'INSERT INTO rooms (room_number, building_id, capacity, room_type, lab_type, is_office, is_active, department_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                            [roomNumber, buildingId, capacity, type, labTypeVal, isOffice, 1, finalDeptId]
                         );
+                        await syncRoomDepartments(insRes.insertId, finalDeptIds);
+
+                        if (inchargesRaw && (type === 'lab' || isOffice === 1)) {
+                            const tokens = inchargesRaw.split(',').map(s => s.trim()).filter(Boolean);
+                            const matchedTeacherIds = [];
+                            const unmatchedTokens = [];
+                            tokens.forEach(tok => {
+                                const tid = resolveTeacherToken(tok, finalDeptIds);
+                                if (tid) {
+                                    if (!matchedTeacherIds.includes(tid)) matchedTeacherIds.push(tid);
+                                } else {
+                                    unmatchedTokens.push(tok);
+                                }
+                            });
+                            if (matchedTeacherIds.length > 0) {
+                                await db.query(
+                                    'INSERT IGNORE INTO room_incharges (room_id, teacher_id) VALUES ?',
+                                    [matchedTeacherIds.map(tid => [insRes.insertId, tid])]
+                                );
+                            }
+                            if (unmatchedTokens.length > 0) {
+                                errors.push(`Row ${rowIndex} (Warning): Room '${roomNumber}' added, but faculty not found: ${unmatchedTokens.join(', ')}`);
+                            }
+                        }
                         
                         successCount++;
                     } catch (err) {

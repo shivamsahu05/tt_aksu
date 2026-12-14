@@ -171,7 +171,9 @@ const Subjects = () => {
     const fetchModalSubjects = async (tab) => {
         try {
             setOverviewLoading(true);
-            let url = '/subjects?limit=1000&is_active_for_session=1';
+            let url = tab === 'elective'
+                ? '/subjects?limit=1000&is_active=1&is_elective=1'
+                : '/subjects?limit=1000&is_active_for_session=1';
             if (sessionFilter && sessionFilter !== 'all') {
                 const selectedSession = sessions.find(s => s.id === Number(sessionFilter));
                 if (selectedSession) {
@@ -724,9 +726,10 @@ const Subjects = () => {
                             value: subjectStats.totals.lab,
                             colorClass: 'success'
                         }, {
-                            id: 'allocated', icon: 'bi-check-circle-fill', label: 'Allocated',
-                            value: subjectStats.totals.allocated,
-                            colorClass: 'success'
+                            id: 'elective', icon: 'bi-tags-fill', label: 'Elective Subjects',
+                            value: subjectStats.totals.elective_count || 0,
+                            subtext: `L: ${subjectStats.totals.elective_theory || 0} | P: ${subjectStats.totals.elective_lab || 0}`,
+                            colorClass: 'warning'
                         }, {
                             id: 'unallocated', icon: 'bi-hourglass-split', label: 'Unallocated',
                             value: subjectStats.totals.unallocated,
@@ -774,7 +777,7 @@ const Subjects = () => {
                                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
                                     <thead>
                                         <tr style={{ background: 'var(--app-surface-2, #f8fafc)' }}>
-                                            {['Department', 'Total', 'Theory', 'Lab', 'NPTEL (Cr)', 'Allocated', 'Remaining', 'Progress'].map((h, i) => (
+                                            {['Department', 'Total', 'Theory', 'Lab', 'Electives', 'NPTEL (Cr)', 'Remaining', 'Progress'].map((h, i) => (
                                                 <th key={i} style={{
                                                     padding: '10px 16px', textAlign: i === 0 ? 'left' : 'center',
                                                     fontWeight: 600, color: 'var(--text-secondary)', fontSize: '11px',
@@ -816,13 +819,13 @@ const Subjects = () => {
                                                         </span>
                                                     </td>
                                                     <td style={{ textAlign: 'center', padding: '12px 16px' }}>
-                                                        <span style={{ background: '#ec489915', color: '#ec4899', borderRadius: '20px', padding: '2px 10px', fontWeight: 600 }}>
-                                                            {dept.nptel_count || 0} ({dept.nptel_credits || 0} Cr)
+                                                        <span style={{ background: '#f59e0b15', color: '#d97706', borderRadius: '20px', padding: '2px 10px', fontWeight: 600 }}>
+                                                            {dept.elective_count || 0}
                                                         </span>
                                                     </td>
                                                     <td style={{ textAlign: 'center', padding: '12px 16px' }}>
-                                                        <span style={{ background: '#10b98115', color: '#10b981', borderRadius: '20px', padding: '2px 10px', fontWeight: 600 }}>
-                                                            {dept.allocated}
+                                                        <span style={{ background: '#ec489915', color: '#ec4899', borderRadius: '20px', padding: '2px 10px', fontWeight: 600 }}>
+                                                            {dept.nptel_count || 0} ({dept.nptel_credits || 0} Cr)
                                                         </span>
                                                     </td>
                                                     <td style={{ textAlign: 'center', padding: '12px 16px' }}>
@@ -1543,6 +1546,7 @@ const Subjects = () => {
                                                         <h6 className="mb-0 fw-bold">
                                                             {overviewActiveTab === 'theory' && 'Theory Subjects'}
                                                             {overviewActiveTab === 'lab' && 'Lab Subjects'}
+                                                            {overviewActiveTab === 'elective' && 'Elective Subjects'}
                                                             {overviewActiveTab === 'allocated' && 'Allocated Subjects'}
                                                             {overviewActiveTab === 'unallocated' && 'Unallocated Subjects'}
                                                             {overviewActiveTab === 'nptel' && 'NPTEL / SWAYAM Subjects'}

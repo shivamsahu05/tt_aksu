@@ -813,7 +813,10 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             roomParams.push(building_id);
         } else if (department_id && department_id !== 'all') {
             // Find buildings where this department has rooms
-            const [bldgRows] = await db.query('SELECT DISTINCT building_id FROM rooms WHERE department_id = ?', [department_id]);
+            const [bldgRows] = await db.query(
+                'SELECT DISTINCT r.building_id FROM rooms r LEFT JOIN room_departments rd ON r.id = rd.room_id WHERE r.department_id = ? OR rd.department_id = ?',
+                [department_id, department_id]
+            );
             const bldgIds = bldgRows.map(r => r.building_id).filter(id => id);
             
             // ALSO find buildings that are overridden for this department's classes
@@ -826,11 +829,11 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             
             if (bldgIds.length > 0) {
                 const placeholders = bldgIds.map(() => '?').join(',');
-                roomWhere += ` AND (r.department_id = ? OR r.department_id IS NULL OR r.department_id = 0 OR r.department_id = "" OR r.building_id IN (${placeholders}))`;
-                roomParams.push(department_id, ...bldgIds);
+                roomWhere += ` AND (r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?) OR r.department_id IS NULL OR r.department_id = 0 OR r.department_id = "" OR r.building_id IN (${placeholders}))`;
+                roomParams.push(department_id, department_id, ...bldgIds);
             } else {
-                roomWhere += ' AND (r.department_id = ? OR r.department_id IS NULL OR r.department_id = 0 OR r.department_id = "")';
-                roomParams.push(department_id);
+                roomWhere += ' AND (r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?) OR r.department_id IS NULL OR r.department_id = 0 OR r.department_id = "")';
+                roomParams.push(department_id, department_id);
             }
         }
 
@@ -850,22 +853,22 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             ORDER BY c.department_id ASC, c.semester ASC, c.program_name ASC, sec.section_name ASC
         `, secParams);
 
-        // Fetch rooms
+        // Fetch rooms (Theory allocator pool: exclude offices & office+lab from theory rooms)
         const [rooms] = await db.query(`
-            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
+            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
                    (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE sec.home_room_id = r.id AND sess.is_active = 1) as theory_allocation_count,
                    (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE ss.room_id = r.id AND sess.is_active = 1) as lab_allocation_count,
                    (SELECT GROUP_CONCAT(DISTINCT CONCAT(c.semester, ' ', c.program_name, IF(sec.section_name != '', CONCAT(' ', sec.section_name), '')) SEPARATOR ', ') FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE sec.home_room_id = r.id AND sess.is_active = 1) as theory_allocated_classes
             FROM rooms r
             LEFT JOIN buildings b ON r.building_id = b.id
             LEFT JOIN departments d ON r.department_id = d.id
-            WHERE ${roomWhere}
+            WHERE ${roomWhere} AND r.room_type != 'office'
             ORDER BY r.capacity ASC
         `, roomParams);
 
         // Fetch all active campus lab rooms across buildings & departments so cross-building shared & subject-matched labs are always available
         const [labRooms] = await db.query(`
-            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
+            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
                    0 as theory_allocation_count,
                    (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE ss.room_id = r.id AND sess.is_active = 1) as lab_allocation_count
             FROM rooms r
@@ -874,6 +877,34 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             WHERE r.is_active = 1 AND r.room_type = 'lab'
             ORDER BY r.capacity ASC
         `);
+
+        // Attach multi-department assignments (department_ids + joined labels)
+        const allRoomIds = [...new Set([...rooms.map(r => r.id), ...labRooms.map(r => r.id)])];
+        if (allRoomIds.length > 0) {
+            const [rdRows] = await db.query(`
+                SELECT rd.room_id, rd.department_id, d.name, d.short_code
+                FROM room_departments rd
+                JOIN departments d ON rd.department_id = d.id
+                WHERE rd.room_id IN (${allRoomIds.map(() => '?').join(',')})
+                ORDER BY d.short_code ASC, d.name ASC
+            `, allRoomIds);
+            const enrich = (r) => {
+                let assigned = rdRows.filter(x => x.room_id === r.id);
+                if (assigned.length === 0 && r.department_id) {
+                    assigned = [{ department_id: r.department_id, name: r.department_name, short_code: r.department_short_code }];
+                }
+                if (r.department_id) {
+                    assigned.sort((a, b) => (a.department_id === r.department_id ? -1 : b.department_id === r.department_id ? 1 : 0));
+                }
+                r.department_ids = assigned.map(d => d.department_id);
+                if (assigned.length > 0) {
+                    r.department_short_code = assigned.map(d => d.short_code || d.name).join(' + ');
+                    r.department_name = assigned.map(d => d.name).join(' + ');
+                }
+            };
+            rooms.forEach(enrich);
+            labRooms.forEach(enrich);
+        }
 
         // Fetch lab subjects
         const [labSubjects] = await db.query(`

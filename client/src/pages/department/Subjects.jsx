@@ -53,6 +53,10 @@ const Subjects = () => {
 
     // Stats overview
     const [subjectStats, setSubjectStats] = useState({ data: [], totals: null });
+    const [showOverviewModal, setShowOverviewModal] = useState(false);
+    const [overviewLoading, setOverviewLoading] = useState(false);
+    const [overviewActiveTab, setOverviewActiveTab] = useState('elective');
+    const [modalSubjects, setModalSubjects] = useState([]);
 
     const { register, handleSubmit, reset, watch, setValue, formState: { errors, isSubmitting } } = useForm();
     const subjectType = watch('subject_type');
@@ -130,15 +134,74 @@ const Subjects = () => {
         }
     };
 
+    const getSemesterTypeForSession = (selectedSession) => {
+        if (!selectedSession) return '';
+        if (selectedSession.session_cycle === 'odd' || selectedSession.session_cycle === 'even') {
+            return selectedSession.session_cycle;
+        }
+        const name = (selectedSession.name || '').toLowerCase();
+        if (name.includes('jul') || name.includes('aug') || name.includes('odd')) return 'odd';
+        if (name.includes('jan') || name.includes('feb') || name.includes('even')) return 'even';
+        return '';
+    };
+
     const fetchSubjectStats = async () => {
         try {
-            const res = await api.get('/subjects/stats');
+            let url = '/subjects/stats';
+            if (sessionFilter && sessionFilter !== 'all') {
+                const selectedSession = sessions.find(s => s.id === Number(sessionFilter));
+                if (selectedSession) {
+                    url += `?session_id=${sessionFilter}`;
+                    const semType = getSemesterTypeForSession(selectedSession);
+                    if (semType) url += `&semester_type=${semType}`;
+                }
+            } else {
+                url += '?_t=' + Date.now();
+            }
+            const res = await api.get(url);
             if (res.data.success) {
                 setSubjectStats({ data: res.data.data, totals: res.data.totals });
             }
         } catch (error) {
             console.error('Failed to fetch subject stats');
         }
+    };
+
+    const fetchModalSubjects = async (tab) => {
+        try {
+            setOverviewLoading(true);
+            let url = (tab === 'elective' || tab === 'total')
+                ? `/subjects?limit=1000&is_active=1${tab === 'elective' ? '&is_elective=1' : ''}`
+                : '/subjects?limit=1000&is_active_for_session=1';
+            if (sessionFilter && sessionFilter !== 'all') {
+                const selectedSession = sessions.find(s => s.id === Number(sessionFilter));
+                if (selectedSession) {
+                    url += `&session_id=${sessionFilter}`;
+                    const semType = getSemesterTypeForSession(selectedSession);
+                    if (semType) url += `&semester_type=${semType}`;
+                }
+            }
+            if (tab === 'theory') url += '&subject_type=theory';
+            if (tab === 'lab') url += '&subject_type=lab';
+            if (tab === 'nptel') url += '&is_nptel=1';
+            if (tab === 'unallocated') url += '&allocation_status=unallocated';
+
+            const res = await api.get(url);
+            if (res.data.success) {
+                setModalSubjects(res.data.data);
+            }
+        } catch (error) {
+            console.error('Failed to fetch modal subjects');
+            toast.error('Failed to load subject details');
+        } finally {
+            setOverviewLoading(false);
+        }
+    };
+
+    const handleCardClick = (tab) => {
+        setOverviewActiveTab(tab);
+        setShowOverviewModal(true);
+        fetchModalSubjects(tab);
     };
 
     const fetchDepartments = async () => {
@@ -222,6 +285,12 @@ const Subjects = () => {
         fetchAllSections();
         fetchSubjectStats();
     }, []);
+
+    useEffect(() => {
+        if (sessions.length > 0 || sessionFilter === 'all' || sessionFilter === '') {
+            fetchSubjectStats();
+        }
+    }, [sessionFilter, sessions.length]);
 
     useEffect(() => {
         fetchSubjects();
@@ -683,23 +752,25 @@ const Subjects = () => {
                         marginBottom: '16px'
                     }}>
                         {[{
-                            icon: 'bi-book-half', label: 'Total Subjects',
-                            value: subjectStats.totals.total,
+                            id: 'total', icon: 'bi-book-half', label: 'Total Subjects',
+                            value: subjectStats.totals.absolute_total ?? subjectStats.totals.total,
                             gradient: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)', shadow: 'rgba(99,102,241,0.3)'
                         }, {
-                            icon: 'bi-easel2-fill', label: 'Theory',
+                            id: 'theory', icon: 'bi-easel2-fill', label: 'Theory',
                             value: subjectStats.totals.theory,
                             gradient: 'linear-gradient(135deg, #0ea5e9 0%, #38bdf8 100%)', shadow: 'rgba(14,165,233,0.3)'
                         }, {
-                            icon: 'bi-pc-display', label: 'Lab',
+                            id: 'lab', icon: 'bi-pc-display', label: 'Lab',
                             value: subjectStats.totals.lab,
                             gradient: 'linear-gradient(135deg, #14b8a6 0%, #2dd4bf 100%)', shadow: 'rgba(20,184,166,0.3)'
                         }, {
-                            icon: 'bi-check-circle-fill', label: 'Allocated',
-                            value: subjectStats.totals.allocated,
-                            gradient: 'linear-gradient(135deg, #22c55e 0%, #4ade80 100%)', shadow: 'rgba(34,197,94,0.3)'
+                            id: 'elective', icon: 'bi-tags-fill', label: 'Elective Subjects',
+                            value: subjectStats.totals.elective_count || 0,
+                            subtext: `L: ${subjectStats.totals.elective_theory || 0} | P: ${subjectStats.totals.elective_lab || 0}`,
+                            subtextColor: '#d97706',
+                            gradient: 'linear-gradient(135deg, #f59e0b 0%, #fbbf24 100%)', shadow: 'rgba(245,158,11,0.3)'
                         }, {
-                            icon: 'bi-hourglass-split', label: 'Unallocated',
+                            id: 'unallocated', icon: 'bi-hourglass-split', label: 'Unallocated',
                             value: subjectStats.totals.unallocated,
                             gradient: subjectStats.totals.unallocated > 0
                                 ? 'linear-gradient(135deg, #f97316 0%, #fb923c 100%)'
@@ -708,16 +779,12 @@ const Subjects = () => {
                                 ? 'rgba(249,115,22,0.3)'
                                 : 'rgba(148,163,184,0.3)'
                         }, {
-                            icon: 'bi-laptop', label: 'NPTEL / SWAYAM',
+                            id: 'nptel', icon: 'bi-laptop', label: 'NPTEL / SWAYAM',
                             value: subjectStats.totals.nptel_count || 0,
                             subtext: `L: ${subjectStats.totals.nptel_theory || 0} | P: ${subjectStats.totals.nptel_lab || 0} | Both: ${subjectStats.totals.nptel_both || 0}`,
                             gradient: 'linear-gradient(135deg, #ec4899 0%, #f43f5e 100%)', shadow: 'rgba(244,63,94,0.3)'
-                            // }, {
-                            //     icon: 'bi-award-fill', label: 'NPTEL Credits',
-                            //     value: `${subjectStats.totals.nptel_credits || 0} Cr`,
-                            //     gradient: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', shadow: 'rgba(245,158,11,0.3)'
                         }].map((stat, i) => (
-                            <div key={i} className="hover-lift stat-card-custom" style={{
+                            <div key={i} onClick={() => handleCardClick(stat.id)} className="hover-lift stat-card-custom" style={{
                                 background: 'var(--app-surface, #fff)',
                                 border: '1px solid var(--app-border, #e2e8f0)',
                                 borderRadius: '14px',
@@ -773,7 +840,7 @@ const Subjects = () => {
                                     <div style={{
                                         fontSize: '11px',
                                         fontWeight: 600,
-                                        color: '#ec4899',
+                                        color: stat.subtextColor || '#ec4899',
                                         marginTop: '6px',
                                         whiteSpace: 'nowrap'
                                     }}>
@@ -1427,6 +1494,82 @@ const Subjects = () => {
                     </div>
                 </div>
             </div>
+
+            {showOverviewModal && (
+                <>
+                    <div className="modal-backdrop fade show" style={{ zIndex: 1050 }}></div>
+                    <div className="modal fade show d-block" style={{ zIndex: 1055 }} tabIndex="-1">
+                        <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+                            <div className="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+                                <div className="modal-header bg-light border-0 pb-3 pt-4 px-4">
+                                    <div>
+                                        <h5 className="modal-title fw-bold text-dark d-flex align-items-center mb-1">
+                                            <i className="bi bi-pie-chart-fill text-primary me-2 fs-4"></i>
+                                            {overviewActiveTab === 'total' && 'All Subjects'}
+                                            {overviewActiveTab === 'theory' && 'Theory Subjects'}
+                                            {overviewActiveTab === 'lab' && 'Lab Subjects'}
+                                            {overviewActiveTab === 'elective' && 'Elective Subjects'}
+                                            {overviewActiveTab === 'unallocated' && 'Unallocated Subjects'}
+                                            {overviewActiveTab === 'nptel' && 'NPTEL / SWAYAM Subjects'}
+                                        </h5>
+                                        <p className="text-muted mb-0" style={{ fontSize: '0.9rem' }}>
+                                            Department subjects for the selected category and session.
+                                        </p>
+                                    </div>
+                                    <button type="button" className="btn-close" onClick={() => setShowOverviewModal(false)}></button>
+                                </div>
+                                <div className="modal-body pt-3 pb-4" style={{ background: 'var(--app-bg, #f8fafc)' }}>
+                                    {overviewLoading ? (
+                                        <div className="d-flex justify-content-center py-5">
+                                            <div className="spinner-border text-primary" role="status">
+                                                <span className="visually-hidden">Loading...</span>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="card border-0 shadow-sm rounded-4 overflow-hidden">
+                                            <div className="card-body p-0">
+                                                <div className="table-responsive" style={{ maxHeight: '60vh' }}>
+                                                    <table className="table table-hover align-middle mb-0 custom-table">
+                                                        <thead className="table-light" style={{ position: 'sticky', top: 0, zIndex: 1 }}>
+                                                            <tr>
+                                                                <th className="px-4 py-3 text-uppercase text-muted" style={{ fontSize: '12px', letterSpacing: '0.5px' }}>Subject</th>
+                                                                <th className="px-3 py-3 text-uppercase text-muted" style={{ fontSize: '12px', letterSpacing: '0.5px' }}>Type</th>
+                                                                <th className="px-3 py-3 text-uppercase text-muted" style={{ fontSize: '12px', letterSpacing: '0.5px' }}>Course & Sem</th>
+                                                                <th className="text-center px-3 py-3 text-uppercase text-muted" style={{ fontSize: '12px', letterSpacing: '0.5px' }}>Credits</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {modalSubjects.length > 0 ? modalSubjects.map((sub) => (
+                                                                <tr key={sub.id}>
+                                                                    <td className="px-4 py-3">
+                                                                        <div className="fw-bold text-dark">{sub.full_name}</div>
+                                                                        <div className="small text-muted font-monospace">{sub.subject_code ? `${sub.subject_code} | ` : ''}{sub.short_code}</div>
+                                                                    </td>
+                                                                    <td className="px-3 py-3 text-capitalize fw-medium text-dark">
+                                                                        {sub.subject_type}
+                                                                        {sub.is_elective === 1 && <span className="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 rounded-pill px-2 ms-2">Elective</span>}
+                                                                    </td>
+                                                                    <td className="px-3 py-3">
+                                                                        <div className="fw-medium text-dark">{sub.program_name || 'All Courses'}</div>
+                                                                        <div className="small text-muted">{sub.semester ? `Semester ${sub.semester}` : 'All Semesters'}</div>
+                                                                    </td>
+                                                                    <td className="text-center px-3 py-3 fw-bold">{Number(sub.total_credits)}</td>
+                                                                </tr>
+                                                            )) : (
+                                                                <tr><td colSpan="4" className="text-center py-4 text-muted">No subjects found</td></tr>
+                                                            )}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </>
+            )}
         </div>
     );
 };

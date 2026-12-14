@@ -11,6 +11,7 @@ import { useForm, Controller } from 'react-hook-form';
 import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
 import Select from 'react-select';
+import { getDesignationShortCode, isLabStaffDesignation, getDesignationBadgeStyle } from '../../utils/teacherDesignationUtils';
 
 const Rooms = () => {
     const { user } = useAuth();
@@ -20,8 +21,9 @@ const Rooms = () => {
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
     const [buildingFilter, setBuildingFilter] = useState('');
-    const [deptFilter, setDeptFilter] = useState(isDeptAdmin ? user.department_id : '');
+    const [deptFilter, setDeptFilter] = useState('');
     const [floorFilter, setFloorFilter] = useState('');
+    const [typeFilter, setTypeFilter] = useState('');
     const [buildings, setBuildings] = useState([]);
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
@@ -45,16 +47,61 @@ const Rooms = () => {
             building: '',
             capacity: 30,
             is_lab: false,
+            is_office: false,
             lab_type: '',
             is_smart_room: false,
             is_active: true,
-            department_id: '',
+            department_ids: [],
             incharge_ids: []
         }
     });
 
     const isLab = Boolean(watch('is_lab'));
-    const selectedDeptId = watch('department_id') || (isDeptAdmin ? user?.department_id : '');
+    const isOffice = Boolean(watch('is_office'));
+    const rawDeptSelection = watch('department_ids') || [];
+    const selectedDeptIds = rawDeptSelection
+        .map(d => d.value)
+        .filter(v => v !== 'SHARED')
+        .map(Number)
+        .filter(n => !isNaN(n) && n > 0);
+
+    const SHARED_OPTION = { value: 'SHARED', label: '🌐 Shared / All Departments (Common Room)' };
+
+    const deptOptions = [
+        ...departments.map(d => ({
+            value: d.id,
+            label: `${d.name}${d.short_code ? ` (${d.short_code})` : ''}`
+        })),
+        SHARED_OPTION
+    ];
+
+    const handleDeptMultiChange = (selected, actionMeta, onChange) => {
+        const list = selected || [];
+        if (actionMeta?.option?.value === 'SHARED') {
+            onChange([SHARED_OPTION]);
+            return;
+        }
+        onChange(list.filter(o => o.value !== 'SHARED'));
+    };
+
+    const buildRoomDeptOptions = (room) => {
+        if (Array.isArray(room.departments) && room.departments.length > 0) {
+            return room.departments.map(d => ({
+                value: d.id,
+                label: `${d.name}${d.short_code ? ` (${d.short_code})` : ''}`
+            }));
+        }
+        if (room.department_id) {
+            const found = departments.find(d => Number(d.id) === Number(room.department_id));
+            return [{
+                value: room.department_id,
+                label: found
+                    ? `${found.name}${found.short_code ? ` (${found.short_code})` : ''}`
+                    : (room.department_name || room.department_code || `Dept #${room.department_id}`)
+            }];
+        }
+        return [SHARED_OPTION];
+    };
 
     const fetchBuildings = async () => {
         try {
@@ -90,6 +137,7 @@ const Rooms = () => {
             if (buildingFilter) url += `&building=${encodeURIComponent(buildingFilter)}`;
             if (deptFilter) url += `&department=${deptFilter}`;
             if (floorFilter) url += `&floor=${floorFilter}`;
+            if (typeFilter) url += `&type=${typeFilter}`;
             const res = await api.get(url);
             if (res.data.success) {
                 setRooms(res.data.data);
@@ -110,7 +158,7 @@ const Rooms = () => {
         fetchTeachers();
     }, []);
 
-    useEffect(() => { fetchRooms(); }, [page, searchTerm, buildingFilter, floorFilter, deptFilter]);
+    useEffect(() => { fetchRooms(); }, [page, searchTerm, buildingFilter, floorFilter, deptFilter, typeFilter]);
 
     const handleSearch = (val) => { setSearchTerm(val); setPage(1); };
     const handleBuildingFilter = (e) => { setBuildingFilter(e.target.value); setPage(1); };
@@ -118,22 +166,27 @@ const Rooms = () => {
 
     const openAddModal = () => {
         setEditItem(null);
-        reset({ room_number: '', building: '', capacity: 30, is_lab: false, lab_type: '', is_active: true, is_smart_room: false, department_id: isDeptAdmin ? user.department_id : '', incharge_ids: [] });
+        const defaultOwnDept = isDeptAdmin && user?.department_id
+            ? deptOptions.filter(opt => Number(opt.value) === Number(user.department_id))
+            : [];
+        reset({ room_number: '', building: '', capacity: 30, is_lab: false, is_office: false, lab_type: '', is_active: true, is_smart_room: false, department_ids: defaultOwnDept.length > 0 ? defaultOwnDept : [SHARED_OPTION], incharge_ids: [] });
         setShowModal(true);
     };
 
     const openEditModal = (room) => {
         setEditItem(room);
         const roomIsLab = Number(room.is_lab) === 1 || room.is_lab === true || room.room_type === 'lab';
+        const roomIsOffice = Number(room.is_office) === 1 || room.is_office === true || room.room_type === 'office';
         reset({
             room_number: room.room_number,
             building: room.building || '',
-            capacity: room.capacity,
+            capacity: Number(room.capacity) > 0 ? room.capacity : '',
             is_lab: roomIsLab,
+            is_office: roomIsOffice,
             lab_type: room.lab_type || '',
             is_smart_room: Number(room.is_smart_room) === 1 || room.is_smart_room === true,
             is_active: Number(room.is_active) === 1 || room.is_active === true,
-            department_id: room.department_id || '',
+            department_ids: buildRoomDeptOptions(room),
             incharge_ids: room.incharges || []
         });
         setShowModal(true);
@@ -141,14 +194,23 @@ const Rooms = () => {
 
     const onSubmit = async (data) => {
         try {
+            const deptList = data.department_ids || [];
+            const isSharedSelected = deptList.length === 0 || deptList.some(d => d.value === 'SHARED');
+            const deptIds = isSharedSelected
+                ? []
+                : deptList.map(d => Number(d.value)).filter(id => !isNaN(id) && id > 0);
             const payload = { 
                 ...data, 
                 capacity: parseInt(data.capacity), 
                 is_lab: data.is_lab ? 1 : 0,
+                is_office: data.is_office ? 1 : 0,
                 lab_type: data.is_lab && data.lab_type ? data.lab_type.trim() : null,
                 is_smart_room: data.is_smart_room ? 1 : 0,
                 is_active: data.is_active ? 1 : 0,
-                incharge_ids: data.incharge_ids ? data.incharge_ids.map(i => i.value) : []
+                is_shared: isSharedSelected,
+                department_ids: deptIds,
+                department_id: deptIds.length > 0 ? deptIds[0] : '',
+                incharge_ids: (data.is_lab || data.is_office) && data.incharge_ids ? data.incharge_ids.map(i => i.value) : []
             };
             if (editItem) {
                 await api.put(`/rooms/${editItem.id}`, payload);
@@ -177,14 +239,17 @@ const Rooms = () => {
     };
 
     const handleDownloadTemplate = () => {
-        const headers = ["Room Number", "Building", "Capacity", "Type", "Department Code", "Lab Type (Optional)"];
+        const headers = ["Room Number", "Building", "Capacity", "Type", "Department Code", "Lab Type (Optional)", "Lab Incharge / Faculty (Optional)"];
         const deptCode = departments.find(d => Number(d.id) === Number(user?.department_id))?.short_code || 'CSE';
+        const otherDeptCode = departments.find(d => Number(d.id) !== Number(user?.department_id) && d.short_code)?.short_code || 'EE';
         const data = [
-            ["101", "Main Block", 60, "theory", deptCode, ""],
-            ["Lab-1", "Main Block", 30, "lab", deptCode, "Computer Lab"],
-            ["A14", "B Block", 40, "lab", "Shared", "Chemistry Lab"],
-            ["201", "Main Block", 60, "both", "Shared", ""],
-            ["301", "Main Block", 60, "theory", "", ""]
+            ["101", "Main Block", 60, "Classroom", deptCode, "", ""],
+            ["Lab-1", "Main Block", "", "Laboratory", deptCode, "Computer Lab", "E1985, E2665"],
+            ["Lab-2", "E Block", 40, "Laboratory", `${deptCode} + ${otherDeptCode}`, "Shared Multi-Dept Lab", ""],
+            ["Cabin-1", "E Block", 2, "Office", deptCode, "", "Aarti Singh Parihar"],
+            ["R&D-1", "E Block", 25, "Office + Laboratory", `${deptCode} + ${otherDeptCode}`, "Research Lab", "RJ, SKP"],
+            ["A14", "B Block", 40, "Laboratory", "Shared", "Chemistry Lab", ""],
+            ["301", "Main Block", "", "Classroom", "Shared", "", ""]
         ];
 
         const ws = XLSX.utils.aoa_to_sheet([headers, ...data]);
@@ -194,7 +259,8 @@ const Rooms = () => {
             { wch: 12 }, // Capacity
             { wch: 15 }, // Type
             { wch: 20 }, // Department Code
-            { wch: 24 }  // Lab Type (Optional)
+            { wch: 24 }, // Lab Type (Optional)
+            { wch: 30 }  // Lab Incharge / Faculty (Optional)
         ];
 
         const wb = XLSX.utils.book_new();
@@ -366,13 +432,17 @@ const Rooms = () => {
                             value: roomStats.total,
                             gradient: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)', shadow: 'rgba(99,102,241,0.3)'
                         }, {
-                            icon: 'bi-easel2', label: 'Theory Rooms',
+                            icon: 'bi-easel2', label: 'Classrooms',
                             value: roomStats.theory,
                             gradient: 'linear-gradient(135deg, #0ea5e9 0%, #38bdf8 100%)', shadow: 'rgba(14,165,233,0.3)'
                         }, {
-                            icon: 'bi-pc-display', label: 'Lab Rooms',
+                            icon: 'bi-pc-display', label: 'Laboratories',
                             value: roomStats.lab,
                             gradient: 'linear-gradient(135deg, #14b8a6 0%, #2dd4bf 100%)', shadow: 'rgba(20,184,166,0.3)'
+                        }, {
+                            icon: 'bi-briefcase-fill', label: 'Offices',
+                            value: roomStats.office || 0,
+                            gradient: 'linear-gradient(135deg, #8b5cf6 0%, #a78bfa 100%)', shadow: 'rgba(139,92,246,0.3)'
                         }, {
                             icon: 'bi-door-closed-fill', label: 'Assigned',
                             value: roomStats.assigned,
@@ -452,7 +522,20 @@ const Rooms = () => {
                 onSearch={handleSearch}
                 rightActions={
                     <div className="d-flex flex-wrap gap-2 justify-content-md-end">
-                        {!isDeptAdmin && (
+                        <select className="form-select form-select-sm bg-light rounded-pill border-0 px-3 w-auto" value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}>
+                            <option value="">All Types</option>
+                            <option value="theory">Classroom</option>
+                            <option value="lab">Laboratory</option>
+                            <option value="office">Office Only</option>
+                            <option value="office_lab">Office + Laboratory</option>
+                        </select>
+                        {isDeptAdmin ? (
+                            <select className="form-select form-select-sm bg-light rounded-pill border-0 px-3 w-auto" value={deptFilter} onChange={(e) => { setDeptFilter(e.target.value); setPage(1); }}>
+                                <option value="">My Dept Rooms</option>
+                                <option value="all_accessible">My Dept + Shared</option>
+                                <option value="shared">Shared Only</option>
+                            </select>
+                        ) : (
                             <select className="form-select form-select-sm bg-light rounded-pill border-0 px-3 w-auto" value={deptFilter} onChange={(e) => { setDeptFilter(e.target.value); setPage(1); }}>
                                 <option value="">All Departments</option>
                                 <option value="shared">Shared / General</option>
@@ -512,14 +595,33 @@ const Rooms = () => {
                                 : <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Shared</span>}
                         </td>
                         <td>
-                            {room.is_lab ? (
-                                <span className="badge badge-info" title={room.lab_type ? `Lab: ${room.lab_type}` : 'Laboratory'}>
-                                    <i className="bi bi-pc-display" style={{ marginRight: '4px' }}/>
-                                    Lab{room.lab_type ? ` - ${room.lab_type}` : ''}
-                                </span>
-                            ) : (
-                                <span className="badge badge-secondary"><i className="bi bi-easel2" style={{ marginRight: '4px' }}/>Lecture</span>
-                            )}
+                            {(() => {
+                                const rLab = Number(room.is_lab) === 1 || room.is_lab === true || room.room_type === 'lab';
+                                const rOffice = Number(room.is_office) === 1 || room.is_office === true || room.room_type === 'office';
+                                if (rLab && rOffice) {
+                                    return (
+                                        <span className="badge" style={{ backgroundColor: '#ede9fe', color: '#5b21b6', border: '1px solid #c4b5fd' }} title={room.lab_type ? `Office + Laboratory: ${room.lab_type}` : 'Office + Laboratory (Lab classes only)'}>
+                                            <i className="bi bi-briefcase-fill me-1" />Office + Laboratory{room.lab_type ? ` - ${room.lab_type}` : ''}
+                                        </span>
+                                    );
+                                }
+                                if (rOffice) {
+                                    return (
+                                        <span className="badge" style={{ backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d' }} title="Faculty Office (No classes scheduled)">
+                                            <i className="bi bi-briefcase-fill me-1" />Office
+                                        </span>
+                                    );
+                                }
+                                if (rLab) {
+                                    return (
+                                        <span className="badge badge-info" title={room.lab_type ? `Laboratory: ${room.lab_type}` : 'Laboratory'}>
+                                            <i className="bi bi-pc-display" style={{ marginRight: '4px' }}/>
+                                            Laboratory{room.lab_type ? ` - ${room.lab_type}` : ''}
+                                        </span>
+                                    );
+                                }
+                                return <span className="badge badge-secondary"><i className="bi bi-easel2" style={{ marginRight: '4px' }}/>Classroom</span>;
+                            })()}
                         </td>
                         <td>
                             {room.is_smart_room === 1 ? (
@@ -532,7 +634,9 @@ const Rooms = () => {
                         </td>
                         <td style={{ fontSize: '13.5px', color: 'var(--text-secondary)' }}>
                             <i className="bi bi-person" style={{ marginRight: '4px', color: 'var(--text-muted)' }}/>
-                            {room.capacity}
+                            {Number(room.capacity) > 0
+                                ? room.capacity
+                                : <span className="text-muted fst-italic" title="Capacity not set yet — click Edit to update">Not set</span>}
                         </td>
                         <td>
                             {(() => {
@@ -566,7 +670,7 @@ const Rooms = () => {
                 isSubmitting={isSubmitting}
             >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.8fr', gap: '12px' }}>
                         <div>
                             <label className="form-label">Room Number <span style={{ color: 'var(--danger)' }}>*</span></label>
                             <input
@@ -589,21 +693,6 @@ const Rooms = () => {
                                 <option value="E Block">E Block</option>
                             </select>
                         </div>
-                    </div>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                        {!isDeptAdmin && (
-                            <div className="col-md-6 mb-3">
-                                <label className="form-label">Primary Department (Optional)</label>
-                                <select className="form-select" {...register('department_id')}>
-                                    <option value="">Shared / General Room</option>
-                                    {departments.map(d => (
-                                        <option key={d.id} value={d.id}>{d.name}</option>
-                                    ))}
-                                </select>
-                                <div className="form-text">Leave blank for shared/general purpose rooms</div>
-                            </div>
-                        )}
                         <div>
                             <label className="form-label">Seat Capacity <span style={{ color: 'var(--danger)' }}>*</span></label>
                             <input
@@ -616,7 +705,32 @@ const Rooms = () => {
                         </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px' }}>
+                    <div>
+                        <label className="form-label">
+                            Department(s) <span className="text-muted fw-normal small">(Choose 1 or add 2, 3+ departments for shared labs)</span>
+                        </label>
+                        <Controller
+                            name="department_ids"
+                            control={control}
+                            render={({ field }) => (
+                                <Select
+                                    {...field}
+                                    isMulti
+                                    options={deptOptions}
+                                    onChange={(sel, meta) => handleDeptMultiChange(sel, meta, field.onChange)}
+                                    placeholder="Choose 1, 2, 3+ departments (or leave blank / Shared at bottom)..."
+                                    menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                                    styles={{ menuPortal: base => ({ ...base, zIndex: 1085 }) }}
+                                    classNamePrefix="react-select"
+                                />
+                            )}
+                        />
+                        <div className="form-text mt-1">
+                            Select 1 department, 2-3+ departments (e.g. CSE + EE), or pick <strong>Shared / All Departments</strong> at the bottom.
+                        </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                         <div style={{
                             display: 'flex', alignItems: 'center', gap: '10px',
                             padding: '12px', background: 'var(--app-surface-2)',
@@ -625,6 +739,16 @@ const Rooms = () => {
                             <input type="checkbox" id="isLab" style={{ margin: 0, cursor: 'pointer' }} {...register('is_lab')}/>
                             <label htmlFor="isLab" style={{ cursor: 'pointer', fontSize: '13px', color: 'var(--text-primary)', margin: 0 }}>
                                 Is Laboratory?
+                            </label>
+                        </div>
+                        <div style={{
+                            display: 'flex', alignItems: 'center', gap: '10px',
+                            padding: '12px', background: isOffice ? '#f5f3ff' : 'var(--app-surface-2)',
+                            border: `1px solid ${isOffice ? '#c4b5fd' : 'var(--app-border)'}`, borderRadius: 'var(--radius-md)'
+                        }}>
+                            <input type="checkbox" id="isOfficeDept" style={{ margin: 0, cursor: 'pointer' }} {...register('is_office')}/>
+                            <label htmlFor="isOfficeDept" style={{ cursor: 'pointer', fontSize: '13px', color: isOffice ? '#5b21b6' : 'var(--text-primary)', margin: 0, fontWeight: isOffice ? 600 : 400 }}>
+                                <i className="bi bi-briefcase-fill me-1"></i>Is Office?
                             </label>
                         </div>
                         <div style={{
@@ -649,34 +773,47 @@ const Rooms = () => {
                         </div>
                     </div>
 
+                    {isOffice && (
+                        <div style={{ background: '#f5f3ff', border: '1px solid #c4b5fd', borderRadius: 'var(--radius-md)', padding: '10px 14px', fontSize: '12px', color: '#5b21b6' }}>
+                            <i className="bi bi-briefcase-fill me-2"></i>
+                            {isLab
+                                ? <><strong>Office + Lab Mode:</strong> Available for <strong>Lab classes</strong> for the selected department(s), and completely excluded from Theory classrooms.</>
+                                : <><strong>Faculty Office Mode:</strong> This room is reserved as a faculty/department office — <strong>no Theory or Lab classes</strong> will be scheduled here.</>}
+                        </div>
+                    )}
+
                     {isLab && (
-                        <>
-                            <div>
-                                <label className="form-label">Lab Specialization / Subject Type (Optional)</label>
-                                <input
-                                    type="text"
-                                    list="labTypeSuggestionsDept"
-                                    className="form-control"
-                                    placeholder="e.g., Chemistry Lab, Computer Lab, Electrical Lab, Workshop..."
-                                    {...register('lab_type')}
-                                />
-                                <datalist id="labTypeSuggestionsDept">
-                                    <option value="Computer Lab" />
-                                    <option value="Chemistry Lab" />
-                                    <option value="Physics Lab" />
-                                    <option value="Electrical Lab" />
-                                    <option value="Electronics Lab" />
-                                    <option value="Mechanical Workshop" />
-                                    <option value="Civil / Cement Lab" />
-                                    <option value="Biotech / Bio Lab" />
-                                    <option value="Agriculture Lab" />
-                                    <option value="Pharmacy Lab" />
-                                    <option value="Language Lab" />
-                                </datalist>
-                                <div className="form-text mt-1">Helpful especially for Shared labs so Smart Room Allocator suggests the exact lab by subject.</div>
-                            </div>
-                            <div>
-                                <label className="form-label">Lab Incharge(s)</label>
+                        <div>
+                            <label className="form-label">Lab Specialization / Subject Type (Optional)</label>
+                            <input
+                                type="text"
+                                list="labTypeSuggestionsDept"
+                                className="form-control"
+                                placeholder="e.g., Chemistry Lab, Computer Lab, Electrical Lab, Workshop..."
+                                {...register('lab_type')}
+                            />
+                            <datalist id="labTypeSuggestionsDept">
+                                <option value="Computer Lab" />
+                                <option value="Chemistry Lab" />
+                                <option value="Physics Lab" />
+                                <option value="Electrical Lab" />
+                                <option value="Electronics Lab" />
+                                <option value="Mechanical Workshop" />
+                                <option value="Civil / Cement Lab" />
+                                <option value="Biotech / Bio Lab" />
+                                <option value="Agriculture Lab" />
+                                <option value="Pharmacy Lab" />
+                                <option value="Language Lab" />
+                            </datalist>
+                            <div className="form-text mt-1">Helpful especially for Shared / multi-dept labs so Smart Room Allocator suggests the exact lab by subject.</div>
+                        </div>
+                    )}
+
+                    {(isLab || isOffice) && (
+                        <div>
+                            <label className="form-label">
+                                {isOffice && isLab ? 'Lab Incharge(s) / Office Faculty' : (isOffice ? 'Faculty / Staff in Office' : 'Lab Incharge(s)')}
+                            </label>
                             <Controller
                                 name="incharge_ids"
                                 control={control}
@@ -686,34 +823,72 @@ const Rooms = () => {
                                         isMulti
                                         options={teachers
                                             .filter(t => {
-                                                if (!selectedDeptId) return true;
-                                                if (Number(t.department_id) === Number(selectedDeptId)) return true;
+                                                if (selectedDeptIds.length === 0) return true;
+                                                if (selectedDeptIds.includes(Number(t.department_id))) return true;
                                                 if (t.secondary_departments) {
                                                     try {
                                                         const sec = typeof t.secondary_departments === 'string'
                                                             ? JSON.parse(t.secondary_departments)
                                                             : t.secondary_departments;
-                                                        if (Array.isArray(sec) && sec.some(id => Number(id) === Number(selectedDeptId))) return true;
-                                                    } catch {}
+                                                        if (Array.isArray(sec) && sec.some(id => selectedDeptIds.includes(Number(id)))) return true;
+                                                    } catch { /* ignore */ }
                                                 }
                                                 return false;
                                             })
+                                            .sort((a, b) => {
+                                                if (isLab && !isOffice) {
+                                                    const aLab = isLabStaffDesignation(a.designation);
+                                                    const bLab = isLabStaffDesignation(b.designation);
+                                                    if (aLab !== bLab) return aLab ? -1 : 1;
+                                                }
+                                                return String(a.full_name || a.name || '').localeCompare(String(b.full_name || b.name || ''));
+                                            })
                                             .map(t => ({
                                                 value: t.id,
-                                                label: `${t.full_name || t.name} (${t.employee_code || t.employee_id || 'No ID'})`
+                                                name: t.full_name || t.name,
+                                                employee_id: t.employee_code || t.employee_id || 'No ID',
+                                                designation: t.designation || '',
+                                                dept_code: t.department_code || '',
+                                                label: `${t.full_name || t.name} (${t.employee_code || t.employee_id || 'No ID'}) ${getDesignationShortCode(t.designation)} ${t.designation || ''}`
                                             }))}
-                                        placeholder="Select Lab Incharges..."
+                                        formatOptionLabel={(opt) => {
+                                            const desigCode = getDesignationShortCode(opt.designation);
+                                            const badgeStyle = getDesignationBadgeStyle(opt.designation);
+                                            return (
+                                                <div className="d-flex align-items-center justify-content-between gap-2 w-100">
+                                                    <div className="text-truncate">
+                                                        <span className="fw-semibold">{opt.name || opt.label}</span>
+                                                        {opt.name && <span className="text-muted ms-1 small">({opt.employee_id})</span>}
+                                                    </div>
+                                                    <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                                                        {desigCode && (
+                                                            <span className="badge rounded-pill" style={{ ...badgeStyle, fontSize: '0.68rem', fontWeight: 600 }}>
+                                                                {desigCode}
+                                                            </span>
+                                                        )}
+                                                        {opt.dept_code && (
+                                                            <span className="badge rounded-pill bg-light text-secondary border" style={{ fontSize: '0.65rem' }}>
+                                                                {opt.dept_code}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        }}
+                                        menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                                        styles={{ menuPortal: base => ({ ...base, zIndex: 1085 }) }}
+                                        placeholder={isOffice ? 'Select faculty / staff members...' : 'Select Lab Incharges...'}
                                         classNamePrefix="react-select"
                                     />
                                 )}
                             />
-                            <div className="form-text mt-1">
-                                {selectedDeptId
-                                    ? "Only this department's faculty (primary and secondary) will appear."
-                                    : 'If the room is shared, all faculty will appear.'}
+                            <div className="form-text mt-1 d-flex flex-wrap align-items-center gap-2">
+                                <span>{selectedDeptIds.length > 0 ? 'Faculty from selected dept(s) (primary & secondary).' : 'All faculty shown for Shared rooms.'}</span>
+                                <span className="badge rounded-pill" style={{ backgroundColor: '#f3e8ff', color: '#6b21a8', border: '1px solid #d8b4fe', fontSize: '0.68rem' }}>Purple = Lab Staff (LA/LI/LT)</span>
+                                <span className="badge rounded-pill" style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd', fontSize: '0.68rem' }}>Blue = Teaching (AP/Lec)</span>
+                                <span className="badge rounded-pill" style={{ backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', fontSize: '0.68rem' }}>Amber = Prof / Head</span>
                             </div>
                         </div>
-                        </>
                     )}
 
                     {/* Smart Room explanation */}
@@ -743,7 +918,7 @@ const Rooms = () => {
                     <div className="d-flex align-items-start gap-2">
                         <i className="bi bi-person-badge text-warning mt-1"></i>
                         <div className="small" style={{ color: '#92400e' }}>
-                            <strong>Lab Incharge Note:</strong> For Laboratory rooms, please edit the room manually after bulk uploading to assign the Lab Incharge(s).
+                            <strong>Lab Incharge / Faculty Note (Optional):</strong> Use the optional <code>Lab Incharge / Faculty (Optional)</code> column with <strong>Faculty Name</strong>, <strong>Short Name</strong>, or <strong>Employee ID</strong> (comma-separated for multiple, e.g. <code>emp001, emp002</code> or <code>Roopesh Jaiswal, SKP</code>). Leaving it blank is also completely valid.
                         </div>
                     </div>
                 </div>
@@ -752,8 +927,9 @@ const Rooms = () => {
                     <i className="bi bi-file-earmark-spreadsheet text-success mb-2" style={{ fontSize: '3rem' }}></i>
                     <h5 className="fw-bold text-dark mt-2">Download Template</h5>
                     <p className="text-muted small mb-2">Please use the standard Excel/CSV template for bulk uploading rooms.</p>
-                    <p className="small mb-2 fw-semibold">Mandatory fields: Room Number, Capacity</p>
-                    <p className="small mb-2 text-primary fw-semibold"><i className="bi bi-info-circle me-1"></i>Note: For 'Department Code', enter a department short code (e.g. CSE, ME, CE, BCA). Write 'Shared' or leave blank to make it a Shared / Common room.</p>
+                    <p className="small mb-2 fw-semibold">Mandatory in Bulk Upload: Room Number <span className="text-muted fw-normal">(Capacity is optional — leave blank if unknown &amp; edit later)</span></p>
+                    <p className="small mb-2 text-primary fw-semibold"><i className="bi bi-info-circle me-1"></i>Note: For 'Department Code', enter a short code (e.g. <code>CSE</code>) or multiple departments joined with <code>+</code> (e.g. <code>CSE + EE + ME</code>). Write <code>Shared</code> or leave blank for a campus-wide Shared room (or your own dept if omitted in Dept portal).</p>
+                    <p className="small mb-2 text-secondary fw-semibold"><i className="bi bi-briefcase me-1"></i>Supported 'Type' values: <code>Classroom</code> (or theory), <code>Laboratory</code> (or lab / Labratory), <code>Office</code>, or <code>Office + Laboratory</code>.</p>
                     <p className="small mb-3 text-info-emphasis fw-semibold"><i className="bi bi-pc-display me-1"></i>Optional 'Lab Type': For <code>lab</code> rooms (especially Shared labs), specify what lab it is (e.g. <code>Chemistry Lab</code>, <code>Computer Lab</code>, <code>Workshop</code>) for smart suggestions.</p>
                     <button type="button" onClick={handleDownloadTemplate} className="btn btn-sm btn-outline-success rounded-pill px-4">
                         <i className="bi bi-download me-2"></i> Download Template

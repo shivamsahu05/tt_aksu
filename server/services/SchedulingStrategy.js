@@ -292,24 +292,37 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 }
             }
 
+            const getRoomDepts = (room) => {
+                if (Array.isArray(room.department_ids) && room.department_ids.length > 0) return room.department_ids.map(Number);
+                return room.department_id ? [Number(room.department_id)] : [];
+            };
+
+            const isRoomEligibleForType = (room) => {
+                if (room.room_type === 'office') return false;
+                if (Number(room.is_office) === 1 && subjectType !== 'lab') return false;
+                return room.room_type === subjectType || room.room_type === 'both';
+            };
+
             const matchesDeptOrShared = (room) => {
                 if (subjectType === 'lab' && reqDeptId) {
-                    return !room.department_id || Number(room.department_id) === Number(reqDeptId);
+                    const rDepts = getRoomDepts(room);
+                    return rDepts.length === 0 || rDepts.includes(Number(reqDeptId));
                 }
                 return true;
             };
 
             const rankBuildingRoom = (room) => {
                 const targetDept = subjectType === 'lab' ? reqDeptId : section?.department_id;
-                if (targetDept && Number(room.department_id) === Number(targetDept)) return 0;
-                if (!room.department_id) return 1; // Shared room
+                const rDepts = getRoomDepts(room);
+                if (targetDept && rDepts.includes(Number(targetDept))) return 0;
+                if (rDepts.length === 0) return 1; // Shared room
                 return 2;
             };
 
             // Pass 1: Matching room type & building, dept/shared preferred, capacity >= requiredCapacity, not home room
             const pass1 = [];
             for (const [roomId, room] of context.rooms.entries()) {
-                if (room.room_type === subjectType || room.room_type === 'both') {
+                if (isRoomEligibleForType(room)) {
                     if (requiredBuildingId && Number(room.building_id) !== Number(requiredBuildingId)) continue;
                     if (!matchesDeptOrShared(room)) continue;
                     if (room.capacity >= requiredCapacity && !homeRoomIds.has(roomId) && isFree(roomId)) {
@@ -325,7 +338,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             // Pass 2: Matching room type & building, dept/shared preferred, capacity >= requiredCapacity (including home rooms if unoccupied)
             const pass2 = [];
             for (const [roomId, room] of context.rooms.entries()) {
-                if (room.room_type === subjectType || room.room_type === 'both') {
+                if (isRoomEligibleForType(room)) {
                     if (requiredBuildingId && Number(room.building_id) !== Number(requiredBuildingId)) continue;
                     if (!matchesDeptOrShared(room)) continue;
                     if (room.capacity >= requiredCapacity && isFree(roomId)) {
@@ -342,7 +355,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             // Find the LARGEST AVAILABLE room inside the class's required building before ever considering another building
             const candidateRooms = [];
             for (const [roomId, room] of context.rooms.entries()) {
-                if (room.room_type === subjectType || room.room_type === 'both') {
+                if (isRoomEligibleForType(room)) {
                     if (requiredBuildingId && Number(room.building_id) !== Number(requiredBuildingId)) continue;
                     if (!matchesDeptOrShared(room)) continue;
                     if (isFree(roomId)) {
@@ -361,7 +374,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             // Pass 4 (College-Wide Fallback - last resort only when no slot in the building exists):
             const anyCandidates = [];
             for (const [roomId, room] of context.rooms.entries()) {
-                if (room.room_type === subjectType || room.room_type === 'both') {
+                if (isRoomEligibleForType(room)) {
                     if (isFree(roomId)) {
                         anyCandidates.push(room);
                     }
@@ -1081,10 +1094,15 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 }
                 
                 const candidates = Array.from(context.rooms.values()).filter(r => {
+                    if (r.room_type === 'office') return false;
+                    if (Number(r.is_office) === 1 && !isLab) return false;
                     if (requiredBuildingId && r.building_id !== requiredBuildingId) return false;
                     if (isLab && r.room_type !== 'lab') return false;
                     if (!isLab && r.room_type === 'lab') return false;
-                    if (isLab && reqDeptId && r.department_id && r.department_id !== reqDeptId) return false;
+                    if (isLab && reqDeptId) {
+                        const rDepts = Array.isArray(r.department_ids) && r.department_ids.length > 0 ? r.department_ids.map(Number) : (r.department_id ? [Number(r.department_id)] : []);
+                        if (rDepts.length > 0 && !rDepts.includes(Number(reqDeptId))) return false;
+                    }
                     if (r.capacity < minCapacity * 0.70) return false;
                     return true;
                 });
@@ -1395,23 +1413,47 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 return s ? s.slot_order : -1;
             };
 
-            const libraryAllotmentMap = new Map();
+            const libraryAllotmentMap = new Map(); // classId -> Map<dayName, Array<{startTime, endTime}>>
             for (const allotment of (context.libraryAllotments || [])) {
                 for (const classId of allotment.classIds) {
                     if (!libraryAllotmentMap.has(classId)) {
-                        libraryAllotmentMap.set(classId, new Set());
+                        libraryAllotmentMap.set(classId, new Map());
                     }
+                    const dayMap = libraryAllotmentMap.get(classId);
                     for (const dayName of allotment.days) {
-                        libraryAllotmentMap.get(classId).add(dayName.toLowerCase());
+                        const dKey = dayName.toLowerCase();
+                        if (!dayMap.has(dKey)) dayMap.set(dKey, []);
+                        dayMap.get(dKey).push({
+                            startTime: allotment.startTime || null,
+                            endTime: allotment.endTime || null
+                        });
                     }
                 }
             }
 
-            const isLibraryAllottedForDay = (sec, dayName) => {
-                if (!sec) return false;
-                const allowedDays = libraryAllotmentMap.get(sec.class_id);
-                if (!allowedDays) return false;
-                return allowedDays.has(dayName.toLowerCase());
+            const getLibraryWindowsForDay = (secs, dayName) => {
+                const windows = [];
+                const dKey = dayName.toLowerCase();
+                for (const sec of secs) {
+                    const dayMap = libraryAllotmentMap.get(sec?.class_id);
+                    if (dayMap && dayMap.has(dKey)) {
+                        windows.push(...dayMap.get(dKey));
+                    }
+                }
+                return windows;
+            };
+
+            const isSlotWithinLibWindows = (slot, windows) => {
+                if (!windows || windows.length === 0) return false;
+                return windows.some(w => {
+                    if (!w.startTime || !w.endTime) return true;
+                    const sStart = String(slot.start_time || '').slice(0, 5);
+                    const sEnd = String(slot.end_time || '').slice(0, 5);
+                    const wStart = String(w.startTime).slice(0, 5);
+                    const wEnd = String(w.endTime).slice(0, 5);
+                    if (!sStart || !sEnd || !wStart || !wEnd) return true;
+                    return sStart >= wStart && sEnd <= wEnd;
+                });
             };
 
             const createEntry = (subjectId, dayId, slotId, isLib, isRem, isSelfLearning, isSharedGap, sec) => {
@@ -1447,7 +1489,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     if (!isBusy) return preferredRoomId;
                 }
                 const candidates = Array.from(context.rooms.values()).filter(r => {
-                    if (r.room_type === 'lab') return false;
+                    if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
                     if (requiredBuildingId && r.building_id !== requiredBuildingId) return false;
                     if (r.capacity < minCapacity * 0.70) return false;
                     return true;
@@ -1464,14 +1506,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             for (const [groupId, secsInGroup] of groupedSections.entries()) {
                 for (const day of validDays) {
                     const dayName = (day.name || '').toLowerCase();
-                    let groupAllotted = false;
-                    for (const sec of secsInGroup) {
-                        if (isLibraryAllottedForDay(sec, dayName)) {
-                            groupAllotted = true;
-                            break;
-                        }
-                    }
-                    if (!groupAllotted) continue;
+                    const libWindows = getLibraryWindowsForDay(secsInGroup, dayName);
+                    if (libWindows.length === 0) continue;
 
                     const secIds = secsInGroup.map(s => s.id);
                     const alreadyHasLib = newEntries.some(e =>
@@ -1495,7 +1531,11 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                         }
                     }
                     
-                    const freeSlots = sortedValidSlots.filter(s => s.slot_order !== LUNCH_ORDER && !occupiedSlotIds.has(s.id));
+                    const freeSlots = sortedValidSlots.filter(s =>
+                        s.slot_order !== LUNCH_ORDER &&
+                        !occupiedSlotIds.has(s.id) &&
+                        isSlotWithinLibWindows(s, libWindows)
+                    );
                     if (freeSlots.length === 0) continue;
 
                     const occupiedOrders = [...occupiedSlotIds].map(sid => getOrder(sid)).filter(o => o > 0).sort((a, b) => a - b);
@@ -1600,7 +1640,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     if (!isBusy) return preferredRoomId;
                 }
                 const candidates = Array.from(context.rooms.values()).filter(r => {
-                    if (r.room_type === 'lab') return false;
+                    if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
                     if (requiredBuildingId && r.building_id !== requiredBuildingId) return false;
                     if (r.capacity < minCapacity * 0.70) return false;
                     return true;

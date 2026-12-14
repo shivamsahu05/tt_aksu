@@ -159,7 +159,7 @@ const SmartRoomAllocator = () => {
             }
 
             const theoryRoomsAll = rooms.filter(r => {
-                if (r.room_type === 'lab') return false;
+                if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
                 if (item.building_id) {
                     return r.building_id === item.building_id;
                 }
@@ -305,15 +305,15 @@ const SmartRoomAllocator = () => {
             data = sectionSuggestions.filter(sec => !sec.isOnline && !sec.noStrength && sec.home_room_id);
         } else if (type === 'totalRooms') {
             data = rooms.filter(r => {
-                if (r.room_type === 'lab') return false;
+                if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
                 if (selectedDepartment && selectedDepartment !== 'all') {
-                    return r.department_id == selectedDepartment || !r.department_id || r.department_id == 0;
+                    return r.department_id == selectedDepartment || (Array.isArray(r.department_ids) && r.department_ids.includes(Number(selectedDepartment))) || !r.department_id || r.department_id == 0;
                 }
                 return true;
             });
         } else if (type === 'roomsUsed') {
             data = rooms.filter(r => {
-                if (r.room_type === 'lab') return false;
+                if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
                 const base = baseRoomUsage[r.id] || 0;
                 const current = currentRoomAllocations[r.id] || 0;
                 if ((base + current) === 0) return false;
@@ -326,7 +326,7 @@ const SmartRoomAllocator = () => {
                 if (uiConflicts.length === 0 && dbConflicts.length === 0) return false;
 
                 if (selectedDepartment && selectedDepartment !== 'all') {
-                    return r.department_id == selectedDepartment || !r.department_id || r.department_id == 0;
+                    return r.department_id == selectedDepartment || (Array.isArray(r.department_ids) && r.department_ids.includes(Number(selectedDepartment))) || !r.department_id || r.department_id == 0;
                 }
                 return true;
             });
@@ -334,7 +334,7 @@ const SmartRoomAllocator = () => {
             data = rooms.filter(r => !r.department_id || r.department_id == 0);
         } else if (type === 'available') {
             data = rooms.filter(r => {
-                if (r.room_type === 'lab') return false;
+                if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
                 const uiConflicts = sectionSuggestions.filter(s => {
                     const sSelectedId = selectedTheoryRooms[s.id] || s.home_room_id || (s.theorySugg?.room?.id);
                     return sSelectedId == r.id;
@@ -689,15 +689,15 @@ const SmartRoomAllocator = () => {
 
         stats.sharedRoomsCount = rooms.filter(r => !r.department_id || r.department_id == 0).length;
         stats.totalRooms = rooms.filter(r => {
-            if (r.room_type === 'lab') return false;
+            if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
             if (selectedDepartment && selectedDepartment !== 'all') {
-                return r.department_id == selectedDepartment || !r.department_id || r.department_id == 0;
+                return r.department_id == selectedDepartment || (Array.isArray(r.department_ids) && r.department_ids.includes(Number(selectedDepartment))) || !r.department_id || r.department_id == 0;
             }
             return true;
         }).length;
 
         stats.roomsUsed = rooms.filter(r => {
-            if (r.room_type === 'lab') return false;
+            if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
             const base = baseRoomUsage[r.id] || 0;
             const current = currentRoomAllocations[r.id] || 0;
             if ((base + current) === 0) return false;
@@ -1068,13 +1068,13 @@ const SmartRoomAllocator = () => {
                                                             >
                                                                 <option value="none" style={{ backgroundColor: '#fff', color: '#dc3545', fontWeight: 'bold' }}>N/A (No Permanent Room)</option>
                                                                 {rooms.filter(r => {
-                                                                    if (r.room_type === 'lab') return false;
+                                                                    if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
                                                                     if (sec.building_id) {
                                                                         return r.building_id === sec.building_id;
                                                                     }
                                                                     // Do NOT filter out by usage so users can still see all rooms, but they get a warning.
                                                                     if (selectedDepartment && selectedDepartment !== 'all') {
-                                                                        return r.department_id == selectedDepartment || !r.department_id || r.department_id == 0;
+                                                                        return r.department_id == selectedDepartment || (Array.isArray(r.department_ids) && r.department_ids.includes(Number(selectedDepartment))) || !r.department_id || r.department_id == 0;
                                                                     }
                                                                     return true;
                                                                 }).sort((a, b) => {

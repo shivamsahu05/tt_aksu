@@ -64,7 +64,13 @@ class TimetableEngine {
             LEFT JOIN departments d ON r.department_id = d.id
             WHERE r.is_active = 1
         `);
-        rooms.forEach(r => context.rooms.set(r.id, r));
+        const [roomDeptRows] = await this.db.query('SELECT room_id, department_id FROM room_departments');
+        rooms.forEach(r => {
+            const extraIds = roomDeptRows.filter(rd => rd.room_id === r.id).map(rd => rd.department_id);
+            const allIds = [...new Set([...(r.department_id ? [r.department_id] : []), ...extraIds])];
+            r.department_ids = allIds;
+            context.rooms.set(r.id, r);
+        });
 
         // 5. Sections
         const [sections] = await this.db.query(`

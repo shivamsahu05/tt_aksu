@@ -1073,7 +1073,9 @@ export const getSlotSuggestions = async (req, res, next) => {
         // 2. Matching-type rooms in the class's building (cap >= strength * 0.7 first, then relaxed)
         // 3. Fallback matching-type rooms in other buildings if needed (marked clearly)
         const allMatchingRooms = Array.from(context.rooms.values()).filter(
-            r => r.room_type === allocation_type || r.room_type === 'both'
+            r => r.room_type !== 'office' &&
+                !(Number(r.is_office) === 1 && allocation_type !== 'lab') &&
+                (r.room_type === allocation_type || r.room_type === 'both')
         );
 
         const roomPriorityScore = (r) => {
@@ -1081,7 +1083,8 @@ export const getSlotSuggestions = async (req, res, next) => {
             let score = 0;
             const sameBuilding = targetBuildingId && Number(r.building_id) === targetBuildingId;
             if (!sameBuilding) score += 1000;
-            const sameDeptOrShared = !r.department_id || (targetDeptId && Number(r.department_id) === targetDeptId);
+            const rDepts = Array.isArray(r.department_ids) && r.department_ids.length > 0 ? r.department_ids.map(Number) : (r.department_id ? [Number(r.department_id)] : []);
+            const sameDeptOrShared = rDepts.length === 0 || (targetDeptId && rDepts.includes(targetDeptId));
             if (!sameDeptOrShared) score += 200;
             if (r.capacity >= totalStrength) score += 0;
             else if (r.capacity >= Math.floor(totalStrength * 0.7)) score += 100;

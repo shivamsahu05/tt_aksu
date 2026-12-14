@@ -120,6 +120,9 @@ class ConflictEngine {
         }
 
         if (room && subject) {
+            if (room.room_type === 'office' || (Number(room.is_office) === 1 && subject.subject_type !== 'lab')) {
+                return { valid: false, reason: `Room ${room.room_number} is marked as an Office and cannot be used for theory classes.` };
+            }
             if (subject.subject_type === 'lab' && room.room_type !== 'lab') {
                 return { valid: false, reason: `Subject requires a lab, but Room ${room.room_number} is a ${room.room_type}.` };
             }

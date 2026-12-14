@@ -70,6 +70,11 @@ export const getSubjects = async (req, res, next) => {
             params.push(semester, semester);
         }
 
+        if (req.query.is_active !== undefined) {
+            whereConditions.push('s.is_active = ?');
+            params.push(req.query.is_active);
+        }
+
         if (req.query.is_elective !== undefined) {
             whereConditions.push('s.is_elective = ?');
             params.push(req.query.is_elective);
@@ -162,23 +167,28 @@ export const getSubjectStats = async (req, res, next) => {
         const sessionId = req.query.session_id ? parseInt(req.query.session_id) : null;
         const sessionFilter = sessionId ? ` AND c.session_id = ${sessionId}` : '';
 
+        let semTypeCond = '';
+        if (req.query.semester_type === 'odd' || req.query.semester_type === 'even') {
+            const sessCond = sessionId ? ` AND yc.session_id = ${sessionId}` : '';
+            const yearlyExists = `EXISTS (
+                SELECT 1 FROM classes yc WHERE yc.is_active = 1 AND yc.term_type = 'yearly' AND yc.semester = s.semester${sessCond}
+                AND (s.program_name IS NULL OR s.program_name = '' OR LOWER(REPLACE(REPLACE(yc.program_name,'.',''),' ','')) = LOWER(REPLACE(REPLACE(s.program_name,'.',''),' ','')))
+            )`;
+            semTypeCond = req.query.semester_type === 'odd'
+                ? `(s.semester % 2 != 0 OR s.semester IS NULL OR ${yearlyExists})`
+                : `(s.semester % 2 = 0 OR s.semester IS NULL OR ${yearlyExists})`;
+        }
+
         let whereClause = `WHERE s.is_active = 1 AND (s.is_elective = 0 OR EXISTS (
             SELECT 1 FROM class_electives ce 
             JOIN classes c ON ce.class_id = c.id 
             WHERE ce.subject_id = s.id AND c.is_active = 1${sessionFilter}
         ))`;
 
-        if (req.query.semester_type === 'odd') {
-            whereClause += ' AND (s.semester % 2 != 0 OR s.semester IS NULL)';
-        } else if (req.query.semester_type === 'even') {
-            whereClause += ' AND (s.semester % 2 = 0 OR s.semester IS NULL)';
+        if (semTypeCond) {
+            whereClause += ` AND ${semTypeCond}`;
         }
         const params = [];
-        if (dept_id) {
-            whereClause += ' AND s.department_id = ?';
-            params.push(dept_id);
-        }
-
         let allocatedCondition = 'SELECT 1 FROM section_subjects ss WHERE ss.subject_id = s.id LIMIT 1';
         if (req.query.session_id) {
             allocatedCondition = `
@@ -187,8 +197,13 @@ export const getSubjectStats = async (req, res, next) => {
                 JOIN classes c ON sec.class_id = c.id 
                 WHERE ss.subject_id = s.id AND c.session_id = ? LIMIT 1
             `;
-            // Add session_id twice: once for allocated, once for unallocated
+            // SELECT clause uses allocatedCondition twice before WHERE clause
             params.push(req.query.session_id, req.query.session_id);
+        }
+
+        if (dept_id) {
+            whereClause += ' AND s.department_id = ?';
+            params.push(dept_id);
         }
 
         // Department-wise breakdown: total, theory, lab, allocated, unallocated
@@ -219,22 +234,83 @@ export const getSubjectStats = async (req, res, next) => {
             ORDER BY d.name ASC
         `, params);
 
-        // Grand totals
-        let absoluteTotalQuery = 'SELECT COUNT(id) as count FROM subjects WHERE is_active = 1';
-        let absoluteParams = [];
-        
-        if (req.query.semester_type === 'odd') {
-            absoluteTotalQuery += ' AND (semester % 2 != 0 OR semester IS NULL)';
-        } else if (req.query.semester_type === 'even') {
-            absoluteTotalQuery += ' AND (semester % 2 = 0 OR semester IS NULL)';
+        // Elective breakdown (all active elective subjects matching dept & semester filter)
+        let electiveWhere = 'WHERE s.is_active = 1 AND s.is_elective = 1';
+        const electiveParams = [];
+        if (semTypeCond) {
+            electiveWhere += ` AND ${semTypeCond}`;
         }
         if (dept_id) {
-            absoluteTotalQuery += ' AND department_id = ?';
+            electiveWhere += ' AND s.department_id = ?';
+            electiveParams.push(dept_id);
+        }
+        const [electiveRows] = await db.query(`
+            SELECT 
+                d.id as dept_id,
+                d.name as dept_name,
+                d.short_code,
+                COUNT(s.id) as elective_count,
+                SUM(CASE WHEN s.l_credit > 0 THEN 1 ELSE 0 END) as elective_theory,
+                SUM(CASE WHEN s.p_credit > 0 THEN 1 ELSE 0 END) as elective_lab
+            FROM subjects s
+            JOIN departments d ON s.department_id = d.id
+            ${electiveWhere}
+            GROUP BY d.id, d.name, d.short_code
+        `, electiveParams);
+
+        const deptMap = new Map();
+        rows.forEach(r => {
+            deptMap.set(r.dept_id, {
+                ...r,
+                elective_count: 0,
+                elective_theory: 0,
+                elective_lab: 0
+            });
+        });
+        electiveRows.forEach(er => {
+            if (deptMap.has(er.dept_id)) {
+                const entry = deptMap.get(er.dept_id);
+                entry.elective_count = parseInt(er.elective_count || 0);
+                entry.elective_theory = parseInt(er.elective_theory || 0);
+                entry.elective_lab = parseInt(er.elective_lab || 0);
+            } else {
+                deptMap.set(er.dept_id, {
+                    dept_id: er.dept_id,
+                    dept_name: er.dept_name,
+                    short_code: er.short_code,
+                    total: 0,
+                    theory: 0,
+                    lab: 0,
+                    both_type: 0,
+                    nptel_count: 0,
+                    nptel_credits: 0,
+                    nptel_theory: 0,
+                    nptel_lab: 0,
+                    nptel_both: 0,
+                    allocated: 0,
+                    unallocated: 0,
+                    elective_count: parseInt(er.elective_count || 0),
+                    elective_theory: parseInt(er.elective_theory || 0),
+                    elective_lab: parseInt(er.elective_lab || 0)
+                });
+            }
+        });
+        const mergedRows = Array.from(deptMap.values()).sort((a, b) => a.dept_name.localeCompare(b.dept_name));
+
+        // Grand totals
+        let absoluteTotalQuery = 'SELECT COUNT(s.id) as count FROM subjects s WHERE s.is_active = 1';
+        let absoluteParams = [];
+        
+        if (semTypeCond) {
+            absoluteTotalQuery += ` AND ${semTypeCond}`;
+        }
+        if (dept_id) {
+            absoluteTotalQuery += ' AND s.department_id = ?';
             absoluteParams.push(dept_id);
         }
         const [[{ count: absolute_total }]] = await db.query(absoluteTotalQuery, absoluteParams);
 
-        const totals = rows.reduce((acc, r) => ({
+        const totals = mergedRows.reduce((acc, r) => ({
             absolute_total: absolute_total,
             total: acc.total + parseInt(r.total),
             theory: acc.theory + parseInt(r.theory),
@@ -247,9 +323,18 @@ export const getSubjectStats = async (req, res, next) => {
             nptel_both: acc.nptel_both + parseInt(r.nptel_both || 0),
             allocated: acc.allocated + parseInt(r.allocated),
             unallocated: acc.unallocated + parseInt(r.unallocated),
-        }), { absolute_total: absolute_total, total: 0, theory: 0, lab: 0, both_type: 0, nptel_count: 0, nptel_credits: 0, nptel_theory: 0, nptel_lab: 0, nptel_both: 0, allocated: 0, unallocated: 0 });
+            elective_count: acc.elective_count + parseInt(r.elective_count || 0),
+            elective_theory: acc.elective_theory + parseInt(r.elective_theory || 0),
+            elective_lab: acc.elective_lab + parseInt(r.elective_lab || 0),
+        }), {
+            absolute_total: absolute_total,
+            total: 0, theory: 0, lab: 0, both_type: 0,
+            nptel_count: 0, nptel_credits: 0, nptel_theory: 0, nptel_lab: 0, nptel_both: 0,
+            allocated: 0, unallocated: 0,
+            elective_count: 0, elective_theory: 0, elective_lab: 0
+        });
 
-        res.json({ success: true, data: rows, totals });
+        res.json({ success: true, data: mergedRows, totals });
     } catch (error) {
         next(error);
     }
@@ -746,11 +831,6 @@ export const getOverviewDetails = async (req, res, next) => {
             ))))`;
         }
         const paramsDept = [];
-        if (dept_id) {
-            whereClause += ' AND d.id = ?';
-            paramsDept.push(dept_id);
-        }
-
         let allocatedCondition = 'SELECT 1 FROM section_subjects ss WHERE ss.subject_id = s.id LIMIT 1';
         if (req.query.session_id) {
             allocatedCondition = `
@@ -759,7 +839,13 @@ export const getOverviewDetails = async (req, res, next) => {
                 JOIN classes c ON sec.class_id = c.id 
                 WHERE ss.subject_id = s.id AND c.session_id = ? LIMIT 1
             `;
+            // SELECT clause uses allocatedCondition twice before WHERE clause
             paramsDept.push(req.query.session_id, req.query.session_id);
+        }
+
+        if (dept_id) {
+            whereClause += ' AND d.id = ?';
+            paramsDept.push(dept_id);
         }
 
         // 1. Department-wise stats (Total Subjects and Active Electives)
