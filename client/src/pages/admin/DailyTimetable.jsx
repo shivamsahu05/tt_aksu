@@ -38,6 +38,13 @@ const isSelfLearningEntry = (e) => {
     return name.includes('self learning') || code === 'SL';
 };
 
+const isEngageEntry = (e) => {
+    if (!e) return false;
+    const name = String(e.subject_name || '').toLowerCase();
+    const code = String(e.subject_code || '').toUpperCase();
+    return name.includes('engage') || code === 'ENGAGE';
+};
+
 const isLibraryEntry = (e) => {
     if (!e) return false;
     // Primary check: the scheduler sets isLibrary=true on placeholder library slots
@@ -1214,20 +1221,24 @@ const DailyTimetable = () => {
                                                                                 const shortName = getShortSubjectName(baseName);
                                                                                 const isLib = isLibraryEntry(entry);
                                                                                 const isRem = isRemedialEntry(entry);
+                                                                                const isSL = isSelfLearningEntry(entry);
+                                                                                const isEngageSubj = isEngageEntry(entry);
                                                                                 const displayName = isLib ? 'Library'
                                                                                     : isRem ? 'REMEDIAL'
-                                                                                    : isSelfLearningEntry(typeof e !== "undefined" ? e : (typeof e0 !== "undefined" ? e0 : (typeof entry !== "undefined" ? entry : null))) ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (entry.subject_code || entry.subject_name || ''));
+                                                                                    : isSL ? 'Self Learning'
+                                                                                    : isEngageSubj ? 'Engage Class'
+                                                                                    : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (entry.subject_code || entry.subject_name || ''));
                                                                                 const isEngaged = !!entry.replacement_teacher_name;
-                                                                                const origTeacher = isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : (isLab ? (entry.teacher_name || entry.teacher_short_name || 'N/A') : (entry.teacher_short_name || 'N/A'));
+                                                                                const origTeacher = isRem ? 'Class Teacher' : (isSL || isLib) ? '' : (isLab ? (entry.teacher_name || entry.teacher_short_name || 'N/A') : (entry.teacher_short_name || 'N/A'));
                                                                                 const subTeacher = entry.replacement_teacher_name || entry.replacement_teacher_short_name || 'N/A';
 
                                                                                 const tags = [];
-                                                                                if (!isLib && !isRem && Number(entry.is_online) === 1) tags.push('ONLINE');
-                                                                                if (!isLib && !isRem && isNptelSubject(entry)) tags.push('MOOC');
+                                                                                if (!isLib && !isRem && !isSL && !isEngageSubj && Number(entry.is_online) === 1) tags.push('ONLINE');
+                                                                                if (!isLib && !isRem && !isSL && !isEngageSubj && isNptelSubject(entry)) tags.push('MOOC');
                                                                                 const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
 
-                                                                                let cellClass = entry.is_on_leave ? 'table-danger' : (isLib ? '' : isRem ? '' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) ? 'table-success bg-opacity-50' : (isLab ? 'table-success bg-opacity-50' : 'table-primary bg-opacity-10')));
-                                                                                const cellStyle = isLib ? { backgroundColor: '#e8f4f8' } : isRem ? { backgroundColor: '#fff3e0' } : isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) ? { backgroundColor: '#e8f4f8' } : {};
+                                                                                let cellClass = entry.is_on_leave ? 'table-danger' : (isLib || isRem || isSL || isEngageSubj ? '' : (isLab ? 'table-success bg-opacity-50' : 'table-primary bg-opacity-10'));
+                                                                                const cellStyle = isLib || isSL ? { backgroundColor: '#e8f4f8' } : isRem ? { backgroundColor: '#fff3e0' } : isEngageSubj ? { backgroundColor: '#f3e8ff' } : {};
                                                                                 if (isEngaged) cellClass = 'bg-warning';
 
                                                                                 const entryRoomStr = formatRoomName(entry);
@@ -1243,7 +1254,7 @@ const DailyTimetable = () => {
                                                                                                 )}
                                                                                                 {tags.length > 0 && <span className="text-muted fw-normal" style={{ fontSize: '11px' }}>{tagStr}</span>}
                                                                                             </div>
-                                                                                            {!isLib && !isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) && (isEngaged ? (
+                                                                                            {!isLib && !isSL && (isEngaged ? (
 
                                                                                                 <>
                                                                                                     <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '13px' }}>
@@ -1299,12 +1310,14 @@ const DailyTimetable = () => {
                                                                                     const e0 = grp[0];
                                                                                     const isLib = isLibraryEntry(e0);
                                                                                     const isRem = isRemedialEntry(e0);
-                                                                                    const isLab = !isLib && !isRem && (e0.subject_type === 'lab' || (e0.subject_type === 'both' && e0.lab_group_id));
+                                                                                    const isSL0 = isSelfLearningEntry(e0);
+                                                                                    const isEngage0 = isEngageEntry(e0);
+                                                                                    const isLab = !isLib && !isRem && !isSL0 && !isEngage0 && (e0.subject_type === 'lab' || (e0.subject_type === 'both' && e0.lab_group_id));
                                                                                     const baseName = e0.subject_name || e0.subject_code;
                                                                                     const shortName = getShortSubjectName(baseName);
-                                                                                    const displayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
+                                                                                    const displayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL0 ? 'Self Learning' : isEngage0 ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
                                                                                     const isEngaged = !!e0.replacement_teacher_name;
-                                                                                    const origTeacher = isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : (isLab ? (e0.teacher_name || e0.teacher_short_name || 'N/A') : (e0.teacher_short_name || 'N/A'));
+                                                                                    const origTeacher = isRem ? 'Class Teacher' : (isSL0 || isLib) ? '' : (isLab ? (e0.teacher_name || e0.teacher_short_name || 'N/A') : (e0.teacher_short_name || 'N/A'));
                                                                                     const subTeacher = e0.replacement_teacher_name || e0.replacement_teacher_short_name || 'N/A';
                                                                                     
                                                                                     const tags = [];
@@ -1342,7 +1355,7 @@ const DailyTimetable = () => {
                                                                                                 )}
                                                                                                 {tags.length > 0 && <span className="text-muted fw-normal" style={{ fontSize: '11px' }}>{tagStr}</span>}
                                                                                             </div>
-                                                                                            {isEngaged ? (
+                                                                                            {!isLib && !isSL0 && (isEngaged ? (
                                                                                                 <>
                                                                                                     <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '13px' }}>
                                                                                                         {subTeacher}
@@ -1366,25 +1379,40 @@ const DailyTimetable = () => {
                                                                                                         Engage
                                                                                                     </button>
                                                                                                 </>
-                                                                                            )}
+                                                                                            ))}
                                                                                         </div>
                                                                                     );
                                                                                 });
 
                                                                                 const firstCardEntry = Array.from(subjectMap.values())[0]?.[0];
-                                                                                const isLabFirst = firstCardEntry && (firstCardEntry.subject_type === 'lab' || (firstCardEntry.subject_type === 'both' && firstCardEntry.lab_group_id));
+                                                                                const isLibFirst = isLibraryEntry(firstCardEntry);
+                                                                                const isRemFirst = isRemedialEntry(firstCardEntry);
+                                                                                const isSLFirst = isSelfLearningEntry(firstCardEntry);
+                                                                                const isEngageFirst = isEngageEntry(firstCardEntry);
+                                                                                const isLabFirst = firstCardEntry && !isLibFirst && !isRemFirst && !isSLFirst && !isEngageFirst && (firstCardEntry.subject_type === 'lab' || (firstCardEntry.subject_type === 'both' && firstCardEntry.lab_group_id));
                                                                                 const hasOnLeaveFirst = firstCardEntry && firstCardEntry.is_on_leave;
                                                                                 const isEngagedFirst = firstCardEntry && firstCardEntry.replacement_teacher_name;
 
                                                                                 let tdBgClass = '';
+                                                                                let tdBgStyle = {};
                                                                                 if (isEngagedFirst) {
                                                                                     tdBgClass = 'bg-warning';
                                                                                 } else if (firstCardEntry) {
-                                                                                    tdBgClass = hasOnLeaveFirst ? 'bg-danger bg-opacity-25' : (isLabFirst ? 'bg-success bg-opacity-50' : 'table-primary bg-opacity-10');
+                                                                                    if (hasOnLeaveFirst) {
+                                                                                        tdBgClass = 'bg-danger bg-opacity-25';
+                                                                                    } else if (isLibFirst || isSLFirst) {
+                                                                                        tdBgStyle = { backgroundColor: '#e8f4f8' };
+                                                                                    } else if (isRemFirst) {
+                                                                                        tdBgStyle = { backgroundColor: '#fff3e0' };
+                                                                                    } else if (isEngageFirst) {
+                                                                                        tdBgStyle = { backgroundColor: '#f3e8ff' };
+                                                                                    } else {
+                                                                                        tdBgClass = isLabFirst ? 'bg-success bg-opacity-50' : 'table-primary bg-opacity-10';
+                                                                                    }
                                                                                 }
 
                                                                                 return (
-                                                                                    <td key={slot.id} colSpan={colSpan} className={`p-0 align-middle ${tdBgClass}`} style={{ width: `${120 * colSpan}px`, height: '100%' }}>
+                                                                                    <td key={slot.id} colSpan={colSpan} className={`p-0 align-middle ${tdBgClass}`} style={{ width: `${120 * colSpan}px`, height: '100%', ...tdBgStyle }}>
                                                                                         {cards}
                                                                                     </td>
                                                                                 );

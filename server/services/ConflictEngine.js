@@ -67,16 +67,18 @@ class ConflictEngine {
             }
         }
 
-        // 2. Room Conflict
-        const roomClash = activeEntries.find(t => 
-            t.room_id === room_id && 
-            t.day_id === day_id && 
-            t.time_slot_id === time_slot_id &&
-            !(t.teacher_id === teacher_id && proposal.isShared) // Allowed only if it's explicitly a shared block
-        );
-        if (roomClash) {
-            const r = this.rooms.get(room_id);
-            return { valid: false, reason: `Room ${r ? r.room_number : room_id} is already occupied at this time.` };
+        // 2. Room Conflict (skip when room_id is null, e.g. Online / Library without dedicated classroom)
+        if (room_id !== null && room_id !== undefined && room_id !== '') {
+            const roomClash = activeEntries.find(t =>
+                t.room_id === room_id &&
+                t.day_id === day_id &&
+                t.time_slot_id === time_slot_id &&
+                !(t.teacher_id === teacher_id && proposal.isShared) // Allowed only if it's explicitly a shared block
+            );
+            if (roomClash) {
+                const r = this.rooms.get(room_id);
+                return { valid: false, reason: `Room ${r ? r.room_number : room_id} is already occupied at this time.` };
+            }
         }
 
         // 2.b Internal Test Conflict
@@ -128,9 +130,13 @@ class ConflictEngine {
             }
         }
 
-        // 5. Subject Allocation Validation
+        // 5. Subject Allocation Validation (bypass for Special utility periods like Self Learning, Remedial, Library, Engage Class)
+        const specialCodes = new Set(['REMEDIAL', 'REM', 'LIB', 'SL', 'ENGAGE', 'MENTORING']);
+        const subjCodeUpper = String(subject?.short_code || '').toUpperCase().trim();
+        const isSpecialSubject = Boolean(proposal.isSpecial || proposal.isRemedial || proposal.isLibrary || proposal.isSelfLearning || specialCodes.has(subjCodeUpper));
+
         const allocKey = `${section_id}_${subject_id}`;
-        if (this.allocations.size > 0 && !proposal.isRemedial) { // If allocation checking is strictly enforced (manual edits usually enforce this)
+        if (this.allocations.size > 0 && !isSpecialSubject) { // If allocation checking is strictly enforced (manual edits usually enforce this)
             const alloc = this.allocations.get(allocKey);
             if (!alloc) {
                 return { valid: false, reason: `Subject is not allocated to this section.` };
@@ -215,7 +221,7 @@ class ConflictEngine {
         }
 
         // 8. Single Theory Class Per Day Constraint
-        if (subject && subject.subject_type === 'theory' && !proposal.isRemedial && !proposal.isLibrary) {
+        if (subject && subject.subject_type === 'theory' && !isSpecialSubject) {
             const sameSubjectToday = activeEntries.find(t => 
                 t.section_id === section_id &&
                 t.day_id === day_id &&

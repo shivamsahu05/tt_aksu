@@ -51,6 +51,13 @@ const isSelfLearningEntry = (e) => {
     return name.includes('self learning') || code === 'SL';
 };
 
+const isEngageEntry = (e) => {
+    if (!e) return false;
+    const name = String(e.subject_name || '').toLowerCase();
+    const code = String(e.subject_code || '').toUpperCase();
+    return name.includes('engage') || code === 'ENGAGE';
+};
+
 const isLibraryEntry = (e) => {
     if (!e) return false;
     // Primary check: the scheduler sets isLibrary=true on placeholder library slots
@@ -258,6 +265,7 @@ const TimetableReports = () => {
         if (!group?.isMasterGrid) return '';
         const uniqueTeachersMap = new Map();
         (group.entries || []).forEach(t => {
+            if (isLibraryEntry(t) || isSelfLearningEntry(t)) return;
             if (t.teacher_name && t.teacher_short_name) {
                 uniqueTeachersMap.set(t.teacher_short_name, t.teacher_name);
             }
@@ -475,6 +483,24 @@ const TimetableReports = () => {
                             style.font.bold = true;
                             style.font.color = { rgb: "92400E" };
                         }
+                        // Self Learning / Library
+                        else if (val.toUpperCase().includes('SELF LEARNING') || val.toUpperCase() === 'LIBRARY' || val.toUpperCase().startsWith('LIBRARY')) {
+                            style.fill = { fgColor: { rgb: "E8F4F8" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "1A6B8A" };
+                        }
+                        // Remedial
+                        else if (val.toUpperCase().includes('REMEDIAL')) {
+                            style.fill = { fgColor: { rgb: "FFF3E0" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "E65100" };
+                        }
+                        // Engage Class
+                        else if (val.toUpperCase().includes('ENGAGE CLASS')) {
+                            style.fill = { fgColor: { rgb: "F3E8FF" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "5B21B6" };
+                        }
                         // Lab (detect bracket indicating room for labs or LAB keyword)
                         else if ((val.includes('[') && val.includes(']')) || val.toUpperCase().includes('LAB')) {
                             style.fill = { fgColor: { rgb: "DCFCE7" } }; // Mint green for Lab
@@ -620,6 +646,18 @@ const TimetableReports = () => {
                             style.fill = { fgColor: { rgb: "FEF08A" } };
                             style.font.bold = true;
                             style.font.color = { rgb: "92400E" };
+                        } else if (val.toUpperCase().includes('SELF LEARNING') || val.toUpperCase() === 'LIBRARY' || val.toUpperCase().startsWith('LIBRARY')) {
+                            style.fill = { fgColor: { rgb: "E8F4F8" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "1A6B8A" };
+                        } else if (val.toUpperCase().includes('REMEDIAL')) {
+                            style.fill = { fgColor: { rgb: "FFF3E0" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "E65100" };
+                        } else if (val.toUpperCase().includes('ENGAGE CLASS')) {
+                            style.fill = { fgColor: { rgb: "F3E8FF" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "5B21B6" };
                         } else if ((val.includes('[') && val.includes(']')) || val.toUpperCase().includes('LAB')) {
                             style.fill = { fgColor: { rgb: "DCFCE7" } };
                             style.font.bold = true;
@@ -1026,6 +1064,7 @@ const TimetableReports = () => {
         if (reportType === 'all_teachers') {
             const map = new Map();
             visibleTimetable.forEach(t => {
+                if (!t.teacher_id || t.teacher_name === 'Class Teacher') return;
                 if (!map.has(t.teacher_id)) {
                     map.set(t.teacher_id, {
                         title: `Teacher: ${t.teacher_name} (${t.teacher_short_name})`,
@@ -1040,6 +1079,7 @@ const TimetableReports = () => {
         if (reportType === 'all_rooms') {
             const map = new Map();
             visibleTimetable.forEach(t => {
+                if (!t.room_id) return;
                 if (!map.has(t.room_id)) {
                     map.set(t.room_id, {
                         title: `Room: ${t.room_number}`,
@@ -1354,29 +1394,34 @@ const TimetableReports = () => {
 
                                                                         const firstEntry = cellEntries[0];
                                                                         const cellBgColor = firstEntry
-                                                                            ? (isLibraryEntry(firstEntry) ? '#e8f4f8' : isRemedialEntry(firstEntry) ? '#fff3e0' : isSelfLearningEntry(firstEntry) ? '#e8f4f8' : getSubjectColor(firstEntry.subject_code).bg)
+                                                                            ? (isLibraryEntry(firstEntry) ? '#e8f4f8' : isRemedialEntry(firstEntry) ? '#fff3e0' : isSelfLearningEntry(firstEntry) ? '#e8f4f8' : isEngageEntry(firstEntry) ? '#f3e8ff' : getSubjectColor(firstEntry.subject_code).bg)
                                                                             : '';
                                                                         return (
                                                                             <td key={slot.id} colSpan={colSpan} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
                                                                                 {cellEntries.length > 0 ? cellEntries.map((e, idx) => {
                                                                                     const isLib = isLibraryEntry(e);
                                                                                     const isRem = isRemedialEntry(e);
+                                                                                    const isSL = isSelfLearningEntry(e);
+                                                                                    const isEngage = isEngageEntry(e);
                                                                                     const colorStyle = isLib
                                                                                         ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                         : isRem
                                                                                             ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
-                                                                                            : getSubjectColor(e.subject_code);
-                                                                                    const isLab = !isLib && !isRem && isLabByCredit(e);
+                                                                                            : isSL
+                                                                                                ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                                : isEngage
+                                                                                                    ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
+                                                                                                    : getSubjectColor(e.subject_code);
+                                                                                    const isLab = !isLib && !isRem && !isSL && !isEngage && isLabByCredit(e);
                                                                                     const baseName = e.subject_name || e.subject_code;
                                                                                     const shortName = getShortSubjectName(baseName);
-                                                                                    const labDisplayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
+                                                                                    const labDisplayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
                                                                                     
                                                                                     const tags = [];
-                                                                                    if (!isLib && !isRem && Number(e.is_online) === 1) tags.push('ONLINE');
-                                                                                    if (!isLib && !isRem && isNptelSubject(e)) tags.push('MOOC');
+                                                                                    if (!isLib && !isRem && !isSL && !isEngage && Number(e.is_online) === 1) tags.push('ONLINE');
+                                                                                    if (!isLib && !isRem && !isSL && !isEngage && isNptelSubject(e)) tags.push('MOOC');
                                                                                     const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
                                                                                     const formattedRoom = isLib ? null : formatRoomName(e);
-                                                                                    const isSL = isSelfLearningEntry(e);
                                                                                     const teacherPart = reportType === 'teacher'
                                                                                         ? ''
                                                                                         : (isRem ? 'Class Teacher' : (isSL || isLib) ? '' : (e.teacher_short_name || 'N/A'));
@@ -1437,15 +1482,21 @@ const TimetableReports = () => {
                                                                         const e0 = entries[0];
                                                                         const isLib = isLibraryEntry(e0);
                                                                         const isRem = isRemedialEntry(e0);
+                                                                        const isSL0 = isSelfLearningEntry(e0);
+                                                                        const isEngage0 = isEngageEntry(e0);
                                                                         const colorStyle = isLib
                                                                             ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                             : isRem
                                                                                 ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
-                                                                                : getSubjectColor(e0.subject_code);
-                                                                        const isLab = !isLib && !isRem && isLabByCredit(e0);
+                                                                                : isSL0
+                                                                                    ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                    : isEngage0
+                                                                                        ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
+                                                                                        : getSubjectColor(e0.subject_code);
+                                                                        const isLab = !isLib && !isRem && !isSL0 && !isEngage0 && isLabByCredit(e0);
                                                                         const baseName0 = e0.subject_name || e0.subject_code;
                                                                         const shortName = getShortSubjectName(baseName0);
-                                                                        const displayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
+                                                                        const displayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL0 ? 'Self Learning' : isEngage0 ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
                                                                         const isShared = entries.length === cls.allSectionIds.length;
                                                                         const rooms = [...new Set(entries.map(e => formatRoomName(e)).filter(Boolean))];
 
@@ -1454,11 +1505,10 @@ const TimetableReports = () => {
                                                                         const shouldShowRoom = !isShared || !isHomeRoom || rooms.some(r => r.includes(' - '));
 
                                                                         const tags = [];
-                                                                        if (!isLib && !isRem && Number(e0.is_online) === 1) tags.push('ONLINE');
-                                                                        if (!isLib && !isRem && isNptelSubject(e0)) tags.push('MOOC');
+                                                                        if (!isLib && !isRem && !isSL0 && !isEngage0 && Number(e0.is_online) === 1) tags.push('ONLINE');
+                                                                        if (!isLib && !isRem && !isSL0 && !isEngage0 && isNptelSubject(e0)) tags.push('MOOC');
                                                                         const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
 
-                                                                        const isSL0 = isSelfLearningEntry(e0);
                                                                         const displayRooms = isLib ? [] : (rooms.length > 0 && shouldShowRoom ? rooms : (rooms.length > 0 ? [rooms[0]] : []));
                                                                         const teacherPart0 = reportType === 'teacher'
                                                                             ? ''
@@ -1488,7 +1538,7 @@ const TimetableReports = () => {
 
                                                                     const firstCardEntry = Array.from(subjectMap.values())[0]?.[0];
                                                                     const cellBgColor = firstCardEntry
-                                                                        ? (isLibraryEntry(firstCardEntry) ? '#e8f4f8' : isRemedialEntry(firstCardEntry) ? '#fff3e0' : isSelfLearningEntry(firstCardEntry) ? '#e8f4f8' : getSubjectColor(firstCardEntry.subject_code).bg)
+                                                                        ? (isLibraryEntry(firstCardEntry) ? '#e8f4f8' : isRemedialEntry(firstCardEntry) ? '#fff3e0' : isSelfLearningEntry(firstCardEntry) ? '#e8f4f8' : isEngageEntry(firstCardEntry) ? '#f3e8ff' : getSubjectColor(firstCardEntry.subject_code).bg)
                                                                         : '';
 
                                                                     return (
@@ -1537,19 +1587,25 @@ const TimetableReports = () => {
                                                                         {cellEntries.length > 0 ? cellEntries.map((e, idx) => {
                                                                             const isLib = isLibraryEntry(e);
                                                                             const isRem = isRemedialEntry(e);
+                                                                            const isSL = isSelfLearningEntry(e);
+                                                                            const isEngage = isEngageEntry(e);
                                                                             const colorStyle = isLib 
                                                                                 ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' } 
                                                                                 : isRem 
                                                                                     ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' } 
-                                                                                    : getSubjectColor(e.subject_code);
-                                                                            const isLab = !isLib && !isRem && (e.subject_type === 'lab' || (e.subject_type === 'both' && e.lab_group_id));
+                                                                                    : isSL
+                                                                                        ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                        : isEngage
+                                                                                            ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
+                                                                                            : getSubjectColor(e.subject_code);
+                                                                            const isLab = !isLib && !isRem && !isSL && !isEngage && (e.subject_type === 'lab' || (e.subject_type === 'both' && e.lab_group_id));
                                                                             
                                                                             const baseName = e.subject_name || e.subject_code;
                                                                             const shortName = getShortSubjectName(baseName);
-                                                                            const labDisplayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
+                                                                            const labDisplayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
 
                                                                             const shouldShowTeacher = reportType !== 'teacher';
-                                                                            const teacherText = isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : (isLab ? (e.teacher_name || e.teacher_short_name) : e.teacher_short_name);
+                                                                            const teacherText = isRem ? 'Class Teacher' : (isSL || isLib) ? '' : (isLab ? (e.teacher_name || e.teacher_short_name) : e.teacher_short_name);
 
                                                                             return (
                                                                                 <div key={idx} className={`p-2 rounded ${idx < cellEntries.length - 1 ? 'mb-2' : ''} h-100 d-flex flex-column justify-content-center`} style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '60px' }}>

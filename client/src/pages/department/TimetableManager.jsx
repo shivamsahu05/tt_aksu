@@ -29,6 +29,13 @@ const isRemedialEntry = (e) => {
     return name.includes('remedial') || code === 'REM' || code === 'REMEDIAL';
 };
 
+const isEngageEntry = (e) => {
+    if (!e) return false;
+    const name = String(e.subject_name || '').toLowerCase();
+    const code = String(e.subject_code || '').toUpperCase();
+    return name.includes('engage') || code === 'ENGAGE';
+};
+
 const isLibraryEntry = (e) => {
     if (!e) return false;
     if (e.isLibrary === true) return true;
@@ -964,21 +971,70 @@ const TimetableManager = () => {
                                                                                                 if (hasNextSlot) { colSpan = 2; skipSlotIds.add(nextSlot.id); }
                                                                                             }
                                                                                         }
+                                                                                        if (cellEntries.length === 0) {
+                                                                                            if (isTtDisabled) {
+                                                                                                return <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}></td>;
+                                                                                            }
+                                                                                            const daySectionOrders = departmentTimetable
+                                                                                                .filter(t => t.day_id === day.id && t.section_id === cls.id)
+                                                                                                .map(t => t.slot_order)
+                                                                                                .filter(Boolean);
+                                                                                            const isInternalGap = daySectionOrders.length >= 2
+                                                                                                && slot.slot_order > Math.min(...daySectionOrders)
+                                                                                                && slot.slot_order < Math.max(...daySectionOrders);
+                                                                                            return (
+                                                                                                <td
+                                                                                                    key={slot.id}
+                                                                                                    colSpan={colSpan}
+                                                                                                    className="p-1 position-relative"
+                                                                                                    style={{ minWidth: `${120 * colSpan}px`, height: '48px' }}
+                                                                                                    onMouseEnter={(ev) => ev.currentTarget.querySelector('.add-slot-btn')?.classList.remove('opacity-0')}
+                                                                                                    onMouseLeave={(ev) => ev.currentTarget.querySelector('.add-slot-btn')?.classList.add('opacity-0')}
+                                                                                                >
+                                                                                                    <button
+                                                                                                        type="button"
+                                                                                                        className={`btn btn-sm w-100 h-100 d-flex align-items-center justify-content-center gap-1 add-slot-btn ${isInternalGap ? 'btn-outline-warning text-dark' : 'btn-outline-secondary opacity-0'}`}
+                                                                                                        style={{ fontSize: '11px', minHeight: '40px', borderStyle: 'dashed' }}
+                                                                                                        onClick={() => {
+                                                                                                            setEditingEntries([{
+                                                                                                                isNew: true,
+                                                                                                                session_id: Number(selectedSession),
+                                                                                                                section_id: cls.id,
+                                                                                                                day_id: day.id,
+                                                                                                                time_slot_id: slot.id,
+                                                                                                                room_id: cls.home_room_id || '',
+                                                                                                                class_department_id: cls.department_id,
+                                                                                                                class_building_id: cls.building_id
+                                                                                                            }]);
+                                                                                                            setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel, isGap: isInternalGap });
+                                                                                                            setShowManualEditModal(true);
+                                                                                                        }}
+                                                                                                        title={isInternalGap ? 'Fill Gap (Self Learning / Remedial / Engage Class)' : 'Add Class or Special Period'}
+                                                                                                    >
+                                                                                                        <i className="bi bi-plus-circle"></i>
+                                                                                                        <span>{isInternalGap ? 'Fill Gap' : 'Add'}</span>
+                                                                                                    </button>
+                                                                                                </td>
+                                                                                            );
+                                                                                        }
+
                                                                                         return (
                                                                                             <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>
                                                                                                 {cellEntries.map((e, idx) => {
                                                                                                     const isLibrary = isLibraryEntry(e);
                                                                                                     const isRem = isRemedialEntry(e);
                                                                                                     const isSL = isSelfLearningEntry(e);
+                                                                                                    const isEngage = isEngageEntry(e);
                                                                                                     const colorStyle = isLibrary
                                                                                                         ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                                         : isRem ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
                                                                                                             : isSL ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
-                                                                                                                : getSubjectColor(e.subject_code);
-                                                                                                    const isLab = !isLibrary && isLabByCredit(e);
+                                                                                                                : isEngage ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
+                                                                                                                    : getSubjectColor(e.subject_code);
+                                                                                                    const isLab = !isLibrary && !isEngage && isLabByCredit(e);
                                                                                                     const baseName = e.subject_name || e.subject_code;
                                                                                                     const shortName = getShortSubjectName(baseName);
-                                                                                                    const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
+                                                                                                    const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
 
                                                                                                     const tags = [];
                                                                                                     if (!isLibrary && Number(e.is_online) === 1) tags.push('ONLINE');
@@ -1063,7 +1119,51 @@ const TimetableManager = () => {
                                                                                     }
 
                                                                                     if (allEntries.length === 0) {
-                                                                                        return <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}></td>;
+                                                                                        if (isTtDisabled) {
+                                                                                            return <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}></td>;
+                                                                                        }
+                                                                                        const dayGroupOrders = allSectionIds.flatMap(secId =>
+                                                                                            departmentTimetable
+                                                                                                .filter(t => t.day_id === day.id && t.section_id === secId)
+                                                                                                .map(t => t.slot_order)
+                                                                                        ).filter(Boolean);
+                                                                                        const isInternalGap = dayGroupOrders.length >= 2
+                                                                                            && slot.slot_order > Math.min(...dayGroupOrders)
+                                                                                            && slot.slot_order < Math.max(...dayGroupOrders);
+                                                                                        return (
+                                                                                            <td
+                                                                                                key={slot.id}
+                                                                                                colSpan={colSpan}
+                                                                                                className="p-1 position-relative"
+                                                                                                style={{ minWidth: `${120 * colSpan}px`, height: '48px' }}
+                                                                                                onMouseEnter={(ev) => ev.currentTarget.querySelector('.add-slot-btn')?.classList.remove('opacity-0')}
+                                                                                                onMouseLeave={(ev) => ev.currentTarget.querySelector('.add-slot-btn')?.classList.add('opacity-0')}
+                                                                                            >
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    className={`btn btn-sm w-100 h-100 d-flex align-items-center justify-content-center gap-1 add-slot-btn ${isInternalGap ? 'btn-outline-warning text-dark' : 'btn-outline-secondary opacity-0'}`}
+                                                                                                    style={{ fontSize: '11px', minHeight: '40px', borderStyle: 'dashed' }}
+                                                                                                    onClick={() => {
+                                                                                                        setEditingEntries(row.sections.map(sec => ({
+                                                                                                            isNew: true,
+                                                                                                            session_id: Number(selectedSession),
+                                                                                                            section_id: sec.id,
+                                                                                                            day_id: day.id,
+                                                                                                            time_slot_id: slot.id,
+                                                                                                            room_id: sec.home_room_id || '',
+                                                                                                            class_department_id: sec.department_id,
+                                                                                                            class_building_id: sec.building_id
+                                                                                                        })));
+                                                                                                        setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel, isGap: isInternalGap });
+                                                                                                        setShowManualEditModal(true);
+                                                                                                    }}
+                                                                                                    title={isInternalGap ? 'Fill Gap (Self Learning / Remedial / Engage Class)' : 'Add Class or Special Period'}
+                                                                                                >
+                                                                                                    <i className="bi bi-plus-circle"></i>
+                                                                                                    <span>{isInternalGap ? 'Fill Gap' : 'Add'}</span>
+                                                                                                </button>
+                                                                                            </td>
+                                                                                        );
                                                                                     }
 
                                                                                     const cleanName = (name) => String(name || '').replace(/^(SEC|MDC|VAC|AEC|C|M|DSE|GE|CC|DSC)[-\s\d:]+/i, '').trim().toLowerCase();
@@ -1079,15 +1179,17 @@ const TimetableManager = () => {
                                                                                         const isLibrary = isLibraryEntry(e0);
                                                                                         const isRem = isRemedialEntry(e0);
                                                                                         const isSL = isSelfLearningEntry(e0);
+                                                                                        const isEngage = isEngageEntry(e0);
                                                                                         const colorStyle = isLibrary
                                                                                             ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                             : isRem ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
                                                                                                 : isSL ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
-                                                                                                    : getSubjectColor(e0.subject_code);
-                                                                                        const isLab = !isLibrary && isLabByCredit(e0);
+                                                                                                    : isEngage ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
+                                                                                                        : getSubjectColor(e0.subject_code);
+                                                                                        const isLab = !isLibrary && !isEngage && isLabByCredit(e0);
                                                                                         const baseName = e0.subject_name || e0.subject_code;
                                                                                         const shortName = getShortSubjectName(baseName);
-                                                                                        const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
+                                                                                        const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
                                                                                         const isShared = entries.length === allSectionIds.length; // same subject for all merged sections
 
                                                                                         // Collect unique rooms

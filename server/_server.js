@@ -728,6 +728,31 @@ const autoPatchDb = async () => {
         console.error('Error patching hod_dean_offices table:', e.message);
     }
 
+    // Patch 4i: Ensure built-in special subjects (Self Learning, Remedial, Library, Engage Class) exist
+    try {
+        const [dept] = await db.query('SELECT id FROM departments LIMIT 1');
+        const defaultDeptId = dept.length > 0 ? dept[0].id : 1;
+        const specialDefs = [
+            { code: 'REMEDIAL', name: 'Remedial Class', l: 1 },
+            { code: 'LIB', name: 'Library Period', l: 0 },
+            { code: 'SL', name: 'Self Learning', l: 0 },
+            { code: 'ENGAGE', name: 'Engage Class', l: 0 }
+        ];
+        for (const sp of specialDefs) {
+            const [exists] = await db.query('SELECT id FROM subjects WHERE UPPER(short_code) = ? LIMIT 1', [sp.code]);
+            if (exists.length === 0) {
+                await db.query(
+                    `INSERT INTO subjects (department_id, full_name, short_code, subject_type, total_credits, l_credit, t_credit, p_credit, is_active, is_elective)
+                     VALUES (?, ?, ?, 'theory', 0, ?, 0, 0, 1, 0)`,
+                    [defaultDeptId, sp.name, sp.code, sp.l]
+                );
+                console.log(`Seeded special subject: ${sp.name} (${sp.code})`);
+            }
+        }
+    } catch (e) {
+        console.error('Error seeding special subjects:', e.message);
+    }
+
     // Patch 5: SMS & WhatsApp Logs table for automated pre-class alerts & OTP delivery logs
     try {
         await db.query(`

@@ -49,6 +49,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
     });
 
     const primaryEntry = entries && entries.length > 0 ? entries[0] : null;
+    const isNewMode = Boolean(primaryEntry && (!primaryEntry.id || primaryEntry.isNew));
     const classDeptId = primaryEntry?.class_department_id || (departmentId ? Number(departmentId) : null);
     const classBuildingId = primaryEntry?.class_building_id ? Number(primaryEntry.class_building_id) : null;
 
@@ -151,7 +152,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             );
 
             const [teacherRes, roomRes, subjectRes, ...allocResults] = await Promise.all([
-                api.get(classDeptId ? `/teachers?limit=1000&department_id=${classDeptId}` : '/teachers?limit=1000'),
+                api.get('/teachers?limit=1000'),
                 api.get('/rooms?limit=1000&for_timetable=true'),
                 api.get('/subjects?limit=1000'),
                 ...allocPromises
@@ -246,7 +247,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             if (alloc.teacher_name) item.teachers.add(alloc.teacher_name);
         });
 
-        const specialCodes = new Set(['REMEDIAL', 'LIB', 'SL']);
+        const specialCodes = new Set(['REMEDIAL', 'REM', 'LIB', 'SL', 'ENGAGE', 'MENTORING']);
         const specialOptions = [];
 
         allSubjects.forEach(sub => {
@@ -293,7 +294,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             groups.push({ label: `Class Subjects (${classOpts.length})`, options: classOpts });
         }
         if (specialOptions.length > 0) {
-            groups.push({ label: 'Special Periods (Remedial / Library / Self Learning)', options: specialOptions });
+            groups.push({ label: 'Special Classes (Self Learning / Remedial / Engage Class / Library)', options: specialOptions });
         }
         return { subjectGroups: groups, flatSubjectOptions: [...classOpts, ...specialOptions] };
     }, [classAllocations, allSubjects, primaryEntry]);
@@ -301,6 +302,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
     // Determine lab vs theory teacher roles, subject-aware ordering, & distinct colors
     const { teacherGroups, teacherLookupMap } = useMemo(() => {
         const selectedSubjObj = flatSubjectOptions.find(s => Number(s.value) === Number(formData.subject_id));
+        const isSelectedSubjectSpecial = Boolean(selectedSubjObj?.isSpecial);
         const isSelectedSubjectLab = Boolean(
             selectedSubjObj?.allocTypesArr?.includes('lab') && !selectedSubjObj?.allocTypesArr?.includes('theory')
             || selectedSubjObj?.subjectType === 'lab'
@@ -354,10 +356,12 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
 
         const ownDeptOpts = [];
         const visitingDeptOpts = [];
+        const specialTeacherOpts = [];
         const lookupMap = new Map();
 
         teachers.forEach(t => {
             const tid = Number(t.id);
+            const isClassTeacherDummy = String(t.full_name || '').trim().toLowerCase() === 'class teacher';
             const isOwnDept = classDeptId ? Number(t.department_id) === Number(classDeptId) : true;
             let secondaryDeptIds = [];
             try {
@@ -373,15 +377,15 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             const isVisitingOwnDept = !isOwnDept && classDeptId && secondaryDeptIds.includes(Number(classDeptId));
             const isAssignedInClass = allClassTeacherIds.has(tid) || (primaryEntry?.teacher_id && Number(primaryEntry.teacher_id) === tid);
 
-            // Strictly include ONLY teachers of this department or other-dept teachers assigned/mapped to this department
-            if (classDeptId && !isOwnDept && !isVisitingOwnDept && !isAssignedInClass) {
+            // Include Class Teacher dummy + department teachers + visiting/assigned teachers
+            if (!isClassTeacherDummy && classDeptId && !isOwnDept && !isVisitingOwnDept && !isAssignedInClass) {
                 return;
             }
 
-            const desigCode = getDesignationShortCode(t.designation);
+            const desigCode = isClassTeacherDummy ? 'CT' : getDesignationShortCode(t.designation);
             const isLabDesignation = isLabStaffDesignation(t.designation);
             const isAssignedToSubj = selectedSubjTeacherIds.has(tid);
-            const isBusy = occupiedTeacherIds.has(tid);
+            const isBusy = isClassTeacherDummy ? false : occupiedTeacherIds.has(tid);
             const labNames = teacherLabNamesMap.has(tid) ? Array.from(teacherLabNamesMap.get(tid)) : [];
 
             const option = {
@@ -393,6 +397,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                 isLabDesignation,
                 isAssignedToSubj,
                 isBusy,
+                isClassTeacherDummy,
                 labNames,
                 label: `${t.short_name || ''} ${t.full_name} ${desigCode} ${t.designation || ''} ${t.department_code || ''} ${labNames.join(' ')}`
             };
@@ -402,7 +407,8 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             // Exclude busy/unavailable teachers from selectable dropdown options
             if (isBusy) return;
 
-            if (isOwnDept) ownDeptOpts.push(option);
+            if (isClassTeacherDummy) specialTeacherOpts.push(option);
+            else if (isOwnDept) ownDeptOpts.push(option);
             else visitingDeptOpts.push(option);
         });
 
@@ -426,6 +432,12 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         });
 
         const groups = [];
+        if (isSelectedSubjectSpecial && specialTeacherOpts.length > 0) {
+            groups.push({
+                label: 'Default / No Specific Faculty (Recommended for Self Learning / Library)',
+                options: specialTeacherOpts
+            });
+        }
         if (ownDeptOpts.length > 0) {
             groups.push({
                 label: `Own Department — ${isSelectedSubjectLab ? 'Lab Staff (LA/LI) First' : 'Teaching Faculty (AP/TA/Prof) First'} (${ownDeptOpts.length})`,
@@ -436,6 +448,12 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             groups.push({
                 label: `Other Primary Dept (Secondary / Visiting Teachers) (${visitingDeptOpts.length})`,
                 options: visitingDeptOpts
+            });
+        }
+        if (!isSelectedSubjectSpecial && specialTeacherOpts.length > 0) {
+            groups.push({
+                label: 'Special / Placeholder Faculty',
+                options: specialTeacherOpts
             });
         }
         return { teacherGroups: groups, teacherLookupMap: lookupMap };
@@ -525,8 +543,29 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         return { roomGroups: groups, roomLookupMap: lookupMap };
     }, [rooms, classBuildingId, classDeptId, occupiedRoomIds, flatSubjectOptions, formData.subject_id, primaryEntry]);
 
+    const applyQuickSpecialClass = (code) => {
+        const matchSubj = flatSubjectOptions.find(o => String(o.code || '').toUpperCase().trim() === code);
+        if (!matchSubj) {
+            toast.warning(`Special subject (${code}) not found. Try regenerating or refreshing.`);
+            return;
+        }
+        const classTeacherOpt = teachers.find(t => String(t.full_name || '').trim().toLowerCase() === 'class teacher');
+        const defaultRoomId = formData.room_id
+            || (!occupiedRoomIds.has(Number(primaryEntry?.room_id)) ? primaryEntry?.room_id : '')
+            || (roomGroups[0]?.options?.[0]?.value || '');
+
+        setFormData(prev => ({
+            ...prev,
+            subject_id: matchSubj.value,
+            teacher_id: classTeacherOpt ? Number(classTeacherOpt.id) : prev.teacher_id,
+            room_id: defaultRoomId || prev.room_id
+        }));
+    };
+
     const handleSubmit = async () => {
-        if (!formData.teacher_id || !formData.room_id || !formData.subject_id) {
+        const selectedSubjObj = flatSubjectOptions.find(o => Number(o.value) === Number(formData.subject_id));
+        const isLibSelected = String(selectedSubjObj?.code || '').toUpperCase().trim() === 'LIB';
+        if (!formData.subject_id || !formData.teacher_id || (!formData.room_id && !isLibSelected)) {
             toast.warning('Please select subject, teacher, and room.');
             return;
         }
@@ -534,12 +573,17 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         const moveText = selectedMoveSlot
             ? ` and move it to ${selectedMoveSlot.dayName} (${selectedMoveSlot.slotName})`
             : '';
+        const actionLabel = isNewMode ? 'Assign Slot?' : 'Apply Manual Changes?';
+        const actionText = isNewMode
+            ? `Assign ${selectedSubjObj?.name || 'selected class'} into ${entries.length > 1 ? 'this merged group slot' : 'this empty/gap slot'}?`
+            : `You are about to manually edit ${entries.length > 1 ? 'a merged group of sections' : 'this timetable slot'}${moveText}.`;
+
         const result = await Swal.fire({
-            title: 'Apply Manual Changes?',
-            text: `You are about to manually edit ${entries.length > 1 ? 'a merged group of sections' : 'this timetable slot'}${moveText}.`,
-            icon: 'warning',
+            title: actionLabel,
+            text: actionText,
+            icon: isNewMode ? 'question' : 'warning',
             showCancelButton: true,
-            confirmButtonText: 'Yes, Apply Changes'
+            confirmButtonText: isNewMode ? 'Yes, Assign Slot' : 'Yes, Apply Changes'
         });
 
         if (!result.isConfirmed) return;
@@ -547,25 +591,69 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         await performUpdate(false);
     };
 
+    const handleDeleteSlot = async () => {
+        if (isNewMode) return;
+        const result = await Swal.fire({
+            title: 'Remove / Clear this Slot?',
+            text: `This will remove ${entries.length > 1 ? 'all merged sections in this slot' : 'this scheduled class'} from the timetable.`,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#d33',
+            confirmButtonText: 'Yes, Remove Slot'
+        });
+        if (!result.isConfirmed) return;
+
+        setSaving(true);
+        try {
+            for (const entry of entries) {
+                if (entry.id) await api.delete(`/timetable/${entry.id}`);
+            }
+            toast.success('Slot removed from timetable.');
+            onHide();
+            if (onSuccess) onSuccess();
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Failed to remove slot');
+        } finally {
+            setSaving(false);
+        }
+    };
+
     const performUpdate = async (force = false) => {
         setSaving(true);
         try {
-            const peerIds = entries.map(e => e.id).filter(Boolean);
-            for (const entry of entries) {
-                const payload = {
+            if (isNewMode) {
+                const sectionIds = [...new Set(entries.map(e => e.section_id).filter(Boolean))];
+                await api.post('/timetable', {
+                    session_id: primaryEntry.session_id,
+                    section_id: sectionIds[0],
+                    section_ids: sectionIds,
                     subject_id: formData.subject_id,
                     teacher_id: formData.teacher_id,
-                    room_id: formData.room_id,
-                    day_id: selectedMoveSlot ? selectedMoveSlot.day_id : entry.day_id,
-                    time_slot_id: selectedMoveSlot ? selectedMoveSlot.time_slot_id : entry.time_slot_id,
-                    force: force,
-                    is_hidden: formData.is_hidden,
-                    peer_ids: peerIds
-                };
+                    room_id: formData.room_id || null,
+                    day_id: primaryEntry.day_id,
+                    time_slot_id: primaryEntry.time_slot_id,
+                    force,
+                    is_hidden: formData.is_hidden
+                });
+                toast.success('Slot assigned successfully!');
+            } else {
+                const peerIds = entries.map(e => e.id).filter(Boolean);
+                for (const entry of entries) {
+                    const payload = {
+                        subject_id: formData.subject_id,
+                        teacher_id: formData.teacher_id,
+                        room_id: formData.room_id,
+                        day_id: selectedMoveSlot ? selectedMoveSlot.day_id : entry.day_id,
+                        time_slot_id: selectedMoveSlot ? selectedMoveSlot.time_slot_id : entry.time_slot_id,
+                        force: force,
+                        is_hidden: formData.is_hidden,
+                        peer_ids: peerIds
+                    };
 
-                await api.put(`/timetable/${entry.id}`, payload);
+                    await api.put(`/timetable/${entry.id}`, payload);
+                }
+                toast.success('Timetable updated successfully!');
             }
-            toast.success('Timetable updated successfully!');
             onHide();
             if (onSuccess) onSuccess();
         } catch (error) {
@@ -583,7 +671,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                     await performUpdate(true);
                 }
             } else {
-                toast.error(error.response?.data?.message || 'Failed to update timetable slot');
+                toast.error(error.response?.data?.message || 'Failed to save timetable slot');
             }
         } finally {
             setSaving(false);
@@ -603,8 +691,8 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                     <div className="modal-header bg-light border-bottom flex-column align-items-start py-3">
                         <div className="d-flex justify-content-between align-items-center w-100">
                             <h5 className="modal-title fw-bold text-dark mb-0">
-                                <i className="bi bi-pencil-square text-primary me-2"></i>
-                                Manual Edit Slot
+                                <i className={`bi ${isNewMode ? 'bi-plus-circle-fill text-success' : 'bi-pencil-square text-primary'} me-2`}></i>
+                                {isNewMode ? (editMeta?.isGap ? 'Fill Gap Slot' : 'Add Timetable Slot') : 'Manual Edit Slot'}
                             </h5>
                             <button type="button" className="btn-close" onClick={onHide}></button>
                         </div>
@@ -635,10 +723,43 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                     <div className="col-12">
                                         <div className="alert alert-info py-2 mb-0" style={{ fontSize: '13px' }}>
                                             <i className="bi bi-info-circle me-2"></i>
-                                            Editing a merged group ({entries.length} sections). All sections in this group will be updated together.
+                                            {isNewMode ? 'Adding to' : 'Editing'} a merged group ({entries.length} sections). All sections in this group will be updated together.
                                         </div>
                                     </div>
                                 )}
+
+                                {/* QUICK FILL SPECIAL / GAP OPTIONS */}
+                                <div className="col-12">
+                                    <div className="p-2 px-3 rounded border bg-light d-flex align-items-center justify-content-between flex-wrap gap-2">
+                                        <span className="small fw-semibold text-secondary">
+                                            <i className="bi bi-lightning-charge-fill text-warning me-1"></i>
+                                            Quick Fill / Special Period:
+                                        </span>
+                                        <div className="d-flex flex-wrap gap-1">
+                                            {[
+                                                { code: 'SL', label: 'Self Learning', cls: 'btn-outline-info' },
+                                                { code: 'REMEDIAL', label: 'Remedial Class', cls: 'btn-outline-warning' },
+                                                { code: 'ENGAGE', label: 'Engage Class', cls: 'btn-outline-primary' },
+                                                { code: 'LIB', label: 'Library', cls: 'btn-outline-success' }
+                                            ].map(sp => {
+                                                const found = flatSubjectOptions.find(o => String(o.code || '').toUpperCase().trim() === sp.code);
+                                                const isActive = found && Number(formData.subject_id) === Number(found.value);
+                                                return (
+                                                    <button
+                                                        key={sp.code}
+                                                        type="button"
+                                                        className={`btn btn-sm py-0 px-2 rounded-pill ${isActive ? 'btn-primary text-white' : sp.cls}`}
+                                                        style={{ fontSize: '0.75rem' }}
+                                                        onClick={() => applyQuickSpecialClass(sp.code)}
+                                                        title={`Set this slot to ${sp.label}`}
+                                                    >
+                                                        + {sp.label}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                </div>
 
                                 {/* SUBJECT SELECTOR */}
                                 <div className="col-12">
@@ -846,7 +967,8 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                     </div>
                                 </div>
 
-                                {/* MOVE TO ANOTHER FREE SLOT */}
+                                {/* MOVE TO ANOTHER FREE SLOT (Edit mode only) */}
+                                {!isNewMode && (
                                 <div className="col-12 mt-3 border-top pt-3">
                                     <div className="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
                                         <label className="form-label fw-semibold text-primary mb-0" style={{ cursor: 'pointer' }} onClick={() => setShowMoveSection(!showMoveSection)}>
@@ -960,15 +1082,25 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                         </div>
                                     )}
                                 </div>
+                                )}
                             </div>
                         )}
                     </div>
-                    <div className="modal-footer border-top bg-light">
-                        <button type="button" className="btn btn-light border" onClick={onHide} disabled={saving}>Cancel</button>
-                        <button type="button" className="btn btn-primary px-4" onClick={handleSubmit} disabled={saving || loading}>
-                            {saving ? <span className="spinner-border spinner-border-sm me-2"></span> : <i className="bi bi-check2-circle me-2"></i>}
-                            Save Changes
-                        </button>
+                    <div className="modal-footer border-top bg-light d-flex justify-content-between">
+                        <div>
+                            {!isNewMode && (
+                                <button type="button" className="btn btn-outline-danger btn-sm" onClick={handleDeleteSlot} disabled={saving || loading}>
+                                    <i className="bi bi-trash me-1"></i>Remove Slot
+                                </button>
+                            )}
+                        </div>
+                        <div className="d-flex gap-2">
+                            <button type="button" className="btn btn-light border" onClick={onHide} disabled={saving}>Cancel</button>
+                            <button type="button" className="btn btn-primary px-4" onClick={handleSubmit} disabled={saving || loading}>
+                                {saving ? <span className="spinner-border spinner-border-sm me-2"></span> : <i className="bi bi-check2-circle me-2"></i>}
+                                {isNewMode ? 'Assign Slot' : 'Save Changes'}
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>

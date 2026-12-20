@@ -719,36 +719,61 @@ export const getTimetableSchema = async (req, res, next) => {
 };
 
 // @route   POST /api/timetable
-// Manual create a specific slot
+// Manual create a specific slot (supports single section_id or merged section_ids array)
 export const createTimetableSlot = async (req, res, next) => {
     try {
-        const { session_id, section_id, subject_id, teacher_id, room_id, day_id, time_slot_id } = req.body;
+        const { session_id, section_id, section_ids, subject_id, teacher_id, room_id, day_id, time_slot_id, force, is_hidden } = req.body;
 
-        const proposal = { session_id, section_id, subject_id, teacher_id, room_id, day_id, time_slot_id };
+        const targetSections = Array.isArray(section_ids) && section_ids.length > 0
+            ? [...new Set(section_ids.map(Number).filter(Boolean))]
+            : (section_id ? [Number(section_id)] : []);
+
+        if (targetSections.length === 0) {
+            return res.status(400).json({ success: false, message: 'Section is required.' });
+        }
 
         // Scope check
         if (req.departmentId) {
-            const [deptCheck] = await db.query('SELECT c.department_id FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.id = ?', [section_id]);
-            if (deptCheck.length > 0 && deptCheck[0].department_id !== req.departmentId) {
+            const [deptCheck] = await db.query('SELECT c.department_id FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.id IN (?)', [targetSections]);
+            if (deptCheck.some(row => row.department_id !== req.departmentId)) {
                 return res.status(403).json({ success: false, message: 'Forbidden' });
             }
         }
 
-        // Validate move
-        const validation = await TimetableEngine.validateMove(session_id, proposal, null);
-        if (!validation.valid) {
-            return res.status(409).json({ success: false, message: validation.reason });
+        const isShared = targetSections.length > 1;
+        if (!force) {
+            for (const secId of targetSections) {
+                const proposal = {
+                    session_id: Number(session_id),
+                    section_id: secId,
+                    subject_id: Number(subject_id),
+                    teacher_id: Number(teacher_id),
+                    room_id: room_id ? Number(room_id) : null,
+                    day_id: Number(day_id),
+                    time_slot_id: Number(time_slot_id),
+                    isShared
+                };
+                const validation = await TimetableEngine.validateMove(session_id, proposal, null);
+                if (!validation.valid) {
+                    return res.status(409).json({ success: false, message: validation.reason, isConflict: true });
+                }
+            }
         }
 
-        const [result] = await db.query(`
-            INSERT INTO timetable (session_id, section_id, subject_id, teacher_id, room_id, day_id, time_slot_id, created_by)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `, [session_id, section_id, subject_id, teacher_id, room_id, day_id, time_slot_id, req.user.id]);
+        const hiddenVal = is_hidden ? 1 : 0;
+        const insertedIds = [];
+        for (const secId of targetSections) {
+            const [result] = await db.query(`
+                INSERT INTO timetable (session_id, section_id, subject_id, teacher_id, room_id, day_id, time_slot_id, is_hidden, created_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `, [session_id, secId, subject_id, teacher_id, room_id || null, day_id, time_slot_id, hiddenVal, req.user.id]);
+            insertedIds.push(result.insertId);
+        }
 
         await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id, new_value) VALUES (?, ?, ?, ?, ?)`,
-            [req.user.id, 'manual_assign', 'timetable', result.insertId, JSON.stringify(proposal)]);
+            [req.user.id, 'manual_assign', 'timetable', insertedIds[0], JSON.stringify({ session_id, section_ids: targetSections, subject_id, teacher_id, room_id, day_id, time_slot_id })]);
 
-        res.json({ success: true, message: 'Slot assigned successfully.' });
+        res.json({ success: true, message: 'Slot assigned successfully.', id: insertedIds[0] });
     } catch (error) {
         next(error);
     }
@@ -1719,7 +1744,8 @@ const formattedRows = mergedOutput.map((r, idx) => {
     const isRem = subShort === 'REMEDIAL' || subNameLower.includes('remedial');
     const isSL = subShort === 'SL' || subNameLower.includes('self learning');
     const isLib = subShort === 'LIB' || subNameLower === 'library period' || subNameLower === 'library';
-    const isLab = !isRem && !isSL && !isLib && (
+    const isEngage = subShort === 'ENGAGE' || subNameLower.includes('engage class');
+    const isLab = !isRem && !isSL && !isLib && !isEngage && (
         r.allocation_type === 'lab' ||
         r.subject_type === 'lab' ||
         Boolean(r.lab_group_id)
@@ -1728,7 +1754,7 @@ const formattedRows = mergedOutput.map((r, idx) => {
     const t = Math.round(Number(r.t_credit || 0));
     const p = Math.round(Number(r.p_credit || 0));
     const ltpType = isLab ? 'Practical' : (t > 0 && l === 0 ? 'Tutorial' : 'Lecture');
-    const classType = isRem ? 'Remedial' : isSL ? 'Self Learning' : isLib ? 'Library' : 'Regular';
+    const classType = isRem ? 'Remedial' : isSL ? 'Self Learning' : isLib ? 'Library' : isEngage ? 'Engage Class' : 'Regular';
     const termLabel = r.term_type === 'yearly' ? 'Year' : 'Semester';
     const durationStr = r.semester ? `${ r.semester } -${ termLabel } ` : termLabel;
     const classroom = r.room_number

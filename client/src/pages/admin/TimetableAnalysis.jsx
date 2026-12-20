@@ -79,17 +79,25 @@ const TimetableAnalysis = () => {
     }, []);
 
     useEffect(() => {
-        const fetchTimetable = async () => {
+        const fetchTimetableAndSchema = async () => {
             if (!selectedSession) return;
             setLoading(true);
             try {
                 let url = `/timetable?session_id=${selectedSession}`;
+                let schemaUrl = '/timetable/schema';
                 if (selectedDepartment) {
                     url += `&department_id=${selectedDepartment}`;
+                    schemaUrl += `?department_id=${selectedDepartment}`;
                 }
-                const res = await api.get(url);
+                const [res, schemaRes] = await Promise.all([
+                    api.get(url),
+                    api.get(schemaUrl)
+                ]);
                 if (res.data.success) {
                     setTimetable(res.data.data);
+                }
+                if (schemaRes.data.success && schemaRes.data.data) {
+                    setSchema(schemaRes.data.data);
                 }
             } catch (error) {
                 console.error("Failed to fetch timetable", error);
@@ -97,15 +105,18 @@ const TimetableAnalysis = () => {
                 setLoading(false);
             }
         };
-        fetchTimetable();
+        fetchTimetableAndSchema();
     }, [selectedSession, selectedDepartment]);
 
     // Data Processing for Occupancy Matrix
     const roomOccupancyMap = useMemo(() => {
         const map = new Map();
         rooms.forEach(room => {
-            if (selectedDepartment && room.department_id?.toString() !== selectedDepartment.toString()) {
-                return;
+            if (selectedDepartment) {
+                const deptStr = selectedDepartment.toString();
+                const primaryMatch = room.department_id?.toString() === deptStr;
+                const multiMatch = Array.isArray(room.department_ids) && room.department_ids.map(String).includes(deptStr);
+                if (!primaryMatch && !multiMatch) return;
             }
             map.set(room.id, {
                 room: room,
@@ -714,7 +725,7 @@ const TimetableAnalysis = () => {
 
                                                                     let title = 'Free';
                                                                     if (isOccupied) {
-                                                                        title = entries.map(e => `${e.subject_code} - ${e.section_name}`).join('\n');
+                                                                        title = entries.map(e => `${e.subject_name || e.subject_code} (${e.subject_code}) - ${e.program_name || ''} ${e.section_name || ''}`.trim()).join('\n');
                                                                     }
 
                                                                     return (

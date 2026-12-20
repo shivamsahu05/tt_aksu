@@ -236,6 +236,15 @@ class TimetableEngine {
                 selfLearningSubjectId = selfLearningCheck[0].id;
             }
 
+            // Ensure "Engage Class" subject exists (for manual gap fill / substitution)
+            const [engageCheck] = await connection.query(`SELECT id FROM subjects WHERE short_code = 'ENGAGE'`);
+            if (engageCheck.length === 0) {
+                await connection.query(`
+                    INSERT INTO subjects (department_id, full_name, short_code, subject_type, total_credits, l_credit, t_credit, p_credit, is_active, is_elective)
+                    VALUES (?, 'Engage Class', 'ENGAGE', 'theory', 0, 0, 0, 0, 1, 0)
+                `, [deptId]);
+            }
+
             const context = await this.loadContext(sessionId, options);
             context.remedialSubjectId = remedialSubjectId;
             context.dummyTeacherId = dummyTeacherId;
@@ -535,8 +544,18 @@ class TimetableEngine {
             if (sec.length > 0) options.targetId = sec[0].class_id;
         }
         const context = await this.loadContext(sessionId, options);
+        const [dummyCheck] = await this.db.query(`SELECT id FROM teachers WHERE full_name = 'Class Teacher' LIMIT 1`);
+        if (dummyCheck.length > 0) {
+            context.dummyTeacherId = dummyCheck[0].id;
+        }
+        const subj = context.subjects.get(Number(proposal.subject_id));
+        const subjCode = String(subj?.short_code || '').toUpperCase().trim();
+        const enrichedProposal = {
+            ...proposal,
+            isSpecial: ['REMEDIAL', 'REM', 'LIB', 'SL', 'ENGAGE', 'MENTORING'].includes(subjCode)
+        };
         const conflictEngine = new ConflictEngine(context);
-        return conflictEngine.validateAssignment(proposal, ignoreTimetableId);
+        return conflictEngine.validateAssignment(enrichedProposal, ignoreTimetableId);
     }
 }
 
