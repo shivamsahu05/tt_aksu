@@ -2,7 +2,7 @@ import express from 'express';
 import { 
     getSettings, updateSettings, cleanupDuplicates, analyzeDuplicates, testSmtp, 
     getResetSessionPreview, resetSessionAssignments, triggerDailyNotifications,
-    getSmsAnalytics, getSmsLogs, retrySmsLog, triggerPreClassAlerts
+    getSmsAnalytics, getSmsLogs, retrySmsLog, triggerPreClassAlerts, regenerateNs2ApiKey
 } from '../controllers/settingsController.js';
 import { protect, requireRole, departmentScope } from '../middlewares/authMiddleware.js';
 
@@ -13,6 +13,7 @@ router.use(departmentScope);
 
 router.get('/', getSettings); // Everyone can view
 router.put('/', requireRole('SUPER_ADMIN'), updateSettings); // Only admin can update
+router.post('/regenerate-ns2-key', requireRole('SUPER_ADMIN'), regenerateNs2ApiKey);
 router.post('/test-smtp', requireRole('SUPER_ADMIN'), testSmtp);
 router.get('/reset-session-preview', requireRole('SUPER_ADMIN'), getResetSessionPreview);
 router.post('/reset-session-assignments', requireRole('SUPER_ADMIN'), resetSessionAssignments);

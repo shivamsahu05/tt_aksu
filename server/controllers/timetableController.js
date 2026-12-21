@@ -1588,7 +1588,7 @@ export const exportAllTimetableData = async (req, res, next) => {
                 t.day_id, t.time_slot_id, t.lab_group_id, t.is_online, t.status as entry_status, t.is_hidden,
                 d.id as department_id, d.name as faculty_name, d.short_code as dept_code,
                 c.id as class_id, c.program_name, c.semester, c.term_type, c.is_active as class_is_active,
-                sec.section_name, sec.student_strength, sec.merge_group_id,
+                sec.section_name, sec.student_strength, sec.batch_code, sec.batch_name, sec.merge_group_id,
                 sub.subject_code as official_subject_code, sub.short_code as subject_short_code, sub.full_name as subject_name,
                 sub.subject_type, sub.l_credit, sub.t_credit, sub.p_credit, sub.is_nptel,
                 teach.employee_code, teach.full_name as teacher_name, teach.short_name as teacher_short_name,
@@ -1666,6 +1666,9 @@ export const exportAllTimetableData = async (req, res, next) => {
         };
 
         const getBatchLabel = (r) => {
+            if (r.batch_name && String(r.batch_name).trim()) {
+                return String(r.batch_name).trim();
+            }
             const sem = r.semester ? `${ r.semester } ` : '';
             const siblings = secsByClass.get(r.class_id) || [];
             const secSuffix = siblings.length > 1

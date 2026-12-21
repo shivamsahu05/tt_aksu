@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -54,6 +55,7 @@ import libraryAllotmentRoutes from './routes/libraryAllotmentRoutes.js';
 import messageRoutes from './routes/messageRoutes.js';
 import holidayRoutes from './routes/holidayRoutes.js';
 import hodDeanOfficeRoutes from './routes/hodDeanOfficeRoutes.js';
+import ns2Routes from './routes/ns2Routes.js';
 import { errorHandler, notFound } from './middlewares/errorHandler.js';
 import { fileURLToPath } from 'url';
 import db from './config/db.js';
@@ -117,6 +119,7 @@ app.use('/api/library-allotments', libraryAllotmentRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/holidays', holidayRoutes);
 app.use('/api/hod-dean-offices', hodDeanOfficeRoutes);
+app.use('/api/ns2', ns2Routes);
 
 // Health Check Endpoints (prevent hosting container restart loops & 503 errors)
 app.get(['/health', '/api/health', '/ping'], (req, res) => {
@@ -751,6 +754,44 @@ const autoPatchDb = async () => {
         }
     } catch (e) {
         console.error('Error seeding special subjects:', e.message);
+    }
+
+    // Patch 4j: Super Admin ERP Batch columns on sections table
+    try {
+        const [secCols] = await db.query("SHOW COLUMNS FROM sections");
+        const existingFields = new Set(secCols.map(col => col.Field));
+        const batchCols = [
+            { name: 'batch_code', sql: 'ADD COLUMN batch_code VARCHAR(100) NULL DEFAULT NULL AFTER mode' },
+            { name: 'batch_name', sql: 'ADD COLUMN batch_name VARCHAR(150) NULL DEFAULT NULL AFTER batch_code' },
+            { name: 'batch_session', sql: 'ADD COLUMN batch_session VARCHAR(50) NULL DEFAULT NULL AFTER batch_name' },
+            { name: 'batch_start_date', sql: 'ADD COLUMN batch_start_date DATE NULL DEFAULT NULL AFTER batch_session' },
+            { name: 'batch_end_date', sql: 'ADD COLUMN batch_end_date DATE NULL DEFAULT NULL AFTER batch_start_date' },
+            { name: 'batch_capacity', sql: 'ADD COLUMN batch_capacity INT UNSIGNED NULL DEFAULT NULL AFTER batch_end_date' },
+            { name: 'group_code', sql: 'ADD COLUMN group_code VARCHAR(100) NULL DEFAULT NULL AFTER batch_capacity' },
+            { name: 'add_date', sql: 'ADD COLUMN add_date DATE NULL DEFAULT NULL AFTER group_code' },
+            { name: 'course_name', sql: 'ADD COLUMN course_name VARCHAR(100) NULL DEFAULT NULL AFTER add_date' },
+            { name: 'branch_name', sql: 'ADD COLUMN branch_name VARCHAR(150) NULL DEFAULT NULL AFTER course_name' }
+        ];
+        for (const col of batchCols) {
+            if (!existingFields.has(col.name)) {
+                await db.query(`ALTER TABLE sections ${col.sql}`);
+                console.log(`Added ${col.name} column to sections table.`);
+            }
+        }
+    } catch (e) {
+        console.error('Error patching sections ERP batch columns:', e.message);
+    }
+
+    // Patch 4k: Seed default NS2 Portal Integration API Key in settings table if missing
+    try {
+        const [ns2Row] = await db.query("SELECT id FROM settings WHERE setting_key = 'ns2_api_key' LIMIT 1");
+        if (ns2Row.length === 0) {
+            const generatedKey = `aksu_ns2_${crypto.randomBytes(20).toString('hex')}`;
+            await db.query("INSERT INTO settings (setting_key, setting_value) VALUES ('ns2_api_key', ?)", [generatedKey]);
+            console.log('Seeded default ns2_api_key in settings table.');
+        }
+    } catch (e) {
+        console.error('Error seeding ns2_api_key:', e.message);
     }
 
     // Patch 5: SMS & WhatsApp Logs table for automated pre-class alerts & OTP delivery logs

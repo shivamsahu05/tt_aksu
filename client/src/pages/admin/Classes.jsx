@@ -9,6 +9,7 @@ import ActionButtons from '../../components/common/ActionButtons';
 import MergeSectionsModal from '../../components/admin/MergeSectionsModal';
 import { useForm, useFieldArray } from 'react-hook-form';
 import Swal from 'sweetalert2';
+import * as XLSX from 'xlsx';
 import { useAuth } from '../../context/AuthContext';
 import { exportToExcel } from '../../utils/exportToExcel';
 
@@ -45,6 +46,30 @@ const Classes = () => {
     const [uploadMode, setUploadMode] = useState('mixed');
     const [bulkErrors, setBulkErrors] = useState(null);
     const [bulkSummary, setBulkSummary] = useState(null);
+
+    // Super Admin Batch Code / Batch Name Bulk Upload & ERP Table View state
+    const [viewMode, setViewMode] = useState('classes'); // 'classes' | 'erp_batches'
+    const [erpBatches, setErpBatches] = useState([]);
+    const [erpLoading, setErpLoading] = useState(false);
+    const [erpPage, setErpPage] = useState(1);
+    const [viewErpRow, setViewErpRow] = useState(null);
+    const [showBatchBulkModal, setShowBatchBulkModal] = useState(false);
+    const [batchBulkFile, setBatchBulkFile] = useState(null);
+    const [batchSessionId, setBatchSessionId] = useState('');
+    const [batchDeptId, setBatchDeptId] = useState('');
+    const [isBatchDownloading, setIsBatchDownloading] = useState(false);
+    const [isBatchUploading, setIsBatchUploading] = useState(false);
+    const [batchBulkErrors, setBatchBulkErrors] = useState(null);
+    const [batchBulkSummary, setBatchBulkSummary] = useState(null);
+
+    const formatDisplayDate = (ymd) => {
+        if (!ymd) return '';
+        const parts = String(ymd).slice(0, 10).split('-');
+        if (parts.length !== 3) return String(ymd);
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const mIdx = parseInt(parts[1], 10) - 1;
+        return `${parts[2]}-${months[mIdx] || parts[1]}-${parts[0]}`;
+    };
 
     const [availableElectives, setAvailableElectives] = useState([]);
     const [selectedElectives, setSelectedElectives] = useState([]);
@@ -105,13 +130,35 @@ const Classes = () => {
         }
     };
 
+    const fetchErpBatches = async () => {
+        if (isDeptAdmin) return;
+        try {
+            setErpLoading(true);
+            const params = { sort: 'department', include_inactive: '1' };
+            if (deptFilter) params.department_id = deptFilter;
+            if (sessionFilter) params.session_id = sessionFilter;
+            if (termTypeFilter) params.term_type = termTypeFilter;
+            const res = await api.get('/classes/all-sections', { params });
+            if (res.data.success) {
+                setErpBatches(res.data.data || []);
+            }
+        } catch {
+            toast.error('Failed to fetch ERP batch details');
+        } finally {
+            setErpLoading(false);
+        }
+    };
+
     useEffect(() => {
         fetchDropdowns();
     }, []);
 
     useEffect(() => {
         fetchClasses();
-    }, [page, searchTerm, deptFilter, sessionFilter, termTypeFilter]);
+        if (!isDeptAdmin && viewMode === 'erp_batches') {
+            fetchErpBatches();
+        }
+    }, [page, searchTerm, deptFilter, sessionFilter, termTypeFilter, viewMode]);
 
     const watchDept = watch('department_id');
     const watchProgram = watch('program_name');
@@ -153,7 +200,12 @@ const Classes = () => {
             term_type: 'semester',
             semester: '',
             is_active: true,
-            sections: [{ section_name: 'A', student_strength: 0, home_room_id: '', mode: 'Offline' }]
+            sections: [{
+                section_name: 'A', student_strength: 0, home_room_id: '', mode: 'Offline',
+                batch_code: '', batch_name: '', batch_session: '', batch_start_date: '',
+                batch_end_date: '', batch_capacity: '', group_code: '', add_date: '',
+                course_name: '', branch_name: ''
+            }]
         });
         setShowModal(true);
     };
@@ -179,9 +231,24 @@ const Classes = () => {
                             section_name: s.section_name,
                             student_strength: s.student_strength,
                             home_room_id: s.home_room_id || '',
-                            mode: s.mode || 'Offline'
+                            mode: s.mode || 'Offline',
+                            batch_code: s.batch_code || '',
+                            batch_name: s.batch_name || '',
+                            batch_session: s.batch_session || '',
+                            batch_start_date: s.batch_start_date || '',
+                            batch_end_date: s.batch_end_date || '',
+                            batch_capacity: s.batch_capacity ?? '',
+                            group_code: s.group_code || '',
+                            add_date: s.add_date || '',
+                            course_name: s.course_name || '',
+                            branch_name: s.branch_name || ''
                         }))
-                        : [{ section_name: 'A', student_strength: 0, home_room_id: '', mode: 'Offline' }]
+                        : [{
+                            section_name: 'A', student_strength: 0, home_room_id: '', mode: 'Offline',
+                            batch_code: '', batch_name: '', batch_session: '', batch_start_date: '',
+                            batch_end_date: '', batch_capacity: '', group_code: '', add_date: '',
+                            course_name: '', branch_name: ''
+                        }]
                 });
                 setShowModal(true);
             }
@@ -203,7 +270,19 @@ const Classes = () => {
                     ...s,
                     student_strength: s.student_strength ? parseInt(s.student_strength) : 0,
                     home_room_id: s.home_room_id ? parseInt(s.home_room_id) : null,
-                    mode: s.mode || 'Offline'
+                    mode: s.mode || 'Offline',
+                    ...(!isDeptAdmin ? {
+                        batch_code: s.batch_code ? s.batch_code.trim() : null,
+                        batch_name: s.batch_name ? s.batch_name.trim() : null,
+                        batch_session: s.batch_session ? s.batch_session.trim() : null,
+                        batch_start_date: s.batch_start_date || null,
+                        batch_end_date: s.batch_end_date || null,
+                        batch_capacity: s.batch_capacity !== '' && s.batch_capacity !== null && s.batch_capacity !== undefined ? parseInt(s.batch_capacity, 10) : null,
+                        group_code: s.group_code ? s.group_code.trim() : null,
+                        add_date: s.add_date || null,
+                        course_name: s.course_name ? s.course_name.trim() : null,
+                        branch_name: s.branch_name ? s.branch_name.trim() : null,
+                    } : {})
                 })),
                 elective_subject_ids: selectedElectives,
                 is_active: data.is_active ? 1 : 0
@@ -423,9 +502,164 @@ const Classes = () => {
         { label: 'Department' },
         { label: 'Semester / Year' },
         { label: 'Sections' },
+        ...(!isDeptAdmin ? [{ label: 'Batch Code / Name' }] : []),
         { label: 'Academic Session' },
         { label: 'Actions', className: 'text-end pe-4' }
     ];
+
+    const openBatchBulkModal = () => {
+        const activeSess = sessions.find(s => s.is_active);
+        const defaultSess = (sessionFilter && sessionFilter !== 'yearly')
+            ? sessionFilter
+            : (activeSess ? activeSess.id.toString() : '');
+        setBatchSessionId(defaultSess);
+        setBatchDeptId(deptFilter || '');
+        setBatchBulkFile(null);
+        setBatchBulkErrors(null);
+        setBatchBulkSummary(null);
+        setShowBatchBulkModal(true);
+    };
+
+    const handleDownloadSampleBatchTemplate = () => {
+        const rows = [
+            ['Department Shortname', 'Session', 'Batch Start Date', 'Batch End Date', 'Batch Code', 'Batch Capacity', 'Group Code', 'Add Date', 'Course Name', 'Branch Name', 'Semester', 'Batch Name'],
+            ['CSE', 'B26', '14-Dec-2026', '31-May-2027', 'BB2600556', 80, 'OG12001', '14-Dec-2026', 'B.Tech.', 'CSE', 6, '6B.Tech.(CSE)-1'],
+            ['CSE', 'B26', '14-Dec-2026', '31-May-2027', 'BB2600557', 80, 'OG12001', '14-Dec-2026', 'B.Tech.', 'CSE', 6, '6B.Tech.(CSE)-2'],
+            ['CSE', 'B26', '14-Dec-2026', '31-May-2027', 'BB2600561', 80, 'OG12001', '14-Dec-2026', 'B.Tech.', 'CSE', 4, '4B.Tech.(CSE)-1'],
+            ['CSE', 'B26', '14-Dec-2026', '31-May-2027', 'BB2600563', 80, 'OG12001', '14-Dec-2026', 'B.Tech.', 'CSE(AI&DS)', 4, '4B.Tech.(CSE(AI&DS))-1'],
+            ['CSE', 'B26', '14-Dec-2026', '31-May-2027', 'BB2600564', 80, 'OG12001', '14-Dec-2026', 'B.Tech.', 'CSE(AI&DS)', 4, '4B.Tech.(CSE(AI&DS))-2'],
+            ['CSE', 'B26', '14-Dec-2026', '31-May-2027', 'BB2600565', 50, 'OG12001', '14-Dec-2026', 'B.Tech.', 'CSE(CCS)', 4, '4B.Tech.(CSE(CCS))-1'],
+            ['CSE', 'B26', '14-Dec-2026', '31-May-2027', 'BB2600566', 100, 'OG12001', '14-Dec-2026', 'B.Tech.', 'CSE(AI&ML)', 4, '4B.Tech.(CSE(AI&ML))-1'],
+            ['CSE', 'B26', '14-Dec-2026', '31-May-2027', 'BB2600567', 100, 'OG12001', '14-Dec-2026', 'B.Tech.', 'CSE(AI&ML)', 4, '4B.Tech.(CSE(AI&ML))-2'],
+        ];
+        const ws = XLSX.utils.aoa_to_sheet(rows);
+        ws['!cols'] = [
+            { wch: 20 }, { wch: 10 }, { wch: 16 }, { wch: 16 },
+            { wch: 14 }, { wch: 15 }, { wch: 12 }, { wch: 14 },
+            { wch: 14 }, { wch: 16 }, { wch: 10 }, { wch: 26 },
+        ];
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Sample_ERP_Batch_Template');
+        XLSX.writeFile(wb, 'Class_Batch_Sample_Template.xlsx');
+        toast.success('Sample ERP Batch template downloaded.');
+    };
+
+    const handleDownloadSessionClassesBatchTemplate = async () => {
+        if (!batchSessionId) {
+            toast.warning('Please select a Target Academic Session first.');
+            return;
+        }
+        try {
+            setIsBatchDownloading(true);
+            const params = { session_id: batchSessionId, sort: 'department', include_inactive: '1' };
+            if (batchDeptId) params.department_id = batchDeptId;
+            const res = await api.get('/classes/all-sections', { params });
+            if (!res.data.success) {
+                toast.error('Failed to fetch classes for the selected session.');
+                return;
+            }
+            const list = [...(res.data.data || [])];
+            if (list.length === 0) {
+                toast.warning('No classes found for the selected session / department.');
+                return;
+            }
+
+            // Strictly group department-wise first (complete one department before starting next)
+            list.sort((a, b) => {
+                const deptA = (a.department_short_code || a.department_name || '').toLowerCase();
+                const deptB = (b.department_short_code || b.department_name || '').toLowerCase();
+                if (deptA !== deptB) return deptA.localeCompare(deptB);
+
+                const semA = a.semester ?? 99;
+                const semB = b.semester ?? 99;
+                if (semA !== semB) return semA - semB;
+
+                const progCmp = (a.program_name || '').localeCompare(b.program_name || '');
+                if (progCmp !== 0) return progCmp;
+
+                return (a.section_name || '').localeCompare(b.section_name || '');
+            });
+
+            const header = [
+                'Department Shortname', 'Class Name', 'Session', 'Batch Start Date', 'Batch End Date',
+                'Batch Code', 'Batch Capacity', 'Group Code', 'Add Date', 'Course Name', 'Branch Name',
+                'Semester', 'Batch Name', 'Section', 'Class (Active/Inactive)'
+            ];
+            const sheetRows = list.map(sec => [
+                sec.department_short_code || sec.department_name || '',
+                sec.program_name || '',
+                sec.batch_session || '',
+                formatDisplayDate(sec.batch_start_date),
+                formatDisplayDate(sec.batch_end_date),
+                sec.batch_code || '',
+                sec.batch_capacity ?? '',
+                sec.group_code || '',
+                formatDisplayDate(sec.add_date),
+                sec.course_name || '',
+                sec.branch_name || '',
+                sec.semester ? (sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester) : '',
+                sec.batch_name || '',
+                sec.section_name || 'A',
+                Number(sec.class_is_active) === 0 ? 'Inactive' : 'Active',
+            ]);
+
+            const ws = XLSX.utils.aoa_to_sheet([header, ...sheetRows]);
+            ws['!cols'] = [
+                { wch: 20 }, { wch: 24 }, { wch: 10 }, { wch: 16 }, { wch: 16 },
+                { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 14 }, { wch: 14 },
+                { wch: 18 }, { wch: 10 }, { wch: 26 }, { wch: 10 }, { wch: 22 },
+            ];
+            const sessObj = sessions.find(s => String(s.id) === String(batchSessionId));
+            const deptObj = batchDeptId ? departments.find(d => String(d.id) === String(batchDeptId)) : null;
+            const sessSlug = (sessObj?.name || 'Session').replace(/[^a-zA-Z0-9_-]+/g, '_');
+            const deptSlug = deptObj ? `_${deptObj.short_code}` : '_AllDepts';
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Classes_Batch_Template');
+            XLSX.writeFile(wb, `Batch_Template_${sessSlug}${deptSlug}.xlsx`);
+            toast.success(`Exported ${sheetRows.length} class/section rows (department-wise).`);
+        } catch (err) {
+            toast.error('Failed to export classes template.');
+        } finally {
+            setIsBatchDownloading(false);
+        }
+    };
+
+    const handleBatchBulkUpload = async (e) => {
+        e.preventDefault();
+        if (!batchBulkFile) {
+            toast.warning('Please select a CSV or Excel file');
+            return;
+        }
+        const formData = new FormData();
+        formData.append('file', batchBulkFile);
+        if (batchSessionId) {
+            formData.append('session_id', batchSessionId);
+        }
+
+        try {
+            setIsBatchUploading(true);
+            setBatchBulkErrors(null);
+            setBatchBulkSummary(null);
+            const res = await api.post('/classes/bulk-batch-upload', formData, {
+                headers: { 'Content-Type': 'multipart/form-data' }
+            });
+            if (res.data.success) {
+                setBatchBulkSummary(res.data.summary);
+                if (res.data.errors && res.data.errors.length > 0) {
+                    setBatchBulkErrors(res.data.errors);
+                    toast.warning('Batch upload completed with some warnings/errors.');
+                } else {
+                    toast.success(res.data.message);
+                }
+                fetchClasses();
+                if (viewMode === 'erp_batches') fetchErpBatches();
+            }
+        } catch (error) {
+            setBatchBulkErrors([error.response?.data?.message || 'Server error during batch upload']);
+        } finally {
+            setIsBatchUploading(false);
+        }
+    };
 
     const handleExport = async (isTemplate) => {
         try {
@@ -458,12 +692,27 @@ const Classes = () => {
                     let secNames = [];
                     let secStrengths = [];
                     let secModes = [];
+                    let batchCodes = [];
+                    let batchNames = [];
+                    let batchSessions = [];
+                    let groupCodes = [];
+                    let batchCapacities = [];
                     if (cls.section_details) {
                         cls.section_details.split(',').forEach(s => {
                             const parts = s.trim().split(':'); // Name:Strength:Mode
                             if (parts.length >= 1) secNames.push(parts[0]);
                             if (parts.length >= 2) secStrengths.push(parts[1]);
                             if (parts.length >= 3) secModes.push(parts[2]);
+                        });
+                    }
+                    if (!isDeptAdmin && cls.batch_details) {
+                        cls.batch_details.split('|||').forEach(b => {
+                            const parts = b.split('|~|');
+                            if (parts[1]) batchCodes.push(parts[1]);
+                            if (parts[2]) batchNames.push(parts[2]);
+                            if (parts[3]) batchSessions.push(parts[3]);
+                            if (parts[6]) batchCapacities.push(parts[6]);
+                            if (parts[7]) groupCodes.push(parts[7]);
                         });
                     }
 
@@ -476,6 +725,13 @@ const Classes = () => {
                         section_names: isTemplate ? '' : secNames.join(', '),
                         student_strengths: isTemplate ? '' : secStrengths.join(', '),
                         modes: isTemplate ? (secModes.length > 0 ? secModes[0] : 'Offline') : secModes.join(', '),
+                        ...(!isDeptAdmin && !isTemplate ? {
+                            batch_sessions: batchSessions.join(', '),
+                            batch_codes: batchCodes.join(', '),
+                            batch_names: batchNames.join(', '),
+                            batch_capacities: batchCapacities.join(', '),
+                            group_codes: groupCodes.join(', '),
+                        } : {}),
                     };
                 });
 
@@ -491,6 +747,13 @@ const Classes = () => {
                         { header: 'Section Names', key: 'section_names' },
                         { header: 'Student Strengths', key: 'student_strengths' },
                         { header: 'Modes (Offline/Online)', key: 'modes' },
+                        ...(!isDeptAdmin && !isTemplate ? [
+                            { header: 'ERP Sessions', key: 'batch_sessions' },
+                            { header: 'Batch Codes', key: 'batch_codes' },
+                            { header: 'Batch Names', key: 'batch_names' },
+                            { header: 'Batch Capacities', key: 'batch_capacities' },
+                            { header: 'Group Codes', key: 'group_codes' },
+                        ] : []),
                     ],
                     data: preparedData,
                     excludeTitleAndNotes: true,
@@ -570,7 +833,26 @@ const Classes = () => {
                 </div>
             </div>
 
-            <div className="d-flex flex-wrap justify-content-start justify-content-sm-end mb-3 px-2 gap-2">
+            <div className="d-flex flex-wrap justify-content-between align-items-center mb-3 px-2 gap-2">
+                {!isDeptAdmin ? (
+                    <div className="btn-group shadow-sm rounded-pill overflow-hidden" role="group">
+                        <button
+                            type="button"
+                            onClick={() => setViewMode('classes')}
+                            className={`btn btn-sm px-3 ${viewMode === 'classes' ? 'btn-primary' : 'btn-light border'}`}
+                        >
+                            <i className="bi bi-diagram-3 me-1"></i>Classes View
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => { setViewMode('erp_batches'); setErpPage(1); }}
+                            className={`btn btn-sm px-3 ${viewMode === 'erp_batches' ? 'btn-primary' : 'btn-light border'}`}
+                        >
+                            <i className="bi bi-table me-1"></i>ERP Batch Table
+                        </button>
+                    </div>
+                ) : <div />}
+                <div className="d-flex flex-wrap justify-content-start justify-content-sm-end gap-2">
                 <button onClick={() => setShowMergeGroups(true)} className="btn btn-sm btn-info text-white rounded-pill shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap">
                     <i className="bi bi-diagram-2 me-1"></i>
                     <span className="d-none d-sm-inline">Merge Sections</span>
@@ -593,6 +875,13 @@ const Classes = () => {
                     <span className="d-none d-sm-inline">Bulk Upload Classes</span>
                     <span className="d-sm-none">Bulk Upload</span>
                 </button>
+                {!isDeptAdmin && (
+                    <button onClick={openBatchBulkModal} className="btn btn-sm btn-outline-primary rounded-pill shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap">
+                        <i className="bi bi-upc-scan me-1"></i>
+                        <span className="d-none d-sm-inline">Bulk Batch Codes</span>
+                        <span className="d-sm-none">Batch Codes</span>
+                    </button>
+                )}
                 <div className="dropdown d-inline-block flex-shrink-0" style={{ position: 'relative' }}>
                     <button 
                         className="btn btn-outline-success rounded-pill shadow-sm dropdown-toggle" 
@@ -632,6 +921,7 @@ const Classes = () => {
                     </ul>
                     )}
                 </div>
+                </div>
             </div>
 
             <div className="card border-0 shadow-sm rounded-4">
@@ -645,22 +935,22 @@ const Classes = () => {
                             className="form-control bg-light border-start-0 rounded-end-pill"
                             placeholder="Search program..."
                             value={searchTerm}
-                            onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
+                            onChange={(e) => { setSearchTerm(e.target.value); setPage(1); setErpPage(1); }}
                         />
                     </div>
                     <div className="d-flex flex-wrap gap-2 w-auto">
-                        <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={deptFilter} onChange={(e) => { setDeptFilter(e.target.value); setPage(1); }}>
+                        <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={deptFilter} onChange={(e) => { setDeptFilter(e.target.value); setPage(1); setErpPage(1); }}>
                             <option value="">All Departments</option>
                             {departments.map(dept => (
                                 <option key={dept.id} value={dept.id}>{dept.short_code}</option>
                             ))}
                         </select>
-                        <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={termTypeFilter} onChange={(e) => { setTermTypeFilter(e.target.value); setPage(1); }}>
+                        <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={termTypeFilter} onChange={(e) => { setTermTypeFilter(e.target.value); setPage(1); setErpPage(1); }}>
                             <option value="">All Systems</option>
                             <option value="semester">Semester Wise</option>
                             <option value="yearly">Yearly Wise</option>
                         </select>
-                        <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={sessionFilter} onChange={(e) => { setSessionFilter(e.target.value); setPage(1); }}>
+                        <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={sessionFilter} onChange={(e) => { setSessionFilter(e.target.value); setPage(1); setErpPage(1); }}>
                             <option value="">All Sessions</option>
                             <option value="yearly">Yearly Wise (All)</option>
                             {sessions.map(s => (
@@ -670,6 +960,90 @@ const Classes = () => {
                     </div>
                 </div>
 
+                {!isDeptAdmin && viewMode === 'erp_batches' ? (() => {
+                    const needle = searchTerm.trim().toLowerCase();
+                    const filteredRows = erpBatches.filter(r => {
+                        if (!needle) return true;
+                        return [
+                            r.program_name, r.department_short_code, r.batch_code,
+                            r.batch_name, r.batch_session, r.group_code,
+                            r.course_name, r.branch_name
+                        ].some(v => String(v || '').toLowerCase().includes(needle));
+                    });
+                    const erpPageSize = 10;
+                    const erpTotalPages = Math.max(1, Math.ceil(filteredRows.length / erpPageSize));
+                    const safeErpPage = Math.min(erpPage, erpTotalPages);
+                    const pagedRows = filteredRows.slice((safeErpPage - 1) * erpPageSize, safeErpPage * erpPageSize);
+                    const erpColumns = [
+                        { label: '#', className: 'ps-3' },
+                        { label: 'Dept' },
+                        { label: 'Session' },
+                        { label: 'Batch Name' },
+                        { label: 'Batch Code' },
+                        { label: 'Batch Capacity' },
+                        { label: 'Group Code' },
+                        { label: 'Course Name' },
+                        { label: 'Section' },
+                        { label: 'Status' },
+                        { label: 'Action', className: 'text-end pe-3' }
+                    ];
+
+                    return (
+                        <DataTable
+                            columns={erpColumns}
+                            data={pagedRows}
+                            loading={erpLoading}
+                            page={safeErpPage}
+                            totalPages={erpTotalPages}
+                            totalRows={filteredRows.length}
+                            setPage={setErpPage}
+                            emptyMessage="No batch records found."
+                            emptyIcon="bi-table"
+                            renderRow={(row, idx) => (
+                                <tr key={row.id} style={{ fontSize: '0.84rem' }} className="text-nowrap">
+                                    <td className="ps-3 text-muted">{((safeErpPage - 1) * erpPageSize) + idx + 1}</td>
+                                    <td><span className="badge bg-light text-dark border">{row.department_short_code}</span></td>
+                                    <td>{row.batch_session || <span className="text-muted">—</span>}</td>
+                                    <td className="fw-medium" title={row.program_name}>
+                                        {row.batch_name || <span className="text-muted fst-italic">Not set ({row.program_name})</span>}
+                                    </td>
+                                    <td>
+                                        {row.batch_code
+                                            ? <span className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 font-monospace">{row.batch_code}</span>
+                                            : <span className="text-muted">—</span>}
+                                    </td>
+                                    <td>{row.batch_capacity ?? <span className="text-muted">—</span>}</td>
+                                    <td className="font-monospace">{row.group_code || <span className="text-muted">—</span>}</td>
+                                    <td>{row.course_name || <span className="text-muted">—</span>}</td>
+                                    <td><span className="badge bg-light text-dark border">{row.section_name}</span></td>
+                                    <td>
+                                        {Number(row.class_is_active) === 0
+                                            ? <span className="badge bg-danger bg-opacity-10 text-danger">Inactive</span>
+                                            : <span className="badge bg-success bg-opacity-10 text-success">Active</span>}
+                                    </td>
+                                    <td className="text-end pe-3">
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-outline-info rounded-pill px-2 py-0 me-1"
+                                            onClick={() => setViewErpRow(row)}
+                                            title="View Full ERP Batch Details"
+                                        >
+                                            <i className="bi bi-eye"></i>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-outline-primary rounded-pill px-2 py-0"
+                                            onClick={() => openEditModal({ id: row.class_id })}
+                                            title="Edit Class & Batch Details"
+                                        >
+                                            <i className="bi bi-pencil"></i>
+                                        </button>
+                                    </td>
+                                </tr>
+                            )}
+                        />
+                    );
+                })() : (
                 <DataTable
                     columns={columns}
                     data={classes}
@@ -738,6 +1112,67 @@ const Classes = () => {
                                     )}
                                 </div>
                             </td>
+                            {!isDeptAdmin && (
+                                <td>
+                                    {(() => {
+                                        const entries = (cls.batch_details || '')
+                                            .split('|||')
+                                            .map(raw => {
+                                                const [secName, bCode, bName, bSession, bStart, bEnd, bCap, gCode, aDate, cName, brName] = raw.split('|~|');
+                                                return {
+                                                    secName,
+                                                    bCode: (bCode || '').trim(),
+                                                    bName: (bName || '').trim(),
+                                                    bSession: (bSession || '').trim(),
+                                                    bStart: (bStart || '').trim(),
+                                                    bEnd: (bEnd || '').trim(),
+                                                    bCap: (bCap || '').trim(),
+                                                    gCode: (gCode || '').trim(),
+                                                    aDate: (aDate || '').trim(),
+                                                    cName: (cName || '').trim(),
+                                                    brName: (brName || '').trim(),
+                                                };
+                                            })
+                                            .filter(e => e.bCode || e.bName || e.bSession || e.gCode || e.bCap || e.cName || e.brName);
+                                        if (entries.length === 0) {
+                                            return <span className="text-muted small fst-italic">Not set</span>;
+                                        }
+                                        return (
+                                            <div className="d-flex flex-column gap-1">
+                                                {entries.map((entry, idx) => (
+                                                    <div key={idx} className="d-flex flex-column gap-0 small border-start border-2 border-primary ps-2 py-0">
+                                                        <div className="d-flex align-items-center flex-wrap gap-1">
+                                                            {entry.bCode && (
+                                                                <span className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 font-monospace">
+                                                                    {entry.bCode}
+                                                                </span>
+                                                            )}
+                                                            {entry.bName && (
+                                                                <span className="text-dark fw-medium">{entry.bName}</span>
+                                                            )}
+                                                            {entry.bSession && (
+                                                                <span className="badge bg-secondary bg-opacity-10 text-secondary border">{entry.bSession}</span>
+                                                            )}
+                                                            {entry.bCap && (
+                                                                <span className="badge bg-light text-dark border">Cap: {entry.bCap}</span>
+                                                            )}
+                                                        </div>
+                                                        {(entry.gCode || entry.bStart || entry.bEnd || entry.cName || entry.brName) && (
+                                                            <div className="text-muted" style={{ fontSize: '0.72rem' }}>
+                                                                {[
+                                                                    entry.gCode ? `Grp: ${entry.gCode}` : '',
+                                                                    (entry.cName || entry.brName) ? `${entry.cName} ${entry.brName}`.trim() : '',
+                                                                    (entry.bStart || entry.bEnd) ? `${formatDisplayDate(entry.bStart) || '?'} → ${formatDisplayDate(entry.bEnd) || '?'}` : ''
+                                                                ].filter(Boolean).join(' · ')}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        );
+                                    })()}
+                                </td>
+                            )}
                             <td>
                                 <div className="small">{cls.session_name}</div>
                                 {cls.session_active === 1 && <span className="badge bg-success bg-opacity-10 text-success rounded-pill px-2 mt-1">Current</span>}
@@ -751,6 +1186,7 @@ const Classes = () => {
                         </tr>
                     )}
                 />
+                )}
             </div>
 
             <FormModal
@@ -759,6 +1195,7 @@ const Classes = () => {
                 onClose={() => setShowModal(false)}
                 onSubmit={handleSubmit(onSubmit)}
                 isSubmitting={isSubmitting}
+                size={!isDeptAdmin ? 'lg' : 'md'}
             >
                 {/* Class Details */}
                 <h6 className="fw-bold text-primary mb-3"><i className="bi bi-info-circle me-2"></i>Class Information</h6>
@@ -903,7 +1340,12 @@ const Classes = () => {
                     <button
                         type="button"
                         className="btn btn-sm btn-outline-primary rounded-pill"
-                        onClick={() => append({ section_name: '', student_strength: 0, home_room_id: '', mode: 'Offline' })}
+                        onClick={() => append({
+                            section_name: '', student_strength: 0, home_room_id: '', mode: 'Offline',
+                            batch_code: '', batch_name: '', batch_session: '', batch_start_date: '',
+                            batch_end_date: '', batch_capacity: '', group_code: '', add_date: '',
+                            course_name: '', branch_name: ''
+                        })}
                     >
                         <i className="bi bi-plus-lg me-1"></i> Add Section
                     </button>
@@ -913,62 +1355,166 @@ const Classes = () => {
                     <i className="bi bi-info-circle-fill mt-1"></i>
                     <div>
                         <strong>Section Naming Rule:</strong> If this class has only <strong>1 Section</strong>, name it <strong>A</strong> (it will be hidden in Timetable Views automatically). If there are multiple sections, name them <strong>B1, B2, B3</strong> etc.
+                        {!isDeptAdmin && (
+                            <div className="mt-1">
+                                <strong>Batch Code & Batch Name (Super Admin Only):</strong> Set semester-specific Batch Codes (e.g. <code>BB2600556</code>) and Batch Names (e.g. <code>6 B tech CSE - 1</code>) below for each section.
+                            </div>
+                        )}
                     </div>
                 </div>
 
                 {fields.map((item, index) => (
-                    <div key={item.id} className="row g-2 align-items-end mb-3 bg-light p-2 rounded-3">
-                        <div className="col-md-3">
-                            <label className="form-label fw-semibold small mb-1">Section Name <span className="text-danger">*</span></label>
-                            <input
-                                type="text"
-                                className={`form-control form-control-sm ${errors.sections?.[index]?.section_name ? 'is-invalid' : ''}`}
-                                placeholder="e.g., A, B, B1"
-                                {...register(`sections.${index}.section_name`, { required: 'Required' })}
-                            />
+                    <div key={item.id} className="bg-light p-2 rounded-3 mb-3 border border-light-subtle">
+                        <div className="row g-2 align-items-end">
+                            <div className="col-md-3">
+                                <label className="form-label fw-semibold small mb-1">Section Name <span className="text-danger">*</span></label>
+                                <input
+                                    type="text"
+                                    className={`form-control form-control-sm ${errors.sections?.[index]?.section_name ? 'is-invalid' : ''}`}
+                                    placeholder="e.g., A, B, B1"
+                                    {...register(`sections.${index}.section_name`, { required: 'Required' })}
+                                />
+                            </div>
+                            <div className="col-md-2">
+                                <label className="form-label fw-semibold small mb-1">Strength</label>
+                                <input
+                                    type="number"
+                                    className="form-control form-control-sm"
+                                    placeholder="e.g., 60"
+                                    {...register(`sections.${index}.student_strength`)}
+                                />
+                            </div>
+                            <div className="col-md-3">
+                                <label className="form-label fw-semibold small mb-1">Mode</label>
+                                <select
+                                    className="form-select form-select-sm"
+                                    {...register(`sections.${index}.mode`)}
+                                >
+                                    <option value="Offline">Offline</option>
+                                    <option value="Online">Online</option>
+                                </select>
+                            </div>
+                            <div className="col-md-3">
+                                <label className="form-label fw-semibold small mb-1">Home Room</label>
+                                <select
+                                    className="form-select form-select-sm bg-light"
+                                    disabled
+                                    {...register(`sections.${index}.home_room_id`)}
+                                >
+                                    <option value="">Not Allocated</option>
+                                    {rooms.map(room => (
+                                        <option key={room.id} value={room.id}>{room.room_number} {room.building && `(${room.building})`}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="col-md-1 text-end">
+                                <button
+                                    type="button"
+                                    className="btn btn-sm btn-light text-danger rounded-circle border mb-1"
+                                    onClick={() => remove(index)}
+                                    disabled={fields.length === 1}
+                                >
+                                    <i className="bi bi-trash"></i>
+                                </button>
+                            </div>
                         </div>
-                        <div className="col-md-2">
-                            <label className="form-label fw-semibold small mb-1">Strength</label>
-                            <input
-                                type="number"
-                                className="form-control form-control-sm"
-                                placeholder="e.g., 60"
-                                {...register(`sections.${index}.student_strength`)}
-                            />
-                        </div>
-                        <div className="col-md-3">
-                            <label className="form-label fw-semibold small mb-1">Mode</label>
-                            <select
-                                className="form-select form-select-sm"
-                                {...register(`sections.${index}.mode`)}
-                            >
-                                <option value="Offline">Offline</option>
-                                <option value="Online">Online</option>
-                            </select>
-                        </div>
-                        <div className="col-md-3">
-                            <label className="form-label fw-semibold small mb-1">Home Room</label>
-                            <select
-                                className="form-select form-select-sm bg-light"
-                                disabled
-                                {...register(`sections.${index}.home_room_id`)}
-                            >
-                                <option value="">Not Allocated</option>
-                                {rooms.map(room => (
-                                    <option key={room.id} value={room.id}>{room.room_number} {room.building && `(${room.building})`}</option>
-                                ))}
-                            </select>
-                        </div>
-                        <div className="col-md-1 text-end">
-                            <button
-                                type="button"
-                                className="btn btn-sm btn-light text-danger rounded-circle border mb-1"
-                                onClick={() => remove(index)}
-                                disabled={fields.length === 1}
-                            >
-                                <i className="bi bi-trash"></i>
-                            </button>
-                        </div>
+                        {!isDeptAdmin && (
+                            <div className="mt-2 pt-2 border-top">
+                                <div className="row g-2">
+                                    <div className="col-md-3">
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Session</label>
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm"
+                                            placeholder="e.g., B26"
+                                            {...register(`sections.${index}.batch_session`)}
+                                        />
+                                    </div>
+                                    <div className="col-md-3">
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Batch Code</label>
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm font-monospace"
+                                            placeholder="e.g., BB2600556"
+                                            {...register(`sections.${index}.batch_code`)}
+                                        />
+                                    </div>
+                                    <div className="col-md-3">
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Batch Capacity</label>
+                                        <input
+                                            type="number"
+                                            className="form-control form-control-sm"
+                                            placeholder="e.g., 80"
+                                            {...register(`sections.${index}.batch_capacity`)}
+                                        />
+                                    </div>
+                                    <div className="col-md-3">
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Group Code</label>
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm font-monospace"
+                                            placeholder="e.g., OG12001"
+                                            {...register(`sections.${index}.group_code`)}
+                                        />
+                                    </div>
+                                </div>
+                                <div className="row g-2 mt-1">
+                                    <div className="col-md-4">
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Course Name</label>
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm"
+                                            placeholder="e.g., B.Tech."
+                                            {...register(`sections.${index}.course_name`)}
+                                        />
+                                    </div>
+                                    <div className="col-md-4">
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Branch Name</label>
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm"
+                                            placeholder="e.g., CSE(AI&DS)"
+                                            {...register(`sections.${index}.branch_name`)}
+                                        />
+                                    </div>
+                                    <div className="col-md-4">
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Batch Name</label>
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm"
+                                            placeholder={`e.g., ${watchSemester || '6'}B.Tech.(CSE)${fields.length > 1 ? `-${index + 1}` : '-1'}`}
+                                            {...register(`sections.${index}.batch_name`)}
+                                        />
+                                    </div>
+                                </div>
+                                <div className="row g-2 mt-1">
+                                    <div className="col-md-4">
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Batch Start Date</label>
+                                        <input
+                                            type="date"
+                                            className="form-control form-control-sm"
+                                            {...register(`sections.${index}.batch_start_date`)}
+                                        />
+                                    </div>
+                                    <div className="col-md-4">
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Batch End Date</label>
+                                        <input
+                                            type="date"
+                                            className="form-control form-control-sm"
+                                            {...register(`sections.${index}.batch_end_date`)}
+                                        />
+                                    </div>
+                                    <div className="col-md-4">
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Add Date</label>
+                                        <input
+                                            type="date"
+                                            className="form-control form-control-sm"
+                                            {...register(`sections.${index}.add_date`)}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 ))}
             </FormModal>
@@ -1071,6 +1617,296 @@ const Classes = () => {
                     </div>
                 )}
             </FormModal>
+
+            {/* Super Admin Bulk Batch Codes & Names Modal */}
+            {!isDeptAdmin && (
+                <FormModal
+                    show={showBatchBulkModal}
+                    title="Bulk Upload Batch Codes & Names (ERP)"
+                    onClose={() => setShowBatchBulkModal(false)}
+                    onSubmit={handleBatchBulkUpload}
+                    isSubmitting={isBatchUploading}
+                    submitLabel="Upload Batch Data"
+                    size="xl"
+                >
+                    <div className="row g-3 mb-3">
+                        <div className="col-md-6">
+                            <label className="form-label fw-semibold small">Target Academic Session <span className="text-danger">*</span></label>
+                            <select
+                                className="form-select bg-light"
+                                value={batchSessionId}
+                                onChange={(e) => setBatchSessionId(e.target.value)}
+                                required
+                            >
+                                <option value="">Select Session...</option>
+                                {sessions.map(s => (
+                                    <option key={s.id} value={s.id}>{s.name} {s.is_active ? '(Active)' : ''}</option>
+                                ))}
+                            </select>
+                        </div>
+                        <div className="col-md-6">
+                            <label className="form-label fw-semibold small">Department Scope (For Export Template)</label>
+                            <select
+                                className="form-select bg-light"
+                                value={batchDeptId}
+                                onChange={(e) => setBatchDeptId(e.target.value)}
+                            >
+                                <option value="">All Departments (Grouped Dept-wise)</option>
+                                {departments.map(d => (
+                                    <option key={d.id} value={d.id}>{d.short_code} — {d.name}</option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+
+                    <div className="bg-light border rounded-3 p-3 mb-3 text-center">
+                        <h6 className="fw-bold text-dark mb-1">Download Excel Template</h6>
+                        <p className="text-muted small mb-3">
+                            Download your <strong>already added classes &amp; semesters</strong> sorted department-wise (recommended so you don&apos;t have to re-type classes), or download a <strong>Sample Template</strong> with example rows.
+                        </p>
+                        <div className="d-flex flex-wrap justify-content-center gap-2">
+                            <button
+                                type="button"
+                                onClick={handleDownloadSessionClassesBatchTemplate}
+                                disabled={isBatchDownloading || !batchSessionId}
+                                className="btn btn-sm btn-primary rounded-pill px-4 shadow-sm"
+                            >
+                                <i className={`bi ${isBatchDownloading ? 'bi-hourglass-split' : 'bi-file-earmark-arrow-down'} me-2`}></i>
+                                {isBatchDownloading ? 'Preparing...' : 'Download Added Classes Template (.xlsx)'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleDownloadSampleBatchTemplate}
+                                className="btn btn-sm btn-outline-primary rounded-pill px-4"
+                            >
+                                <i className="bi bi-download me-2"></i>Download Sample Template (.xlsx)
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="mb-3">
+                        <div className="small fw-bold text-dark mb-2">
+                            <i className="bi bi-table me-1 text-primary"></i>ERP Batch Format Preview:
+                        </div>
+                        <div className="table-responsive border rounded-3">
+                            <table className="table table-sm table-bordered mb-0 align-middle text-nowrap" style={{ fontSize: '0.76rem' }}>
+                                <thead className="table-light">
+                                    <tr>
+                                        <th>Dept Shortname</th>
+                                        <th>Session</th>
+                                        <th>Batch Start Date</th>
+                                        <th>Batch End Date</th>
+                                        <th>Batch Code</th>
+                                        <th>Batch Capacity</th>
+                                        <th>Group Code</th>
+                                        <th>Add Date</th>
+                                        <th>Course Name</th>
+                                        <th>Branch Name</th>
+                                        <th>Semester</th>
+                                        <th>Batch Name</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td>CSE</td>
+                                        <td>B26</td>
+                                        <td>14-Dec-2026</td>
+                                        <td>31-May-2027</td>
+                                        <td className="font-monospace">BB2600556</td>
+                                        <td>80</td>
+                                        <td className="font-monospace">OG12001</td>
+                                        <td>14-Dec-2026</td>
+                                        <td>B.Tech.</td>
+                                        <td>CSE</td>
+                                        <td>6</td>
+                                        <td>6B.Tech.(CSE)-1</td>
+                                    </tr>
+                                    <tr>
+                                        <td>CSE</td>
+                                        <td>B26</td>
+                                        <td>14-Dec-2026</td>
+                                        <td>31-May-2027</td>
+                                        <td className="font-monospace">BB2600557</td>
+                                        <td>80</td>
+                                        <td className="font-monospace">OG12001</td>
+                                        <td>14-Dec-2026</td>
+                                        <td>B.Tech.</td>
+                                        <td>CSE</td>
+                                        <td>6</td>
+                                        <td>6B.Tech.(CSE)-2</td>
+                                    </tr>
+                                    <tr>
+                                        <td>CSE</td>
+                                        <td>B26</td>
+                                        <td>14-Dec-2026</td>
+                                        <td>31-May-2027</td>
+                                        <td className="font-monospace">BB2600563</td>
+                                        <td>80</td>
+                                        <td className="font-monospace">OG12001</td>
+                                        <td>14-Dec-2026</td>
+                                        <td>B.Tech.</td>
+                                        <td>CSE(AI&amp;DS)</td>
+                                        <td>4</td>
+                                        <td>4B.Tech.(CSE(AI&amp;DS))-1</td>
+                                    </tr>
+                                    <tr>
+                                        <td>CSE</td>
+                                        <td>B26</td>
+                                        <td>14-Dec-2026</td>
+                                        <td>31-May-2027</td>
+                                        <td className="font-monospace">BB2600565</td>
+                                        <td>50</td>
+                                        <td className="font-monospace">OG12001</td>
+                                        <td>14-Dec-2026</td>
+                                        <td>B.Tech.</td>
+                                        <td>CSE(CCS)</td>
+                                        <td>4</td>
+                                        <td>4B.Tech.(CSE(CCS))-1</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div className="form-text small text-muted mt-2">
+                            <i className="bi bi-info-circle me-1"></i>
+                            You can upload either the exported <strong>Added Classes Template</strong> (with <code>Department Shortname</code>, <code>Class Name</code>, <code>Section</code>, and optional <code>Class (Active/Inactive)</code>) OR a direct <strong>ERP Sheet</strong> starting with <code>Session</code> ... <code>Batch Name</code>. Blank rows without ERP batch fields are skipped safely.
+                        </div>
+                    </div>
+
+                    <div className="mb-4">
+                        <label className="form-label fw-bold text-dark">Upload Filled Excel / CSV File <span className="text-danger">*</span></label>
+                        <input
+                            type="file"
+                            className="form-control bg-light"
+                            accept=".csv, .xlsx, .xls"
+                            onChange={(e) => setBatchBulkFile(e.target.files[0])}
+                            required
+                        />
+                    </div>
+
+                    {batchBulkSummary && (
+                        <div className="alert alert-info py-2 small mb-3 border-0 shadow-sm">
+                            <i className="bi bi-info-circle-fill me-2"></i>
+                            Upload complete. Total rows: <span className="fw-bold">{batchBulkSummary.total}</span>,
+                            Updated sections: <span className="fw-bold text-success">{batchBulkSummary.updated}</span>,
+                            Skipped: <span className="fw-bold">{batchBulkSummary.skipped}</span>,
+                            Errors: <span className="fw-bold text-danger">{batchBulkSummary.errors}</span>
+                        </div>
+                    )}
+
+                    {batchBulkErrors && (
+                        <div className="alert alert-danger p-0 overflow-hidden shadow-sm border-0 mt-3 rounded-3">
+                            <div className="bg-danger bg-opacity-10 px-3 py-2 border-bottom border-danger border-opacity-25 fw-bold text-danger small">
+                                <i className="bi bi-exclamation-octagon-fill me-2"></i> Issues found:
+                            </div>
+                            <ul className="list-group list-group-flush small" style={{ maxHeight: '200px', overflowY: 'auto' }}>
+                                {batchBulkErrors.map((err, i) => (
+                                    <li key={i} className="list-group-item bg-transparent text-danger py-1 px-3 border-0">{err}</li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
+                </FormModal>
+            )}
+
+            {/* Super Admin ERP Batch Details View Modal */}
+            {!isDeptAdmin && (
+                <FormModal
+                    show={Boolean(viewErpRow)}
+                    title="ERP Batch Details"
+                    onClose={() => setViewErpRow(null)}
+                    hideFooter={true}
+                    size="lg"
+                >
+                    {viewErpRow && (
+                        <div>
+                            <div className="d-flex flex-wrap justify-content-between align-items-center bg-light p-3 rounded-3 border mb-3 gap-2">
+                                <div>
+                                    <div className="fw-bold fs-6 text-dark">{viewErpRow.program_name}</div>
+                                    <div className="small text-muted">
+                                        {viewErpRow.department_short_code} ·{' '}
+                                        {viewErpRow.semester ? (viewErpRow.term_type === 'yearly' ? `Year ${viewErpRow.semester}` : `Semester ${viewErpRow.semester}`) : 'Year/Sem Not Set'} ·{' '}
+                                        Section <strong>{viewErpRow.section_name}</strong> · {viewErpRow.session_name}
+                                    </div>
+                                </div>
+                                {Number(viewErpRow.class_is_active) === 0
+                                    ? <span className="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 px-3 py-2">Inactive</span>
+                                    : <span className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-3 py-2">Active</span>}
+                            </div>
+
+                            <div className="row g-3 small">
+                                <div className="col-md-4">
+                                    <div className="text-muted mb-1">ERP Session</div>
+                                    <div className="fw-semibold text-dark">{viewErpRow.batch_session || '—'}</div>
+                                </div>
+                                <div className="col-md-4">
+                                    <div className="text-muted mb-1">Batch Code</div>
+                                    <div className="fw-semibold font-monospace text-primary">{viewErpRow.batch_code || '—'}</div>
+                                </div>
+                                <div className="col-md-4">
+                                    <div className="text-muted mb-1">Batch Name</div>
+                                    <div className="fw-semibold text-dark">{viewErpRow.batch_name || '—'}</div>
+                                </div>
+
+                                <div className="col-md-4">
+                                    <div className="text-muted mb-1">Batch Capacity</div>
+                                    <div className="fw-semibold text-dark">{viewErpRow.batch_capacity ?? '—'}</div>
+                                </div>
+                                <div className="col-md-4">
+                                    <div className="text-muted mb-1">Group Code</div>
+                                    <div className="fw-semibold font-monospace text-dark">{viewErpRow.group_code || '—'}</div>
+                                </div>
+                                <div className="col-md-4">
+                                    <div className="text-muted mb-1">Student Strength / Mode</div>
+                                    <div className="fw-semibold text-dark">{viewErpRow.student_strength ?? 0} · {viewErpRow.mode || 'Offline'}</div>
+                                </div>
+
+                                <div className="col-md-6">
+                                    <div className="text-muted mb-1">Course Name</div>
+                                    <div className="fw-semibold text-dark">{viewErpRow.course_name || '—'}</div>
+                                </div>
+                                <div className="col-md-6">
+                                    <div className="text-muted mb-1">Branch Name</div>
+                                    <div className="fw-semibold text-dark">{viewErpRow.branch_name || '—'}</div>
+                                </div>
+
+                                <div className="col-md-4">
+                                    <div className="text-muted mb-1">Batch Start Date</div>
+                                    <div className="fw-semibold text-dark">{viewErpRow.batch_start_date ? formatDisplayDate(viewErpRow.batch_start_date) : '—'}</div>
+                                </div>
+                                <div className="col-md-4">
+                                    <div className="text-muted mb-1">Batch End Date</div>
+                                    <div className="fw-semibold text-dark">{viewErpRow.batch_end_date ? formatDisplayDate(viewErpRow.batch_end_date) : '—'}</div>
+                                </div>
+                                <div className="col-md-4">
+                                    <div className="text-muted mb-1">Add Date</div>
+                                    <div className="fw-semibold text-dark">{viewErpRow.add_date ? formatDisplayDate(viewErpRow.add_date) : '—'}</div>
+                                </div>
+                            </div>
+
+                            <div className="d-flex justify-content-end gap-2 mt-4 pt-3 border-top">
+                                <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                                    onClick={() => setViewErpRow(null)}
+                                >
+                                    Close
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn btn-sm btn-primary rounded-pill px-3"
+                                    onClick={() => {
+                                        const cid = viewErpRow.class_id;
+                                        setViewErpRow(null);
+                                        openEditModal({ id: cid });
+                                    }}
+                                >
+                                    <i className="bi bi-pencil me-1"></i>Edit Batch Details
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </FormModal>
+            )}
 
             <MergeSectionsModal
                 show={showMergeGroups}

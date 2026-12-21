@@ -1,6 +1,6 @@
 import express from 'express';
 import { body } from 'express-validator';
-import { getClasses, getAllSections, getClassById, createClass, updateClass, deleteClass, bulkUploadClasses, bulkDeleteClasses, getAllSectionsWithRooms, saveRoomAllocations, updateSectionStrength, mergeSections, unmergeSections } from '../controllers/classController.js';
+import { getClasses, getAllSections, getClassById, createClass, updateClass, deleteClass, bulkUploadClasses, bulkBatchUploadClasses, bulkDeleteClasses, getAllSectionsWithRooms, saveRoomAllocations, updateSectionStrength, mergeSections, unmergeSections } from '../controllers/classController.js';
 import { protect, requireRole, departmentScope, hasPermission } from '../middlewares/authMiddleware.js';
 import { uploadCSV } from '../middlewares/uploadMiddleware.js';
 
@@ -15,7 +15,17 @@ const validateClass = [
     body('sections').isArray().withMessage('Sections must be an array').optional(),
     body('sections.*.section_name').notEmpty().withMessage('Section name is required'),
     body('sections.*.student_strength').isInt({ min: 0 }).withMessage('Strength must be positive').optional(),
-    body('sections.*.home_room_id').optional({ nullable: true, checkFalsy: true }).isInt()
+    body('sections.*.home_room_id').optional({ nullable: true, checkFalsy: true }).isInt(),
+    body('sections.*.batch_code').optional({ nullable: true, checkFalsy: true }).isString().trim(),
+    body('sections.*.batch_name').optional({ nullable: true, checkFalsy: true }).isString().trim(),
+    body('sections.*.batch_session').optional({ nullable: true, checkFalsy: true }).isString().trim(),
+    body('sections.*.batch_start_date').optional({ nullable: true, checkFalsy: true }).isString().trim(),
+    body('sections.*.batch_end_date').optional({ nullable: true, checkFalsy: true }).isString().trim(),
+    body('sections.*.batch_capacity').optional({ nullable: true, checkFalsy: true }).isInt({ min: 0 }),
+    body('sections.*.group_code').optional({ nullable: true, checkFalsy: true }).isString().trim(),
+    body('sections.*.add_date').optional({ nullable: true, checkFalsy: true }).isString().trim(),
+    body('sections.*.course_name').optional({ nullable: true, checkFalsy: true }).isString().trim(),
+    body('sections.*.branch_name').optional({ nullable: true, checkFalsy: true }).isString().trim()
 ];
 
 router.use(protect);
@@ -27,6 +37,7 @@ router.get('/sections-suggestions', getAllSectionsWithRooms);
 router.post('/save-room-allocations', hasPermission('manage_classes'), saveRoomAllocations);
 router.get('/:id', getClassById);
 router.post('/bulk-upload', hasPermission('manage_classes'), uploadCSV.single('file'), bulkUploadClasses);
+router.post('/bulk-batch-upload', requireRole('SUPER_ADMIN'), uploadCSV.single('file'), bulkBatchUploadClasses);
 router.post('/bulk-delete', hasPermission('manage_classes'), bulkDeleteClasses);
 router.post('/', hasPermission('manage_classes'), validateClass, createClass);
 router.post('/merge-sections', hasPermission('manage_classes'), mergeSections);

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import db from '../config/db.js';
 import nodemailer from 'nodemailer';
 import NotificationService from '../services/NotificationService.js';
@@ -12,6 +13,12 @@ export const getSettings = async (req, res, next) => {
         settings.forEach(s => {
             settingsObj[s.setting_key] = s.setting_value;
         });
+
+        if (req.user?.role !== 'SUPER_ADMIN') {
+            delete settingsObj.ns2_api_key;
+        } else {
+            settingsObj._ns2_env_configured = !!process.env.NS2_API_KEY;
+        }
 
         // Attach live SMTP env status (read-only, from .env)
         settingsObj._smtp_configured = !!(
@@ -34,7 +41,7 @@ export const updateSettings = async (req, res, next) => {
         const updates = req.body; // e.g. { college_name: "ABC", academic_year: "2026-2027" }
         
         // Strip any private/env keys that shouldn't be saved to DB
-        const skipKeys = ['_smtp_configured', '_smtp_host', '_smtp_user', '_smtp_port'];
+        const skipKeys = ['_smtp_configured', '_smtp_host', '_smtp_user', '_smtp_port', '_ns2_env_configured', 'ns2_api_key'];
         
         for (const [key, value] of Object.entries(updates)) {
             if (skipKeys.includes(key)) continue;
@@ -812,6 +819,26 @@ export const triggerPreClassAlerts = async (req, res, next) => {
             message: '10-minute pre-class alert check completed.',
             stats
         });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   POST /api/settings/regenerate-ns2-key
+export const regenerateNs2ApiKey = async (req, res, next) => {
+    try {
+        const newKey = `aksu_ns2_${crypto.randomBytes(20).toString('hex')}`;
+        const [existing] = await db.query("SELECT id FROM settings WHERE setting_key = 'ns2_api_key' LIMIT 1");
+        if (existing.length > 0) {
+            await db.query("UPDATE settings SET setting_value = ? WHERE setting_key = 'ns2_api_key'", [newKey]);
+        } else {
+            await db.query("INSERT INTO settings (setting_key, setting_value) VALUES ('ns2_api_key', ?)", [newKey]);
+        }
+        await db.query(
+            `INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`,
+            [req.user.id, 'regenerate_ns2_api_key', 'settings', JSON.stringify({ updated: true })]
+        );
+        res.json({ success: true, api_key: newKey, message: 'NS2 API key regenerated successfully.' });
     } catch (error) {
         next(error);
     }

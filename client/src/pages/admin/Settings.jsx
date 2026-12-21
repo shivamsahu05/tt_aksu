@@ -133,6 +133,12 @@ const Settings = () => {
     const [clearYearlyStrength, setClearYearlyStrength] = useState(false);
     const [resetting, setResetting] = useState(false);
 
+    // NS2 External API integration state
+    const [regeneratingNs2Key, setRegeneratingNs2Key] = useState(false);
+    const [ns2TestBatchCode, setNs2TestBatchCode] = useState('');
+    const [ns2Testing, setNs2Testing] = useState(false);
+    const [ns2PreviewResult, setNs2PreviewResult] = useState(null);
+
     useEffect(() => {
         setClearSemesterStrength(false);
         setClearYearlyStrength(false);
@@ -264,6 +270,55 @@ const Settings = () => {
 
     const handleChange = (e) => {
         setSettings({ ...settings, [e.target.name]: e.target.value });
+    };
+
+    const handleCopyText = (text, label = 'Copied') => {
+        if (!text) return;
+        navigator.clipboard?.writeText(text);
+        toast.success(`${label} copied to clipboard!`);
+    };
+
+    const handleRegenerateNs2Key = async () => {
+        const Swal = (await import('sweetalert2')).default;
+        const confirm = await Swal.fire({
+            title: 'Regenerate NS2 API Key?',
+            text: 'Any external portal using the old API key will stop working until updated with the new key.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#4f46e5',
+            confirmButtonText: 'Yes, Regenerate Key'
+        });
+        if (!confirm.isConfirmed) return;
+        setRegeneratingNs2Key(true);
+        try {
+            const res = await api.post('/settings/regenerate-ns2-key');
+            if (res.data?.success) {
+                setSettings(prev => ({ ...prev, ns2_api_key: res.data.api_key }));
+                toast.success('New NS2 API key generated!');
+            }
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to regenerate NS2 API key');
+        } finally {
+            setRegeneratingNs2Key(false);
+        }
+    };
+
+    const handleTestNs2Api = async () => {
+        setNs2Testing(true);
+        setNs2PreviewResult(null);
+        try {
+            const code = ns2TestBatchCode.trim();
+            const url = code
+                ? `/ns2/timetable/${encodeURIComponent(code)}?key_style=title`
+                : '/ns2/timetable?key_style=title';
+            const res = await api.get(url);
+            setNs2PreviewResult(res.data);
+            toast.success(`Fetched ${res.data?.count || 0} timetable record(s).`);
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to fetch NS2 timetable data');
+        } finally {
+            setNs2Testing(false);
+        }
     };
 
     // ── Save Settings with 2-step SweetAlert confirmation ──────────────
@@ -1139,6 +1194,117 @@ const Settings = () => {
                                 </div>
                             )}
                         </div>
+                    </SettingsSection>
+
+                    {/* ── NS2 Portal Timetable API Integration ── */}
+                    <SettingsSection
+                        title="NS2 Portal API Integration"
+                        description="Share live timetable & batch schedule data securely with external NS2 portals via Batch Code or Department"
+                        icon="plug-fill"
+                        accentColor="#0ea5e9"
+                    >
+                        {(() => {
+                            const apiOrigin = window.location.origin;
+                            const ns2Key = settings.ns2_api_key || '';
+                            const sampleBatchUrl = `${apiOrigin}/api/ns2/timetable/${ns2TestBatchCode.trim() || 'BB2600556'}?api_key=${ns2Key}`;
+                            const allDeptUrl = `${apiOrigin}/api/ns2/timetable?api_key=${ns2Key}`;
+                            const batchesListUrl = `${apiOrigin}/api/ns2/batches?api_key=${ns2Key}`;
+                            return (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                                    <div>
+                                        <label className="form-label fw-semibold small mb-1">NS2 Portal API Key (Header: <code>x-api-key</code> or Query: <code>?api_key=</code>)</label>
+                                        <div className="input-group input-group-sm">
+                                            <input
+                                                type="text"
+                                                className="form-control font-monospace bg-light"
+                                                readOnly
+                                                value={ns2Key || 'Restart server once to generate key'}
+                                            />
+                                            <button
+                                                type="button"
+                                                className="btn btn-outline-primary"
+                                                onClick={() => handleCopyText(ns2Key, 'NS2 API Key')}
+                                                disabled={!ns2Key}
+                                            >
+                                                <i className="bi bi-clipboard me-1"></i>Copy Key
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="btn btn-outline-danger"
+                                                onClick={handleRegenerateNs2Key}
+                                                disabled={regeneratingNs2Key}
+                                            >
+                                                <i className="bi bi-arrow-clockwise me-1"></i>{regeneratingNs2Key ? 'Generating...' : 'Regenerate'}
+                                            </button>
+                                        </div>
+                                        {settings._ns2_env_configured && (
+                                            <div className="form-text small text-info">
+                                                <i className="bi bi-info-circle me-1"></i><code>NS2_API_KEY</code> is also active from server <code>.env</code>.
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="bg-light p-3 rounded border small">
+                                        <div className="fw-bold text-dark mb-2">Available Endpoints:</div>
+                                        <div className="mb-2">
+                                            <div className="text-muted">1. Fetch Timetable by <strong>Batch Code</strong> (Recommended for NS2):</div>
+                                            <div className="d-flex align-items-center gap-2 mt-1">
+                                                <code className="flex-grow-1 bg-white p-1 px-2 border rounded text-truncate">{sampleBatchUrl}</code>
+                                                <button type="button" className="btn btn-sm btn-outline-secondary py-0 px-2" onClick={() => handleCopyText(sampleBatchUrl, 'Batch API URL')}>Copy</button>
+                                            </div>
+                                        </div>
+                                        <div className="mb-2">
+                                            <div className="text-muted">2. Fetch Full / Department Timetable (optional <code>&amp;department_code=CSE</code>):</div>
+                                            <div className="d-flex align-items-center gap-2 mt-1">
+                                                <code className="flex-grow-1 bg-white p-1 px-2 border rounded text-truncate">{allDeptUrl}</code>
+                                                <button type="button" className="btn btn-sm btn-outline-secondary py-0 px-2" onClick={() => handleCopyText(allDeptUrl, 'Timetable API URL')}>Copy</button>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-muted">3. List Registered Batches &amp; Batch Codes:</div>
+                                            <div className="d-flex align-items-center gap-2 mt-1">
+                                                <code className="flex-grow-1 bg-white p-1 px-2 border rounded text-truncate">{batchesListUrl}</code>
+                                                <button type="button" className="btn btn-sm btn-outline-secondary py-0 px-2" onClick={() => handleCopyText(batchesListUrl, 'Batches API URL')}>Copy</button>
+                                            </div>
+                                        </div>
+                                        <div className="text-muted mt-2" style={{ fontSize: '11.5px' }}>
+                                            Tip: Append <code>&amp;key_style=title</code> if NS2 requires Title Case keys (<code>Course</code>, <code>Branch</code>, <code>Duration</code>, <code>Batch</code>, <code>Batch Student</code>, <code>L-T-P</code>, <code>ClassRoom</code>, etc.).
+                                        </div>
+                                    </div>
+
+                                    <div className="d-flex flex-wrap align-items-center gap-2">
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm"
+                                            style={{ maxWidth: '240px' }}
+                                            placeholder="Optional Batch Code (e.g. BB2600556)"
+                                            value={ns2TestBatchCode}
+                                            onChange={(e) => setNs2TestBatchCode(e.target.value)}
+                                        />
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-info text-white"
+                                            onClick={handleTestNs2Api}
+                                            disabled={ns2Testing}
+                                        >
+                                            <i className="bi bi-lightning-charge me-1"></i>
+                                            {ns2Testing ? 'Testing...' : 'Test Live Response'}
+                                        </button>
+                                    </div>
+
+                                    {ns2PreviewResult && (
+                                        <div className="bg-dark text-light p-2 rounded small" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+                                            <div className="text-info fw-semibold mb-1">
+                                                Records: {ns2PreviewResult.count} | Session: {ns2PreviewResult.session?.name}
+                                            </div>
+                                            <pre className="mb-0" style={{ fontSize: '11px', whiteSpace: 'pre-wrap' }}>
+                                                {JSON.stringify((ns2PreviewResult.data || []).slice(0, 3), null, 2)}
+                                            </pre>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })()}
                     </SettingsSection>
 
                     {/* ── AI Suggestions & Analytics (Beta) ── */}

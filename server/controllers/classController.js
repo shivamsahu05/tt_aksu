@@ -5,6 +5,56 @@ import * as xlsx from 'xlsx';
 import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
 xlsx.set_fs(fs);
 
+const parseFlexDateVal = (val) => {
+    if (val === undefined || val === null || val === '') return null;
+    if (typeof val === 'number' && Number.isFinite(val) && val > 1000) {
+        const parsed = xlsx.SSF.parse_date_code(val);
+        if (parsed && parsed.y && parsed.m && parsed.d) {
+            return `${String(parsed.y).padStart(4, '0')}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+        }
+    }
+    const str = String(val).trim();
+    if (!str) return null;
+    if (/^\d{4,5}(\.\d+)?$/.test(str)) {
+        const num = Number(str);
+        if (num > 1000 && num < 100000) {
+            const parsed = xlsx.SSF.parse_date_code(num);
+            if (parsed && parsed.y && parsed.m && parsed.d) {
+                return `${String(parsed.y).padStart(4, '0')}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+            }
+        }
+    }
+    if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+    const months = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    const mNamed = str.match(/^(\d{1,2})[-/\s]([A-Za-z]{3,})[-/\s](\d{2,4})$/);
+    if (mNamed) {
+        const d = parseInt(mNamed[1], 10);
+        const m = months[mNamed[2].slice(0, 3).toLowerCase()];
+        let y = parseInt(mNamed[3], 10);
+        if (y < 100) y += 2000;
+        if (m && d >= 1 && d <= 31) {
+            return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        }
+    }
+    const mNum = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
+    if (mNum) {
+        const d = parseInt(mNum[1], 10);
+        const m = parseInt(mNum[2], 10);
+        let y = parseInt(mNum[3], 10);
+        if (y < 100) y += 2000;
+        if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+            return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        }
+    }
+    return null;
+};
+
+const parseOptionalInt = (val) => {
+    if (val === undefined || val === null || val === '') return null;
+    const n = parseInt(String(val).trim(), 10);
+    return Number.isNaN(n) || n < 0 ? null : n;
+};
+
 // @route   GET /api/classes
 export const getClasses = async (req, res, next) => {
     try {
@@ -25,7 +75,20 @@ export const getClasses = async (req, res, next) => {
                    b.name as building_name,
                    (SELECT COUNT(*) FROM sections WHERE class_id = c.id) as section_count,
                    (SELECT COALESCE(SUM(student_strength), 0) FROM sections WHERE class_id = c.id) as total_strength,
-                   (SELECT GROUP_CONCAT(CONCAT(section_name, ':', student_strength, ':', mode)) FROM sections WHERE class_id = c.id) as section_details
+                   (SELECT GROUP_CONCAT(CONCAT(section_name, ':', student_strength, ':', mode)) FROM sections WHERE class_id = c.id) as section_details,
+                   (SELECT GROUP_CONCAT(CONCAT_WS('|~|',
+                       section_name,
+                       COALESCE(batch_code, ''),
+                       COALESCE(batch_name, ''),
+                       COALESCE(batch_session, ''),
+                       COALESCE(DATE_FORMAT(batch_start_date, '%Y-%m-%d'), ''),
+                       COALESCE(DATE_FORMAT(batch_end_date, '%Y-%m-%d'), ''),
+                       COALESCE(CAST(batch_capacity AS CHAR), ''),
+                       COALESCE(group_code, ''),
+                       COALESCE(DATE_FORMAT(add_date, '%Y-%m-%d'), ''),
+                       COALESCE(course_name, ''),
+                       COALESCE(branch_name, '')
+                   ) ORDER BY id ASC SEPARATOR '|||') FROM sections WHERE class_id = c.id) as batch_details
             FROM classes c
             JOIN departments d ON c.department_id = d.id
             JOIN academic_sessions s ON c.session_id = s.id
@@ -112,8 +175,14 @@ export const getAllSections = async (req, res, next) => {
             department_id = req.departmentId;
         }
         let query = `
-            SELECT sec.id, sec.section_name, sec.student_strength, sec.home_room_id, sec.mode, sec.merge_group_id,
-                   c.id as class_id, c.program_name, c.semester, c.term_type, c.department_id, c.session_id,
+            SELECT sec.id, sec.section_name, sec.student_strength, sec.home_room_id, sec.mode,
+                   sec.batch_code, sec.batch_name, sec.batch_session,
+                   DATE_FORMAT(sec.batch_start_date, '%Y-%m-%d') as batch_start_date,
+                   DATE_FORMAT(sec.batch_end_date, '%Y-%m-%d') as batch_end_date,
+                   sec.batch_capacity, sec.group_code,
+                   DATE_FORMAT(sec.add_date, '%Y-%m-%d') as add_date,
+                   sec.course_name, sec.branch_name, sec.merge_group_id,
+                   c.id as class_id, c.program_name, c.semester, c.term_type, c.is_active as class_is_active, c.department_id, c.session_id,
                    c.building_id as class_override_building_id,
                    COALESCE(c.building_id, d.building_id) as class_building_id,
                    cb.name as class_building_name,
@@ -131,8 +200,11 @@ export const getAllSections = async (req, res, next) => {
             LEFT JOIN academic_sessions s ON c.session_id = s.id
             LEFT JOIN rooms r ON sec.home_room_id = r.id
             LEFT JOIN buildings b ON r.building_id = b.id
-            WHERE 1=1 AND c.is_active = 1
+            WHERE 1=1
         `;
+        if (req.query.include_inactive !== '1' && req.query.include_inactive !== 'true') {
+            query += ' AND c.is_active = 1';
+        }
         const params = [];
         
         if (department_id) {
@@ -150,7 +222,11 @@ export const getAllSections = async (req, res, next) => {
             params.push(req.query.term_type);
         }
         
-        query += ' ORDER BY c.semester ASC, c.program_name ASC, sec.section_name ASC';
+        if (req.query.sort === 'department') {
+            query += ' ORDER BY d.short_code ASC, d.name ASC, c.semester ASC, c.program_name ASC, sec.id ASC';
+        } else {
+            query += ' ORDER BY c.semester ASC, c.program_name ASC, sec.section_name ASC';
+        }
         
         const [rows] = await db.query(query, params);
         res.json({ success: true, data: rows });
@@ -179,7 +255,14 @@ export const getClassById = async (req, res, next) => {
         }
 
         const [sections] = await db.query(`
-            SELECT s.*, r.room_number 
+            SELECT s.id, s.class_id, s.section_name, s.student_strength, s.home_room_id, s.mode,
+                   s.batch_code, s.batch_name, s.batch_session,
+                   DATE_FORMAT(s.batch_start_date, '%Y-%m-%d') as batch_start_date,
+                   DATE_FORMAT(s.batch_end_date, '%Y-%m-%d') as batch_end_date,
+                   s.batch_capacity, s.group_code,
+                   DATE_FORMAT(s.add_date, '%Y-%m-%d') as add_date,
+                   s.course_name, s.branch_name, s.merge_group_id,
+                   r.room_number 
             FROM sections s 
             LEFT JOIN rooms r ON s.home_room_id = r.id 
             WHERE s.class_id = ?
@@ -248,11 +331,30 @@ export const createClass = async (req, res, next) => {
         const classId = result.insertId;
 
         // Insert Sections
+        const canManageBatch = req.user?.role === 'SUPER_ADMIN' && !req.departmentId;
         if (sections && sections.length > 0) {
             for (let sec of sections) {
+                const batchCode = canManageBatch ? (sec.batch_code ? String(sec.batch_code).trim() : null) : null;
+                const batchName = canManageBatch ? (sec.batch_name ? String(sec.batch_name).trim() : null) : null;
+                const batchSession = canManageBatch ? (sec.batch_session ? String(sec.batch_session).trim() : null) : null;
+                const batchStartDate = canManageBatch ? parseFlexDateVal(sec.batch_start_date) : null;
+                const batchEndDate = canManageBatch ? parseFlexDateVal(sec.batch_end_date) : null;
+                const batchCapacity = canManageBatch ? parseOptionalInt(sec.batch_capacity) : null;
+                const groupCode = canManageBatch ? (sec.group_code ? String(sec.group_code).trim() : null) : null;
+                const addDate = canManageBatch ? parseFlexDateVal(sec.add_date) : null;
+                const courseName = canManageBatch ? (sec.course_name ? String(sec.course_name).trim() : null) : null;
+                const branchName = canManageBatch ? (sec.branch_name ? String(sec.branch_name).trim() : null) : null;
                 await connection.query(
-                    'INSERT INTO sections (class_id, section_name, student_strength, home_room_id, mode) VALUES (?, ?, ?, ?, ?)',
-                    [classId, sec.section_name, sec.student_strength || 0, sec.home_room_id || null, sec.mode || 'Offline']
+                    `INSERT INTO sections (
+                        class_id, section_name, student_strength, home_room_id, mode,
+                        batch_code, batch_name, batch_session, batch_start_date, batch_end_date,
+                        batch_capacity, group_code, add_date, course_name, branch_name
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        classId, sec.section_name, sec.student_strength || 0, sec.home_room_id || null, sec.mode || 'Offline',
+                        batchCode, batchName, batchSession, batchStartDate, batchEndDate,
+                        batchCapacity, groupCode, addDate, courseName, branchName
+                    ]
                 );
             }
         } else {
@@ -358,17 +460,61 @@ export const updateClass = async (req, res, next) => {
             }
         }
 
+        const canManageBatch = req.user?.role === 'SUPER_ADMIN' && !req.departmentId;
         for (let sec of sections) {
             const existingSec = existingSections.find(e => e.section_name === sec.section_name);
+            const batchCode = sec.batch_code ? String(sec.batch_code).trim() : null;
+            const batchName = sec.batch_name ? String(sec.batch_name).trim() : null;
+            const batchSession = sec.batch_session ? String(sec.batch_session).trim() : null;
+            const batchStartDate = parseFlexDateVal(sec.batch_start_date);
+            const batchEndDate = parseFlexDateVal(sec.batch_end_date);
+            const batchCapacity = parseOptionalInt(sec.batch_capacity);
+            const groupCode = sec.group_code ? String(sec.group_code).trim() : null;
+            const addDate = parseFlexDateVal(sec.add_date);
+            const courseName = sec.course_name ? String(sec.course_name).trim() : null;
+            const branchName = sec.branch_name ? String(sec.branch_name).trim() : null;
             if (existingSec) {
-                await connection.query(
-                    'UPDATE sections SET student_strength = ?, home_room_id = ?, mode = ? WHERE id = ?',
-                    [sec.student_strength || 0, sec.home_room_id || null, sec.mode || 'Offline', existingSec.id]
-                );
+                if (canManageBatch) {
+                    await connection.query(
+                        `UPDATE sections SET
+                            student_strength = ?, home_room_id = ?, mode = ?,
+                            batch_code = ?, batch_name = ?, batch_session = ?,
+                            batch_start_date = ?, batch_end_date = ?, batch_capacity = ?,
+                            group_code = ?, add_date = ?, course_name = ?, branch_name = ?
+                         WHERE id = ?`,
+                        [
+                            sec.student_strength || 0, sec.home_room_id || null, sec.mode || 'Offline',
+                            batchCode, batchName, batchSession,
+                            batchStartDate, batchEndDate, batchCapacity,
+                            groupCode, addDate, courseName, branchName, existingSec.id
+                        ]
+                    );
+                } else {
+                    await connection.query(
+                        'UPDATE sections SET student_strength = ?, home_room_id = ?, mode = ? WHERE id = ?',
+                        [sec.student_strength || 0, sec.home_room_id || null, sec.mode || 'Offline', existingSec.id]
+                    );
+                }
             } else {
                 await connection.query(
-                    'INSERT INTO sections (class_id, section_name, student_strength, home_room_id, mode) VALUES (?, ?, ?, ?, ?)',
-                    [id, sec.section_name, sec.student_strength || 0, sec.home_room_id || null, sec.mode || 'Offline']
+                    `INSERT INTO sections (
+                        class_id, section_name, student_strength, home_room_id, mode,
+                        batch_code, batch_name, batch_session, batch_start_date, batch_end_date,
+                        batch_capacity, group_code, add_date, course_name, branch_name
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        id, sec.section_name, sec.student_strength || 0, sec.home_room_id || null, sec.mode || 'Offline',
+                        canManageBatch ? batchCode : null,
+                        canManageBatch ? batchName : null,
+                        canManageBatch ? batchSession : null,
+                        canManageBatch ? batchStartDate : null,
+                        canManageBatch ? batchEndDate : null,
+                        canManageBatch ? batchCapacity : null,
+                        canManageBatch ? groupCode : null,
+                        canManageBatch ? addDate : null,
+                        canManageBatch ? courseName : null,
+                        canManageBatch ? branchName : null
+                    ]
                 );
             }
         }
@@ -770,6 +916,383 @@ export const bulkUploadClasses = async (req, res, next) => {
         // If error, archive it with 'error_classes' just in case? No, on error we might just fallback cleanup
         archiveUploadedFile(req, 'classes_error');
         next(error);
+    }
+};
+
+// @route   POST /api/classes/bulk-batch-upload (Super Admin only)
+// Updates batch_code and batch_name per semester/section from uploaded Excel/CSV
+export const bulkBatchUploadClasses = async (req, res, next) => {
+    let connection;
+    try {
+        if (req.user?.role !== 'SUPER_ADMIN' || req.departmentId) {
+            if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+            return res.status(403).json({ success: false, message: 'Forbidden: Only Super Admin can bulk update batch codes and names.' });
+        }
+        if (!req.file) {
+            return res.status(400).json({ success: false, message: 'No file uploaded' });
+        }
+
+        let results = [];
+        try {
+            const workbook = xlsx.readFile(req.file.path);
+            const sheetName = workbook.SheetNames[0];
+            results = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: '' });
+        } catch (e) {
+            if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+            return res.status(400).json({ success: false, message: 'Failed to parse file. Please upload a valid CSV or Excel file.', error: e.message });
+        }
+
+        connection = await db.getConnection();
+        const [departments] = await connection.query('SELECT id, name, short_code FROM departments WHERE is_active = 1');
+        const [sessions] = await connection.query('SELECT id, name, is_active FROM academic_sessions ORDER BY start_date DESC');
+
+        const normalize = (str) => (str || '').toString().trim().toLowerCase().replace(/\s+/g, ' ');
+        const normalizeCompact = (str) => (str || '').toString().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+        const deptMap = {};
+        departments.forEach(d => {
+            if (d.short_code) {
+                deptMap[d.short_code.trim().toLowerCase()] = d.id;
+                deptMap[normalizeCompact(d.short_code)] = d.id;
+            }
+            if (d.name) {
+                deptMap[d.name.trim().toLowerCase()] = d.id;
+                deptMap[normalizeCompact(d.name)] = d.id;
+            }
+        });
+
+        const defaultSessionId = req.body.session_id
+            ? parseInt(req.body.session_id, 10)
+            : (sessions.find(s => s.is_active)?.id || sessions[0]?.id || null);
+
+        const resolveSessionId = (rawSession) => {
+            if (!rawSession) return defaultSessionId;
+            const norm = normalize(rawSession);
+            const exact = sessions.find(s => normalize(s.name) === norm);
+            if (exact) return exact.id;
+            const stripped = rawSession.replace(/[\s.\-]/g, '').toLowerCase();
+            const strippedMatch = sessions.find(s => s.name.replace(/[\s.\-]/g, '').toLowerCase() === stripped);
+            if (strippedMatch) return strippedMatch.id;
+            const partial = sessions.find(s => {
+                const dbStr = s.name.replace(/[\s.\-]/g, '').toLowerCase();
+                return dbStr.includes(stripped) || stripped.includes(dbStr);
+            });
+            return partial ? partial.id : null;
+        };
+
+        const getField = (row, aliases) => {
+            const keys = Object.keys(row);
+            for (const alias of aliases) {
+                const foundKey = keys.find(k => normalize(k) === normalize(alias));
+                if (foundKey !== undefined) {
+                    const val = row[foundKey];
+                    if (val !== undefined && val !== null && String(val).trim() !== '') {
+                        return val;
+                    }
+                }
+            }
+            return '';
+        };
+        const getStrField = (row, aliases) => {
+            const val = getField(row, aliases);
+            return val === '' ? '' : String(val).trim();
+        };
+
+        const romanMap = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
+        const parseSemAndTerm = (semStr) => {
+            if (!semStr) return { semester: null, termType: null };
+            const clean = semStr.trim();
+            const yearPrefix = clean.match(/^(?:year|yr|y)\s*[-:.]?\s*([0-9]+|[ivx]+)$/i);
+            const yearSuffix = clean.match(/^(\d+)(?:st|nd|rd|th)?\s*(?:year|yr)$/i);
+            const semPrefix = clean.match(/^(?:semester|sem|s)\s*[-:.]?\s*([0-9]+|[ivx]+)$/i);
+            const parseTok = (tok) => {
+                const u = tok.trim().toUpperCase();
+                if (romanMap[u]) return romanMap[u];
+                const n = parseInt(u, 10);
+                return Number.isNaN(n) ? null : n;
+            };
+            if (yearPrefix) return { semester: parseTok(yearPrefix[1]), termType: 'yearly' };
+            if (yearSuffix) return { semester: parseInt(yearSuffix[1], 10), termType: 'yearly' };
+            if (semPrefix) return { semester: parseTok(semPrefix[1]), termType: 'semester' };
+            return { semester: parseTok(clean), termType: null };
+        };
+
+        // Preload classes + sections for fast lookup
+        const [allClasses] = await connection.query(`
+            SELECT c.id, c.department_id, c.session_id, c.program_name, c.semester, c.term_type, c.is_active
+            FROM classes c
+        `);
+        const [allSections] = await connection.query(`
+            SELECT id, class_id, section_name, batch_code, batch_name, batch_session,
+                   DATE_FORMAT(batch_start_date, '%Y-%m-%d') as batch_start_date,
+                   DATE_FORMAT(batch_end_date, '%Y-%m-%d') as batch_end_date,
+                   batch_capacity, group_code,
+                   DATE_FORMAT(add_date, '%Y-%m-%d') as add_date,
+                   course_name, branch_name
+            FROM sections
+            ORDER BY id ASC
+        `);
+
+        const buildProgramCandidates = (className, courseName, branchName, batchName) => {
+            const candidates = [];
+            const pushCand = (str) => {
+                if (!str) return;
+                const c = normalizeCompact(str);
+                if (c && !candidates.includes(c)) candidates.push(c);
+                // Expand common branch/degree aliases (e.g. CCS <-> CYB, Diploma <-> DIP, Hons <-> H)
+                const aliasPairs = [
+                    ['ccs', 'cyb'],
+                    ['diploma', 'dip'],
+                    ['bachelorofcomputerapplications', 'bca'],
+                    ['masterofcomputerapplications', 'mca'],
+                    ['hons', 'h']
+                ];
+                for (const [from, to] of aliasPairs) {
+                    if (c.includes(from)) {
+                        const alt = c.replace(new RegExp(from, 'g'), to);
+                        if (!candidates.includes(alt)) candidates.push(alt);
+                    }
+                    if (c.includes(to) && to.length >= 3) {
+                        const alt = c.replace(new RegExp(to, 'g'), from);
+                        if (!candidates.includes(alt)) candidates.push(alt);
+                    }
+                }
+            };
+
+            if (className) pushCand(className);
+            if (courseName || branchName) {
+                pushCand(`${courseName} ${branchName}`);
+                if (branchName) pushCand(branchName);
+            }
+            if (batchName) {
+                // Fallback from Batch Name e.g. "6B.Tech.(CSE)-1" -> strip leading sem and trailing -1/-2
+                const stripped = batchName
+                    .replace(/^\s*\d+\s*/i, '')
+                    .replace(/[-–]\s*[A-Za-z0-9]+\s*$/i, '')
+                    .trim();
+                pushCand(stripped);
+            }
+            return candidates;
+        };
+
+        const sectionsByClass = new Map();
+        allSections.forEach(s => {
+            if (!sectionsByClass.has(s.class_id)) sectionsByClass.set(s.class_id, []);
+            sectionsByClass.get(s.class_id).push(s);
+        });
+
+        const errors = [];
+        let updatedCount = 0;
+        let skippedCount = 0;
+        const usedSectionIdsByClass = new Map();
+
+        for (let i = 0; i < results.length; i++) {
+            const row = results[i];
+            const rowIndex = i + 2;
+
+            const className = getStrField(row, ['Class Name', 'Program Name', 'Program', 'Class']);
+            const semRaw = getStrField(row, ['Semester', 'Semester / Year', 'Year', 'Sem']);
+            const deptRaw = getStrField(row, ['Department Shortname', 'Department Code', 'Dept Shortname', 'Department', 'Dept']);
+            const batchSession = getStrField(row, ['Session', 'Batch Session', 'ERP Session']);
+            const batchStartRaw = getField(row, ['Batch Start Date', 'Start Date']);
+            const batchEndRaw = getField(row, ['Batch End Date', 'End Date']);
+            const batchCode = getStrField(row, ['Batch Code', 'BatchCode', 'Batch_Code']);
+            const batchCapRaw = getField(row, ['Batch Capacity', 'Capacity']);
+            const groupCode = getStrField(row, ['Group Code', 'GroupCode', 'Group_Code']);
+            const addDateRaw = getField(row, ['Add Date', 'Added Date']);
+            const courseName = getStrField(row, ['Course Name', 'Course']);
+            const branchName = getStrField(row, ['Branch Name', 'Branch']);
+            const batchName = getStrField(row, ['Batch Name', 'BatchName', 'Batch_Name']);
+            const sectionHint = getStrField(row, ['Section', 'Section Name']);
+            const sessionRaw = getStrField(row, ['Academic Session', 'Session Name']);
+            const classStatusRaw = getStrField(row, ['Class (Active/Inactive)', 'Class (Active/Inavtive)', 'Class Status', 'Status']);
+
+            const hasAnyBatchData = Boolean(
+                batchCode || batchName || batchSession || batchStartRaw !== '' || batchEndRaw !== '' ||
+                batchCapRaw !== '' || groupCode || addDateRaw !== '' || courseName || branchName
+            );
+
+            if (!className && !semRaw && !deptRaw && !hasAnyBatchData) {
+                continue;
+            }
+
+            if (!className && !courseName && !branchName && !batchName) {
+                errors.push(`Row ${rowIndex}: Missing Class Name or Course Name / Branch Name.`);
+                continue;
+            }
+            if (!hasAnyBatchData) {
+                // Skip pre-filled template rows with no ERP/batch fields entered yet
+                skippedCount++;
+                continue;
+            }
+
+            let departmentId = null;
+            if (deptRaw) {
+                departmentId = deptMap[deptRaw.toLowerCase()] || deptMap[normalizeCompact(deptRaw)];
+                if (!departmentId) {
+                    errors.push(`Row ${rowIndex}: Department '${deptRaw}' not found.`);
+                    continue;
+                }
+            }
+
+            const sessionId = resolveSessionId(sessionRaw);
+            if (!sessionId) {
+                errors.push(`Row ${rowIndex}: Academic Session '${sessionRaw || 'Active'}' not found.`);
+                continue;
+            }
+
+            const { semester, termType } = parseSemAndTerm(semRaw);
+            if (semRaw && semester === null) {
+                errors.push(`Row ${rowIndex}: Invalid Semester/Year '${semRaw}'.`);
+                continue;
+            }
+
+            const candidates = buildProgramCandidates(className, courseName, branchName, batchName);
+            const matchedClasses = allClasses.filter(c => {
+                if (departmentId && c.department_id !== departmentId) return false;
+                if (c.session_id !== sessionId) return false;
+                if (semester !== null && c.semester !== semester) return false;
+                if (termType && c.term_type !== termType) return false;
+                return candidates.includes(normalizeCompact(c.program_name));
+            });
+
+            if (matchedClasses.length === 0) {
+                const label = className || `${courseName} ${branchName}`.trim() || batchName;
+                errors.push(`Row ${rowIndex}: Class '${label}' (Sem/Yr: ${semRaw || 'Any'}${deptRaw ? `, Dept: ${deptRaw}` : ''}) not found in target session.`);
+                skippedCount++;
+                continue;
+            }
+
+            // Pick class (prefer earliest matching candidate priority, then semester-wise)
+            matchedClasses.sort((a, b) => {
+                const idxA = candidates.indexOf(normalizeCompact(a.program_name));
+                const idxB = candidates.indexOf(normalizeCompact(b.program_name));
+                if (idxA !== idxB) return idxA - idxB;
+                if (!termType && a.term_type !== b.term_type) {
+                    return a.term_type === 'semester' ? -1 : 1;
+                }
+                return a.id - b.id;
+            });
+            const targetClass = matchedClasses[0];
+            const classSecs = sectionsByClass.get(targetClass.id) || [];
+            if (classSecs.length === 0) {
+                errors.push(`Row ${rowIndex}: Class '${targetClass.program_name}' has no sections.`);
+                skippedCount++;
+                continue;
+            }
+
+            if (!usedSectionIdsByClass.has(targetClass.id)) {
+                usedSectionIdsByClass.set(targetClass.id, new Set());
+            }
+            const usedSet = usedSectionIdsByClass.get(targetClass.id);
+
+            let targetSec = null;
+
+            // 1. Explicit Section column match
+            if (sectionHint) {
+                targetSec = classSecs.find(s => normalize(s.section_name) === normalize(sectionHint));
+            }
+
+            // 2. Existing batch_name match (when re-uploading updates)
+            if (!targetSec && batchName) {
+                targetSec = classSecs.find(s => s.batch_name && normalize(s.batch_name) === normalize(batchName));
+            }
+
+            // 3. Single section class
+            if (!targetSec && classSecs.length === 1) {
+                targetSec = classSecs[0];
+            }
+
+            // 4. Parse trailing batch/section token from Batch Name (e.g. "6B.Tech.(CSE)-1", "6 B tech CSE - 2", "... (B1)")
+            if (!targetSec && batchName) {
+                const parenMatch = batchName.match(/\(([^)]+)\)\s*$/);
+                const dashMatch = batchName.match(/[-–]\s*([A-Za-z0-9]+)\s*$/);
+                const trailingMatch = batchName.match(/\s+([0-9]+|[A-Za-z][0-9]*)\s*$/);
+                const token = (parenMatch?.[1] || dashMatch?.[1] || trailingMatch?.[1] || '').trim();
+                if (token) {
+                    const tokLower = token.toLowerCase();
+                    targetSec = classSecs.find(s =>
+                        !usedSet.has(s.id) && (
+                            s.section_name.toLowerCase() === tokLower ||
+                            s.section_name.toLowerCase() === `b${tokLower}`
+                        )
+                    );
+                    if (!targetSec && /^\d+$/.test(token)) {
+                        const idx = parseInt(token, 10) - 1;
+                        if (idx >= 0 && idx < classSecs.length && !usedSet.has(classSecs[idx].id)) {
+                            targetSec = classSecs[idx];
+                        }
+                    }
+                }
+            }
+
+            // 5. Fallback: next unassigned section in order
+            if (!targetSec) {
+                targetSec = classSecs.find(s => !usedSet.has(s.id)) || classSecs[0];
+            }
+
+            usedSet.add(targetSec.id);
+
+            const nextCode = batchCode || targetSec.batch_code || null;
+            const nextName = batchName || targetSec.batch_name || null;
+            const nextSession = batchSession || targetSec.batch_session || null;
+            const nextStart = batchStartRaw !== '' ? (parseFlexDateVal(batchStartRaw) ?? targetSec.batch_start_date) : targetSec.batch_start_date;
+            const nextEnd = batchEndRaw !== '' ? (parseFlexDateVal(batchEndRaw) ?? targetSec.batch_end_date) : targetSec.batch_end_date;
+            const nextCap = batchCapRaw !== '' ? (parseOptionalInt(batchCapRaw) ?? targetSec.batch_capacity) : targetSec.batch_capacity;
+            const nextGroup = groupCode || targetSec.group_code || null;
+            const nextAdd = addDateRaw !== '' ? (parseFlexDateVal(addDateRaw) ?? targetSec.add_date) : targetSec.add_date;
+            const nextCourse = courseName || targetSec.course_name || null;
+            const nextBranch = branchName || targetSec.branch_name || null;
+
+            await connection.query(
+                `UPDATE sections SET
+                    batch_code = ?, batch_name = ?, batch_session = ?,
+                    batch_start_date = ?, batch_end_date = ?, batch_capacity = ?,
+                    group_code = ?, add_date = ?, course_name = ?, branch_name = ?
+                 WHERE id = ?`,
+                [
+                    nextCode, nextName, nextSession,
+                    nextStart, nextEnd, nextCap,
+                    nextGroup, nextAdd, nextCourse, nextBranch,
+                    targetSec.id
+                ]
+            );
+            targetSec.batch_code = nextCode;
+            targetSec.batch_name = nextName;
+            targetSec.batch_session = nextSession;
+            targetSec.batch_start_date = nextStart;
+            targetSec.batch_end_date = nextEnd;
+            targetSec.batch_capacity = nextCap;
+            targetSec.group_code = nextGroup;
+            targetSec.add_date = nextAdd;
+            targetSec.course_name = nextCourse;
+            targetSec.branch_name = nextBranch;
+
+            if (classStatusRaw) {
+                const stLower = classStatusRaw.toLowerCase();
+                let nextActive = null;
+                if (stLower === 'active' || stLower === '1') nextActive = 1;
+                else if (stLower === 'inactive' || stLower === 'deactive' || stLower === '0') nextActive = 0;
+                if (nextActive !== null && Number(targetClass.is_active) !== nextActive) {
+                    await connection.query('UPDATE classes SET is_active = ? WHERE id = ?', [nextActive, targetClass.id]);
+                    targetClass.is_active = nextActive;
+                }
+            }
+            updatedCount++;
+        }
+
+        archiveUploadedFile(req, 'class_batches');
+        res.json({
+            success: true,
+            summary: { total: results.length, updated: updatedCount, skipped: skippedCount, errors: errors.length },
+            message: `Batch details updated for ${updatedCount} section(s).`,
+            errors: errors.length > 0 ? errors : null
+        });
+    } catch (error) {
+        archiveUploadedFile(req, 'class_batches_error');
+        next(error);
+    } finally {
+        if (connection) connection.release();
     }
 };
 
