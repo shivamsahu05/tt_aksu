@@ -22,6 +22,9 @@ const MODULE_PERMISSIONS = [
 
 const UserManagement = () => {
     const { user: currentUser } = useAuth();
+    const canManageModulePermissions =
+        currentUser?.role === 'SUPER_ADMIN' ||
+        (currentUser?.role === 'DEPARTMENT_ADMIN' && Number(currentUser?.can_regenerate_timetable) === 1);
     const [users, setUsers] = useState([]);
     const [page, setPage] = useState(1);
     const [searchTerm, setSearchTerm] = useState('');
@@ -486,8 +489,9 @@ const UserManagement = () => {
                     <button className="btn btn-sm btn-outline-warning" onClick={() => handlePwdChange(row)} title="Reset Password">
                         <i className="bi bi-key"></i>
                     </button>
-                    {((currentUser.role === 'SUPER_ADMIN' && ['FACULTY', 'DEPARTMENT_ADMIN'].includes(row.role)) ||
-                      (currentUser.role === 'DEPARTMENT_ADMIN' && row.role === 'FACULTY')) && (
+                    {canManageModulePermissions &&
+                      ((currentUser.role === 'SUPER_ADMIN' && ['FACULTY', 'DEPARTMENT_ADMIN'].includes(row.role)) ||
+                       (currentUser.role === 'DEPARTMENT_ADMIN' && row.role === 'FACULTY')) && (
                         <button className="btn btn-sm btn-outline-info" onClick={() => handleManagePermissions(row)} title="Manage Permissions">
                             <i className="bi bi-shield-lock me-1"></i>
                         </button>

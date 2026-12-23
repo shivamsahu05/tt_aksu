@@ -1283,7 +1283,7 @@ export const getDailyTimetable = async (req, res, next) => {
         // Fetch timetable for that day and session
         let query = `
             SELECT t.id, t.session_id, t.section_id, t.subject_id, t.teacher_id, t.room_id, t.is_online, t.day_id, t.time_slot_id, t.lab_group_id,
-                   c.program_name, c.semester, c.term_type, sec.section_name,
+                   c.department_id as class_department_id, c.program_name, c.semester, c.term_type, sec.section_name,
                    (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
                    sub.full_name as subject_name, sub.short_code as subject_code, sub.subject_type, sub.p_credit, sub.l_credit,
                    tch.full_name as teacher_name, tch.short_name as teacher_short_name,

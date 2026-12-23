@@ -87,6 +87,13 @@ export const updateUser = async (req, res, next) => {
             if (targetUser.length === 0 || targetUser[0].department_id !== req.user.department_id) {
                 return res.status(403).json({ success: false, message: 'Forbidden. Cannot modify users from other departments.' });
             }
+            if (permissions !== undefined) {
+                const [adminRows] = await db.query('SELECT can_regenerate_timetable FROM users WHERE id = ? LIMIT 1', [req.user.id]);
+                const isLeadHod = adminRows.length > 0 && Number(adminRows[0].can_regenerate_timetable) === 1;
+                if (!isLeadHod) {
+                    return res.status(403).json({ success: false, message: 'Forbidden. Only Super Admin or the designated Lead HOD can manage user permissions.' });
+                }
+            }
             role = 'FACULTY';
             department_id = req.user.department_id;
             can_regenerate_timetable = undefined; // Only Super Admin can set Lead HOD flag

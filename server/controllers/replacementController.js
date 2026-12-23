@@ -40,56 +40,100 @@ export const getReplacements = async (req, res, next) => {
 };
 
 // @route   GET /api/replacements/suggestions
-// Suggests free teachers for a specific day and timeslot
+// Suggests free teachers for a specific day and timeslot scoped to Primary + Secondary department teachers (sorted A-Z)
 export const suggestSubstitutes = async (req, res, next) => {
     try {
-        const { session_id, day_id, time_slot_id, absent_teacher_id } = req.query;
+        const { session_id, day_id, time_slot_id, absent_teacher_id, department_id, timetable_id, date } = req.query;
 
         if (!session_id || !day_id || !time_slot_id) {
             return res.status(400).json({ success: false, message: 'Missing required parameters' });
         }
 
-        // Get all active teachers except absent one and exclude 'Class Teacher' entries
-        const [teachers] = await db.query(`
-            SELECT id, full_name, short_name, designation 
-            FROM teachers 
-            WHERE is_active = 1 AND id != ?
-              AND LOWER(full_name) NOT LIKE '%class teacher%' 
-              AND LOWER(short_name) NOT LIKE '%class teacher%'
-              AND LOWER(IFNULL(designation, '')) NOT LIKE '%class teacher%'
-        `, [absent_teacher_id]);
-
-        const suggestions = [];
-
-        // Simple check: Is the teacher busy in the timetable or already acting as a substitute?
-        for (let t of teachers) {
-            const [busy] = await db.query(`
-                SELECT id FROM timetable 
-                WHERE session_id = ? AND teacher_id = ? AND day_id = ? AND time_slot_id = ? AND status = 'active'
-            `, [session_id, t.id, day_id, time_slot_id]);
-
-            const [substituteBusy] = await db.query(`
-                SELECT r.id FROM timetable_replacements r
-                JOIN teacher_leaves l ON r.leave_id = l.id
-                WHERE r.substitute_teacher_id = ? AND r.day_id = ? AND r.time_slot_id = ? AND r.status = 'approved'
-                AND l.leave_start <= CURDATE() AND l.leave_end >= CURDATE()
-            `, [t.id, day_id, time_slot_id]); // Simplified date check for current substitution
-
-            if (busy.length === 0 && substituteBusy.length === 0) {
-                // Get workload (count of classes)
-                const [workload] = await db.query(`
-                    SELECT COUNT(*) as count FROM timetable WHERE session_id = ? AND teacher_id = ? AND status = 'active'
-                `, [session_id, t.id]);
-
-                suggestions.push({
-                    ...t,
-                    current_workload: workload[0].count
-                });
-            }
+        // Resolve effective target department (dept scope -> query department_id -> slot's class dept -> absent teacher's primary dept)
+        let effectiveDeptId = req.departmentId || (department_id ? parseInt(department_id, 10) : null);
+        if (!effectiveDeptId && timetable_id) {
+            const [ttRows] = await db.query(
+                'SELECT c.department_id FROM timetable t JOIN sections sec ON t.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE t.id = ? LIMIT 1',
+                [timetable_id]
+            );
+            if (ttRows.length > 0) effectiveDeptId = ttRows[0].department_id;
+        }
+        if (!effectiveDeptId && absent_teacher_id) {
+            const [absRows] = await db.query('SELECT department_id FROM teachers WHERE id = ? LIMIT 1', [absent_teacher_id]);
+            if (absRows.length > 0) effectiveDeptId = absRows[0].department_id;
         }
 
-        // Sort by lowest workload
-        suggestions.sort((a, b) => a.current_workload - b.current_workload);
+        let teacherSql = `
+            SELECT t.id, t.full_name, t.short_name, t.designation, t.department_id, t.secondary_departments,
+                   d.short_code as department_code, d.name as department_name
+            FROM teachers t
+            LEFT JOIN departments d ON t.department_id = d.id
+            WHERE t.is_active = 1 AND t.id != ?
+              AND LOWER(t.full_name) NOT LIKE '%class teacher%'
+              AND LOWER(t.short_name) NOT LIKE '%class teacher%'
+              AND LOWER(IFNULL(t.designation, '')) NOT LIKE '%class teacher%'
+        `;
+        const teacherParams = [absent_teacher_id || 0];
+
+        if (effectiveDeptId) {
+            teacherSql += ` AND (t.department_id = ? OR (t.secondary_departments IS NOT NULL AND t.secondary_departments != '' AND (JSON_CONTAINS(t.secondary_departments, ?) OR JSON_CONTAINS(t.secondary_departments, ?))))`;
+            teacherParams.push(effectiveDeptId, `"${effectiveDeptId}"`, String(effectiveDeptId));
+        }
+
+        teacherSql += ' ORDER BY t.full_name ASC';
+
+        const [teachers] = await db.query(teacherSql, teacherParams);
+
+        // Preload busy teachers for (session_id, day_id, time_slot_id), substitutions, leaves, and workloads
+        const [busyRows] = await db.query(
+            "SELECT DISTINCT teacher_id FROM timetable WHERE session_id = ? AND day_id = ? AND time_slot_id = ? AND status = 'active' AND teacher_id IS NOT NULL",
+            [session_id, day_id, time_slot_id]
+        );
+        const busyTeacherIds = new Set(busyRows.map(r => Number(r.teacher_id)));
+
+        const targetDate = date || null;
+        const [subBusyRows] = await db.query(
+            `SELECT DISTINCT r.substitute_teacher_id
+             FROM timetable_replacements r
+             JOIN teacher_leaves l ON r.leave_id = l.id
+             WHERE r.day_id = ? AND r.time_slot_id = ? AND LOWER(r.status) IN ('approved', 'pending')
+               AND DATE(l.leave_start) <= ${targetDate ? '?' : 'CURDATE()'}
+               AND DATE(l.leave_end) >= ${targetDate ? '?' : 'CURDATE()'}`,
+            targetDate ? [day_id, time_slot_id, targetDate, targetDate] : [day_id, time_slot_id]
+        );
+        subBusyRows.forEach(r => busyTeacherIds.add(Number(r.substitute_teacher_id)));
+
+        if (targetDate) {
+            const [leaveRows] = await db.query(
+                "SELECT DISTINCT teacher_id FROM teacher_leaves WHERE LOWER(status) IN ('approved', 'pending') AND DATE(leave_start) <= ? AND DATE(leave_end) >= ?",
+                [targetDate, targetDate]
+            );
+            leaveRows.forEach(r => busyTeacherIds.add(Number(r.teacher_id)));
+        }
+
+        const [workloadRows] = await db.query(
+            "SELECT teacher_id, COUNT(*) as cnt FROM timetable WHERE session_id = ? AND status = 'active' AND teacher_id IS NOT NULL GROUP BY teacher_id",
+            [session_id]
+        );
+        const workloadMap = new Map(workloadRows.map(w => [Number(w.teacher_id), Number(w.cnt || 0)]));
+
+        const suggestions = teachers
+            .filter(t => !busyTeacherIds.has(Number(t.id)))
+            .map(t => {
+                const isPrimaryDept = effectiveDeptId ? Number(t.department_id) === Number(effectiveDeptId) : true;
+                return {
+                    ...t,
+                    is_primary_dept: isPrimaryDept,
+                    is_secondary_dept: !isPrimaryDept,
+                    current_workload: workloadMap.get(Number(t.id)) || 0
+                };
+            });
+
+        // Sort: Primary department A-Z first, then Secondary department A-Z
+        suggestions.sort((a, b) => {
+            if (a.is_primary_dept !== b.is_primary_dept) return a.is_primary_dept ? -1 : 1;
+            return String(a.full_name || '').localeCompare(String(b.full_name || ''));
+        });
 
         res.json({ success: true, data: suggestions });
     } catch (error) {

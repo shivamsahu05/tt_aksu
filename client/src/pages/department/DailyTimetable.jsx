@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import Select from 'react-select';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from 'react-toastify';
 import api from '../../utils/api';
@@ -12,6 +13,7 @@ import autoTable from 'jspdf-autotable';
 import { useReactToPrint } from 'react-to-print';
 import logoImg from '../../assets/logo.png';
 import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
+import { getDesignationShortCode, isLabStaffDesignation, getDesignationBadgeStyle } from '../../utils/teacherDesignationUtils';
 
 
 const isNptelSubject = (item) => {
@@ -415,7 +417,10 @@ const DailyTimetable = () => {
                     session_id: selectedSession,
                     day_id: slot.day_id,
                     time_slot_id: slot.time_slot_id,
-                    absent_teacher_id: slot.teacher_id
+                    absent_teacher_id: slot.teacher_id || 0,
+                    department_id: slot.class_department_id || selectedDepartment || '',
+                    timetable_id: slot.id,
+                    date
                 }
             });
             const validSubs = (res.data.data || []).filter(t =>
@@ -424,7 +429,6 @@ const DailyTimetable = () => {
                 !/class\s*teacher/i.test(t.designation || '')
             );
             setSubstitutes(validSubs);
-            if (validSubs.length > 0) setSelectedSub(validSubs[0].id);
         } catch (error) {
             toast.error('Failed to load substitutes');
         } finally {
@@ -1498,25 +1502,97 @@ const DailyTimetable = () => {
                                         </div>
                                     ) : substitutes.length === 0 ? (
                                         <div className="alert alert-warning border-0 small">
-                                            No free teachers found for this timeslot.
+                                            No free primary or secondary department teachers found for this timeslot.
                                         </div>
-                                    ) : (
-                                        <select
-                                            className="form-select form-select-lg"
-                                            value={selectedSub}
-                                            onChange={(e) => setSelectedSub(e.target.value)}
-                                        >
-                                            <option value="">-- Select Substitute --</option>
-                                            {substitutes.filter(sub => !/class\s*teacher/i.test(sub.full_name || '') && !/class\s*teacher/i.test(sub.short_name || '') && !/class\s*teacher/i.test(sub.designation || '')).map(sub => {
-                                                const isLabTeacher = sub.designation && (sub.designation.toLowerCase().includes('lab') || sub.designation.toLowerCase().includes('instructor'));
-                                                return (
-                                                    <option key={sub.id} value={sub.id} className={isLabTeacher ? 'text-success fw-bold' : 'text-primary fw-bold'}>
-                                                        {sub.full_name} ({sub.short_name}) - Current Load: {sub.current_workload} classes {isLabTeacher ? '(Lab)' : '(Theory)'}
-                                                    </option>
-                                                );
-                                            })}
-                                        </select>
-                                    )}
+                                    ) : (() => {
+                                        const toOpt = (sub) => ({
+                                            value: String(sub.id),
+                                            label: `${sub.full_name} (${sub.short_name || ''}) ${sub.designation || ''} ${sub.department_code || ''}`,
+                                            sub
+                                        });
+                                        const primaryOpts = substitutes
+                                            .filter(s => s.is_primary_dept !== false)
+                                            .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || '')))
+                                            .map(toOpt);
+                                        const secondaryOpts = substitutes
+                                            .filter(s => s.is_primary_dept === false)
+                                            .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || '')))
+                                            .map(toOpt);
+                                        const groupedOpts = [];
+                                        if (primaryOpts.length > 0) groupedOpts.push({ label: `Primary Department (${primaryOpts.length})`, options: primaryOpts });
+                                        if (secondaryOpts.length > 0) groupedOpts.push({ label: `Secondary / Visiting Department (${secondaryOpts.length})`, options: secondaryOpts });
+                                        const allFlat = [...primaryOpts, ...secondaryOpts];
+                                        const selectedOpt = allFlat.find(o => o.value === String(selectedSub)) || null;
+
+                                        return (
+                                            <div>
+                                                <Select
+                                                    options={groupedOpts}
+                                                    value={selectedOpt}
+                                                    onChange={(opt) => setSelectedSub(opt ? opt.value : '')}
+                                                    placeholder="Search & select substitute teacher (A–Z)..."
+                                                    isClearable
+                                                    menuPortalTarget={document.body}
+                                                    styles={{
+                                                        menuPortal: (base) => ({ ...base, zIndex: 1090 }),
+                                                        menu: (base) => ({ ...base, zIndex: 1090 }),
+                                                        option: (base, state) => ({
+                                                            ...base,
+                                                            backgroundColor: state.isSelected ? '#eff6ff' : state.isFocused ? '#f8fafc' : 'white',
+                                                            color: '#1e293b',
+                                                            padding: '8px 12px'
+                                                        })
+                                                    }}
+                                                    formatOptionLabel={({ sub }) => {
+                                                        const desigCode = getDesignationShortCode(sub.designation);
+                                                        const isLab = isLabStaffDesignation(sub.designation);
+                                                        const badgeStyle = getDesignationBadgeStyle(sub.designation);
+                                                        return (
+                                                            <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                                                                <div>
+                                                                    <span className="fw-semibold text-dark">{sub.full_name}</span>
+                                                                    {sub.short_name && <span className="text-muted small ms-1">({sub.short_name})</span>}
+                                                                </div>
+                                                                <div className="d-flex align-items-center gap-1 flex-wrap">
+                                                                    <span
+                                                                        className="badge rounded-pill"
+                                                                        style={{ ...badgeStyle, fontSize: '0.7rem' }}
+                                                                        title={sub.designation || (isLab ? 'Lab Staff' : 'Faculty')}
+                                                                    >
+                                                                        {desigCode || (isLab ? 'Lab' : 'Faculty')}
+                                                                    </span>
+                                                                    {sub.is_primary_dept === false ? (
+                                                                        <span
+                                                                            className="badge rounded-pill"
+                                                                            style={{ backgroundColor: '#fff7ed', color: '#c2410c', border: '1px solid #fdba74', fontSize: '0.7rem' }}
+                                                                        >
+                                                                            Secondary ({sub.department_code || 'Other'})
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span
+                                                                            className="badge rounded-pill"
+                                                                            style={{ backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontSize: '0.7rem' }}
+                                                                        >
+                                                                            Primary
+                                                                        </span>
+                                                                    )}
+                                                                    <span className="badge bg-light text-dark border" style={{ fontSize: '0.7rem' }}>
+                                                                        Load: {sub.current_workload}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    }}
+                                                />
+                                                <div className="d-flex flex-wrap gap-2 mt-2 small text-muted" style={{ fontSize: '0.74rem' }}>
+                                                    <span><span className="badge rounded-pill" style={{ backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d' }}>Prof / Dean</span> Professor</span>
+                                                    <span><span className="badge rounded-pill" style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd' }}>AP / Lec</span> Theory Faculty</span>
+                                                    <span><span className="badge rounded-pill" style={{ backgroundColor: '#f3e8ff', color: '#6b21a8', border: '1px solid #d8b4fe' }}>LA / Lab</span> Lab Staff</span>
+                                                    <span><span className="badge rounded-pill" style={{ backgroundColor: '#fff7ed', color: '#c2410c', border: '1px solid #fdba74' }}>Secondary</span> Visiting Dept</span>
+                                                </div>
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
                             </div>
                             <div className="modal-footer border-top-0 bg-light rounded-bottom">
