@@ -122,7 +122,8 @@ export const login = async (req, res, next) => {
             department_id: user.department_id,
             teacher_id: resolvedTeacherId,
             permissions: user.permissions ? (typeof user.permissions === 'string' ? JSON.parse(user.permissions) : user.permissions) : [],
-            accessible_departments: user.accessible_departments ? (typeof user.accessible_departments === 'string' ? JSON.parse(user.accessible_departments) : user.accessible_departments) : []
+            accessible_departments: user.accessible_departments ? (typeof user.accessible_departments === 'string' ? JSON.parse(user.accessible_departments) : user.accessible_departments) : [],
+            can_regenerate_timetable: user.role === 'DEPARTMENT_ADMIN' ? Number(user.can_regenerate_timetable || 0) : 0
         };
 
         const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '8h' });
@@ -455,7 +456,8 @@ export const verifyOtp = async (req, res, next) => {
             department_id: user.department_id,
             teacher_id: user.teacher_id,
             permissions: user.permissions ? (typeof user.permissions === 'string' ? JSON.parse(user.permissions) : user.permissions) : [],
-            accessible_departments: user.accessible_departments ? (typeof user.accessible_departments === 'string' ? JSON.parse(user.accessible_departments) : user.accessible_departments) : []
+            accessible_departments: user.accessible_departments ? (typeof user.accessible_departments === 'string' ? JSON.parse(user.accessible_departments) : user.accessible_departments) : [],
+            can_regenerate_timetable: user.role === 'DEPARTMENT_ADMIN' ? Number(user.can_regenerate_timetable || 0) : 0
         };
 
         const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '8h' });
@@ -510,7 +512,7 @@ export const logout = async (req, res) => {
 export const getMe = async (req, res, next) => {
     try {
         const [users] = await db.execute(`
-            SELECT u.id, u.username, u.mobile, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name, u.role, u.department_id, u.teacher_id, u.accessible_departments, u.permissions 
+            SELECT u.id, u.username, u.mobile, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name, u.role, u.department_id, u.teacher_id, u.accessible_departments, u.permissions, u.can_regenerate_timetable 
             FROM users u
             LEFT JOIN teachers t ON u.teacher_id = t.id
             WHERE u.id = ? AND u.is_active = 1

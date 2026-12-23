@@ -46,6 +46,7 @@ import ManualEditModal from '../../components/timetable/ManualEditModal';
 import TimetableHistoryModal from '../../components/timetable/TimetableHistoryModal';
 import HiddenSlotsModal from '../../components/timetable/HiddenSlotsModal';
 import GapAnalysisModal from '../../components/timetable/GapAnalysisModal';
+import GenerationPermissionsModal from '../../components/timetable/GenerationPermissionsModal';
 import * as XLSX from 'xlsx';
 
 const getSubjectColor = (subjectStr) => {
@@ -126,6 +127,7 @@ const TimetableManager = () => {
     const [showGapAnalysisModal, setShowGapAnalysisModal] = useState(false);
     const [showDeptTtModal, setShowDeptTtModal] = useState(false);
     const [togglingDeptTtId, setTogglingDeptTtId] = useState(null);
+    const [showGenPermsModal, setShowGenPermsModal] = useState(false);
 
     useEffect(() => {
         api.get('/sessions?limit=100').then(res => {
@@ -603,6 +605,19 @@ const TimetableManager = () => {
                             }}
                         >
                             <i className="bi bi-clock-history me-1"></i> <span className="d-none d-sm-inline">View History</span>
+                        </button>
+                        <button
+                            className="btn btn-outline-info text-nowrap"
+                            onClick={() => {
+                                if (!selectedSession || !selectedDepartment) {
+                                    toast.warning("Please select Session and Department first to manage generation permissions.");
+                                    return;
+                                }
+                                setShowGenPermsModal(true);
+                            }}
+                            title="Assign 1 Lead Timetable HOD & manage Re-generate permissions"
+                        >
+                            <i className="bi bi-shield-lock me-1"></i> <span className="d-none d-sm-inline">Gen. Permissions</span>
                         </button>
                         {(() => {
                             const offCount = departments.filter(d => Number(d.timetable_enabled) === 0).length;
@@ -1518,6 +1533,14 @@ const TimetableManager = () => {
                     </div>
                 </div>
             )}
+            <GenerationPermissionsModal
+                show={showGenPermsModal}
+                onHide={() => setShowGenPermsModal(false)}
+                sessionId={selectedSession}
+                departmentId={selectedDepartment}
+                departmentName={departments.find(d => d.id?.toString() === selectedDepartment?.toString())?.name || ''}
+                isSuperAdmin={true}
+            />
         </div>
     );
 };

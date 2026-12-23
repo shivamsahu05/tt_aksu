@@ -81,7 +81,7 @@ export const protect = async (req, res, next) => {
         // Always hydrate live role/department scoping from DB so stale JWTs never break or leak after user edits
         try {
             const [users] = await db.execute(
-                'SELECT id, username, mobile, role, department_id, teacher_id, accessible_departments, permissions, is_active FROM users WHERE id = ? LIMIT 1',
+                'SELECT id, username, mobile, role, department_id, teacher_id, accessible_departments, permissions, can_regenerate_timetable, is_active FROM users WHERE id = ? LIMIT 1',
                 [decoded.id]
             );
             if (users.length === 0 || users[0].is_active === 0) {
@@ -101,7 +101,8 @@ export const protect = async (req, res, next) => {
                 department_id: effectiveDeptId,
                 teacher_id: resolvedTeacherId,
                 accessible_departments: accessibleDepts,
-                permissions
+                permissions,
+                can_regenerate_timetable: liveUser.role === 'DEPARTMENT_ADMIN' ? Number(liveUser.can_regenerate_timetable || 0) : 0
             };
         } catch (dbErr) {
             // If transient DB hiccup occurs, fall back to decoded JWT claims safely

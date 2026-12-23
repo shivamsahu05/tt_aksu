@@ -45,6 +45,7 @@ const UserManagement = () => {
     const [isPermModalOpen, setIsPermModalOpen] = useState(false);
     const [selectedUserPerms, setSelectedUserPerms] = useState([]);
     const [selectedPermDeptId, setSelectedPermDeptId] = useState('');
+    const [canRegenTimetable, setCanRegenTimetable] = useState(false);
     const [isAnalyseModalOpen, setIsAnalyseModalOpen] = useState(false);
     const [uploadMode, setUploadMode] = useState('mixed');
 
@@ -138,6 +139,7 @@ const UserManagement = () => {
                 ? String(row.department_id)
                 : (currentUser?.role === 'DEPARTMENT_ADMIN' && currentUser?.department_id ? String(currentUser.department_id) : '')
         );
+        setCanRegenTimetable(row.role === 'DEPARTMENT_ADMIN' && Number(row.can_regenerate_timetable) === 1);
         setIsPermModalOpen(true);
     };
 
@@ -154,9 +156,11 @@ const UserManagement = () => {
 
         const deptObj = departments.find(d => String(d.id) === String(effectiveDeptId));
         const deptDisplay = deptObj ? `${deptObj.name}${deptObj.short_code ? ` (${deptObj.short_code})` : ''}` : 'None';
-        const permLabelsHtml = selectedUserPerms.length > 0
-            ? selectedUserPerms.map(pid => `<li>${MODULE_PERMISSIONS.find(m => m.id === pid)?.label || pid}</li>`).join('')
-            : '<li class="text-muted">No special permissions (Standard access only)</li>';
+        const permLabelsHtml = editingUser.role === 'DEPARTMENT_ADMIN'
+            ? `<li>${canRegenTimetable ? '<strong>Lead Timetable HOD (Unlimited Re-generation &amp; Grant Access)</strong>' : 'Standard HOD (1-Time Timetable Generation + Manual Edits)'}</li>`
+            : (selectedUserPerms.length > 0
+                ? selectedUserPerms.map(pid => `<li>${MODULE_PERMISSIONS.find(m => m.id === pid)?.label || pid}</li>`).join('')
+                : '<li class="text-muted">No special permissions (Standard access only)</li>');
 
         const confirmResult = await Swal.fire({
             title: 'Confirm Permission Changes?',
@@ -186,7 +190,10 @@ const UserManagement = () => {
                 department_id: editingUser.role === 'SUPER_ADMIN' ? null : effectiveDeptId,
                 mobile: editingUser.mobile || null,
                 teacher_id: editingUser.teacher_id || null,
-                permissions: selectedUserPerms
+                permissions: selectedUserPerms,
+                ...(currentUser.role === 'SUPER_ADMIN' && editingUser.role === 'DEPARTMENT_ADMIN'
+                    ? { can_regenerate_timetable: canRegenTimetable ? 1 : 0 }
+                    : {})
             });
             toast.success("Permissions updated");
             setIsPermModalOpen(false);
@@ -417,12 +424,21 @@ const UserManagement = () => {
         {
             header: 'Role',
             accessor: 'role',
-            render: (val) => {
+            render: (val, row) => {
                 let badgeClass = 'bg-secondary';
                 if (val === 'SUPER_ADMIN') badgeClass = 'bg-danger';
                 else if (val === 'DEPARTMENT_ADMIN') badgeClass = 'bg-primary';
                 else if (val === 'FACULTY') badgeClass = 'bg-info';
-                return <span className={`badge ${badgeClass} text-uppercase`}>{val?.replace('_', ' ')}</span>;
+                return (
+                    <div className="d-inline-flex align-items-center flex-wrap gap-1">
+                        <span className={`badge ${badgeClass} text-uppercase`}>{val?.replace('_', ' ')}</span>
+                        {val === 'DEPARTMENT_ADMIN' && Number(row.can_regenerate_timetable) === 1 && (
+                            <span className="badge bg-warning text-dark" title="Designated Lead Timetable HOD (Unlimited Re-generation)">
+                                <i className="bi bi-award-fill me-1"></i>Lead TT HOD
+                            </span>
+                        )}
+                    </div>
+                );
             }
         },
         {
@@ -470,7 +486,8 @@ const UserManagement = () => {
                     <button className="btn btn-sm btn-outline-warning" onClick={() => handlePwdChange(row)} title="Reset Password">
                         <i className="bi bi-key"></i>
                     </button>
-                    {['SUPER_ADMIN', 'DEPARTMENT_ADMIN'].includes(currentUser.role) && row.role === 'FACULTY' && (
+                    {((currentUser.role === 'SUPER_ADMIN' && ['FACULTY', 'DEPARTMENT_ADMIN'].includes(row.role)) ||
+                      (currentUser.role === 'DEPARTMENT_ADMIN' && row.role === 'FACULTY')) && (
                         <button className="btn btn-sm btn-outline-info" onClick={() => handleManagePermissions(row)} title="Manage Permissions">
                             <i className="bi bi-shield-lock me-1"></i>
                         </button>
@@ -876,6 +893,32 @@ const UserManagement = () => {
                             </div>
                         )}
 
+                        {currentUser.role === 'SUPER_ADMIN' && editingUser.role === 'DEPARTMENT_ADMIN' && (
+                            <div className="card border-warning bg-warning bg-opacity-10 mb-3">
+                                <div className="card-body py-2 px-3">
+                                    <div className="form-check form-switch d-flex align-items-start gap-2 mb-0">
+                                        <input
+                                            className="form-check-input mt-1 flex-shrink-0"
+                                            type="checkbox"
+                                            id="leadHodSwitch"
+                                            checked={canRegenTimetable}
+                                            onChange={(e) => setCanRegenTimetable(e.target.checked)}
+                                            style={{ width: '2.4em', height: '1.2em' }}
+                                        />
+                                        <label className="form-check-label" htmlFor="leadHodSwitch" style={{ cursor: 'pointer' }}>
+                                            <div className="fw-bold text-dark">
+                                                <i className="bi bi-award-fill text-warning me-1"></i>
+                                                Lead Timetable Generator HOD (Unlimited Re-generation)
+                                            </div>
+                                            <div className="small text-muted">
+                                                Strictly 1 HOD per department can hold this access. Allows unlimited timetable re-generation and granting re-generate permission to other HODs/Faculties in this department. Enabling it here automatically replaces any other Lead HOD in this department.
+                                            </div>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
                         <div className="list-group">
                             {MODULE_PERMISSIONS.map(perm => {
                                 const isAdmin = ['SUPER_ADMIN', 'DEPARTMENT_ADMIN'].includes(editingUser.role);
@@ -899,6 +942,9 @@ const UserManagement = () => {
                                         <div>
                                             <h6 className="mb-0">{perm.label}</h6>
                                             {isAdmin && <small className="text-muted">Admins have full access by default</small>}
+                                            {!isAdmin && perm.id === 'manage_timetable' && (
+                                                <small className="text-muted d-block">1-time auto-generate per session + unlimited manual edits (Super Admin or Lead HOD can grant additional regenerations).</small>
+                                            )}
                                         </div>
                                     </label>
                                 );

@@ -21,7 +21,11 @@ import {
     getGapAnalysis,
     cancelGeneration,
     activateTimetableHistory,
-    deactivateTimetableHistory
+    deactivateTimetableHistory,
+    getGenerationStatus,
+    getGenerationPermissions,
+    setLeadTimetableHod,
+    grantRegeneratePermission
 } from '../controllers/timetableController.js';
 import { protect, requireRole, departmentScope, hasPermission } from '../middlewares/authMiddleware.js';
 
@@ -39,6 +43,10 @@ router.get('/occupancy', getSlotOccupancy);
 router.get('/export-all-data', requireRole('SUPER_ADMIN'), exportAllTimetableData);
 router.get('/gap-analysis', getGapAnalysis);
 router.get('/history', getTimetableHistory);
+router.get('/generation-status', getGenerationStatus);
+router.get('/generation-permissions', hasPermission('manage_timetable'), getGenerationPermissions);
+router.post('/lead-hod', requireRole('SUPER_ADMIN'), setLeadTimetableHod);
+router.post('/grant-regenerate', hasPermission('manage_timetable'), grantRegeneratePermission);
 router.get('/', getTimetable);
 router.post('/', hasPermission('manage_timetable'), createTimetableSlot);
 router.post('/generate', hasPermission('manage_timetable'), generateTimetable);

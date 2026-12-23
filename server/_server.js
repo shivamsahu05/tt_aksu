@@ -794,6 +794,38 @@ const autoPatchDb = async () => {
         console.error('Error seeding ns2_api_key:', e.message);
     }
 
+    // Patch 4l: Timetable generation governance (1 Lead HOD per dept + 1-time generation quota tracking)
+    try {
+        const [uCols] = await db.query("SHOW COLUMNS FROM users");
+        if (!uCols.some(col => col.Field === 'can_regenerate_timetable')) {
+            await db.query("ALTER TABLE users ADD COLUMN can_regenerate_timetable TINYINT(1) NOT NULL DEFAULT 0 AFTER permissions");
+            console.log('Added can_regenerate_timetable column to users table.');
+        }
+        await db.query(`
+            CREATE TABLE IF NOT EXISTS timetable_generation_quotas (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                user_id INT(10) UNSIGNED NOT NULL,
+                department_id INT(10) UNSIGNED NOT NULL,
+                session_id INT(10) UNSIGNED NOT NULL,
+                initial_used TINYINT(1) NOT NULL DEFAULT 0,
+                grant_balance INT UNSIGNED NOT NULL DEFAULT 0,
+                used_count INT UNSIGNED NOT NULL DEFAULT 0,
+                last_generated_at DATETIME NULL,
+                last_granted_by INT(10) UNSIGNED NULL,
+                last_granted_at DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_tt_gen_quota (user_id, department_id, session_id),
+                KEY idx_tgq_dept_sess (department_id, session_id),
+                CONSTRAINT fk_tgq_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                CONSTRAINT fk_tgq_dept FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE,
+                CONSTRAINT fk_tgq_sess FOREIGN KEY (session_id) REFERENCES academic_sessions(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+        `);
+    } catch (e) {
+        console.error('Error patching timetable generation governance:', e.message);
+    }
+
     // Patch 5: SMS & WhatsApp Logs table for automated pre-class alerts & OTP delivery logs
     try {
         await db.query(`

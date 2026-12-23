@@ -182,6 +182,401 @@ export const analyzePreGeneration = async (req, res, next) => {
 };
 
 
+// Helper: Evaluate timetable generation & re-generation eligibility for a user
+const evaluateGenerationAccess = async (user, { sessionId, departmentId = null, scope = 'department', targetId = null }) => {
+    if (!user) return { canGenerate: false, isUnlimited: false, canManageGrants: false, reason: 'Unauthorized.' };
+
+    if (user.role === 'SUPER_ADMIN') {
+        let leadHod = null;
+        if (departmentId) {
+            const [lh] = await db.query(
+                "SELECT id, username FROM users WHERE department_id = ? AND role = 'DEPARTMENT_ADMIN' AND can_regenerate_timetable = 1 AND is_active = 1 LIMIT 1",
+                [departmentId]
+            );
+            if (lh.length > 0) leadHod = lh[0];
+        }
+        return {
+            canGenerate: true,
+            isUnlimited: true,
+            isLeadHod: false,
+            canManageGrants: true,
+            mode: 'unlimited',
+            initialUsed: 0,
+            grantBalance: 0,
+            usedCount: 0,
+            existingSlots: 0,
+            leadHod,
+            reason: 'Super Admin has unlimited timetable generation access.'
+        };
+    }
+
+    const isFacultyWithTimetable = user.role === 'FACULTY' && Array.isArray(user.permissions) && user.permissions.includes('manage_timetable');
+    if (user.role !== 'DEPARTMENT_ADMIN' && !isFacultyWithTimetable) {
+        return {
+            canGenerate: false,
+            isUnlimited: false,
+            isLeadHod: false,
+            canManageGrants: false,
+            reason: 'You do not have Timetable Manager permission.'
+        };
+    }
+
+    const effectiveDeptId = departmentId || user.department_id;
+    if (!effectiveDeptId) {
+        return {
+            canGenerate: false,
+            isUnlimited: false,
+            isLeadHod: false,
+            canManageGrants: false,
+            reason: 'Your account is not linked to a department.'
+        };
+    }
+
+    const [deptRows] = await db.query('SELECT timetable_enabled FROM departments WHERE id = ?', [effectiveDeptId]);
+    if (deptRows.length > 0 && deptRows[0].timetable_enabled === 0) {
+        return {
+            canGenerate: false,
+            isUnlimited: false,
+            isLeadHod: false,
+            canManageGrants: false,
+            reason: 'Timetable is currently turned OFF for your department by Super Admin.'
+        };
+    }
+
+    const [leadRows] = await db.query(
+        "SELECT id, username, can_regenerate_timetable FROM users WHERE department_id = ? AND role = 'DEPARTMENT_ADMIN' AND can_regenerate_timetable = 1 AND is_active = 1 LIMIT 1",
+        [effectiveDeptId]
+    );
+    const leadHod = leadRows.length > 0 ? { id: leadRows[0].id, username: leadRows[0].username } : null;
+
+    // Fetch live flag from DB for safety
+    const [uRows] = await db.query('SELECT can_regenerate_timetable, role FROM users WHERE id = ? LIMIT 1', [user.id]);
+    const isLeadHod = uRows.length > 0 && uRows[0].role === 'DEPARTMENT_ADMIN' && Number(uRows[0].can_regenerate_timetable) === 1;
+
+    if (isLeadHod) {
+        return {
+            canGenerate: true,
+            isUnlimited: true,
+            isLeadHod: true,
+            canManageGrants: true,
+            mode: 'lead_hod',
+            initialUsed: 0,
+            grantBalance: 0,
+            usedCount: 0,
+            existingSlots: 0,
+            leadHod,
+            reason: 'Designated Lead HOD: unlimited generation & permission management enabled.'
+        };
+    }
+
+    if (!sessionId) {
+        return {
+            canGenerate: false,
+            isUnlimited: false,
+            isLeadHod: false,
+            canManageGrants: false,
+            leadHod,
+            reason: 'Select an Academic Session to check generation availability.'
+        };
+    }
+
+    const [qRows] = await db.query(
+        'SELECT initial_used, grant_balance, used_count, last_generated_at FROM timetable_generation_quotas WHERE user_id = ? AND department_id = ? AND session_id = ? LIMIT 1',
+        [user.id, effectiveDeptId, sessionId]
+    );
+    const initialUsed = qRows.length > 0 ? Number(qRows[0].initial_used || 0) : 0;
+    const grantBalance = qRows.length > 0 ? Number(qRows[0].grant_balance || 0) : 0;
+    const usedCount = qRows.length > 0 ? Number(qRows[0].used_count || 0) : 0;
+
+    let slotSql = `
+        SELECT COUNT(*) as cnt
+        FROM timetable t
+        JOIN sections sec ON t.section_id = sec.id
+        JOIN classes c ON sec.class_id = c.id
+        WHERE t.session_id = ? AND c.department_id = ? AND t.status = 'active'
+    `;
+    const slotParams = [sessionId, effectiveDeptId];
+    if (scope === 'class' && targetId) {
+        slotSql += ' AND c.id = ?';
+        slotParams.push(targetId);
+    }
+    const [slotCountRows] = await db.query(slotSql, slotParams);
+    const existingSlots = Number(slotCountRows[0]?.cnt || 0);
+
+    if (grantBalance > 0) {
+        return {
+            canGenerate: true,
+            isUnlimited: false,
+            isLeadHod: false,
+            canManageGrants: false,
+            mode: 'grant',
+            initialUsed,
+            grantBalance,
+            usedCount,
+            existingSlots,
+            leadHod,
+            reason: `Re-generation permission granted (${grantBalance} available).`
+        };
+    }
+
+    if (initialUsed === 0 && existingSlots === 0) {
+        return {
+            canGenerate: true,
+            isUnlimited: false,
+            isLeadHod: false,
+            canManageGrants: false,
+            mode: 'initial',
+            initialUsed,
+            grantBalance,
+            usedCount,
+            existingSlots,
+            leadHod,
+            reason: '1-time initial generation available.'
+        };
+    }
+
+    const reason = initialUsed >= 1
+        ? `Your 1-time timetable generation permission is already used for this session. Manual edits are allowed, or ask Super Admin${leadHod ? ` / Lead HOD (${leadHod.username})` : ' / your department Lead HOD'} to grant re-generation permission.`
+        : `A timetable already exists for this department/session. Only Super Admin${leadHod ? ` or Lead HOD (${leadHod.username})` : ' or the designated Lead HOD'} can regenerate or grant re-generation permission.`;
+
+    return {
+        canGenerate: false,
+        isUnlimited: false,
+        isLeadHod: false,
+        canManageGrants: false,
+        mode: 'locked',
+        initialUsed,
+        grantBalance,
+        usedCount,
+        existingSlots,
+        leadHod,
+        reason
+    };
+};
+
+// @route   GET /api/timetable/generation-status
+export const getGenerationStatus = async (req, res, next) => {
+    try {
+        let { session_id, department_id, scope = 'department', target_id = null } = req.query;
+        if (isDeptScopedUser(req)) {
+            department_id = req.departmentId || req.user.department_id;
+        }
+        const status = await evaluateGenerationAccess(req.user, {
+            sessionId: session_id ? parseInt(session_id, 10) : null,
+            departmentId: department_id ? parseInt(department_id, 10) : null,
+            scope,
+            targetId: target_id ? parseInt(target_id, 10) : null
+        });
+        res.json({ success: true, data: status });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   GET /api/timetable/generation-permissions
+// Lists HODs & timetable-permitted faculty of a department with their lead status and quota for a session
+export const getGenerationPermissions = async (req, res, next) => {
+    try {
+        let { department_id, session_id } = req.query;
+        if (isDeptScopedUser(req)) {
+            department_id = req.departmentId || req.user.department_id;
+            const [uRows] = await db.query('SELECT can_regenerate_timetable, role FROM users WHERE id = ?', [req.user.id]);
+            const isLeadHod = uRows.length > 0 && uRows[0].role === 'DEPARTMENT_ADMIN' && Number(uRows[0].can_regenerate_timetable) === 1;
+            if (!isLeadHod) {
+                return res.status(403).json({ success: false, message: 'Only Super Admin or the designated Lead HOD can manage generation permissions.' });
+            }
+        }
+        if (!department_id) {
+            return res.status(400).json({ success: false, message: 'Department ID is required.' });
+        }
+        if (!session_id) {
+            const [activeSess] = await db.query('SELECT id FROM academic_sessions WHERE is_active = 1 LIMIT 1');
+            if (activeSess.length > 0) session_id = activeSess[0].id;
+            else return res.status(400).json({ success: false, message: 'Session ID is required.' });
+        }
+
+        const [users] = await db.query(`
+            SELECT u.id, u.username, u.email, u.role, u.department_id, u.permissions, u.can_regenerate_timetable,
+                   COALESCE(t.full_name, u.username) as display_name, t.employee_code,
+                   COALESCE(q.initial_used, 0) as initial_used,
+                   COALESCE(q.grant_balance, 0) as grant_balance,
+                   COALESCE(q.used_count, 0) as used_count,
+                   q.last_generated_at, q.last_granted_at
+            FROM users u
+            LEFT JOIN teachers t ON u.teacher_id = t.id
+            LEFT JOIN timetable_generation_quotas q
+                ON q.user_id = u.id AND q.department_id = ? AND q.session_id = ?
+            WHERE u.department_id = ? AND u.is_active = 1
+              AND u.role IN ('DEPARTMENT_ADMIN', 'FACULTY')
+            ORDER BY u.role ASC, u.can_regenerate_timetable DESC, display_name ASC
+        `, [department_id, session_id, department_id]);
+
+        const filtered = users.filter(u => {
+            if (u.role === 'DEPARTMENT_ADMIN') return true;
+            let perms = [];
+            try {
+                perms = typeof u.permissions === 'string' ? JSON.parse(u.permissions) : (u.permissions || []);
+            } catch { perms = []; }
+            return Array.isArray(perms) && perms.includes('manage_timetable');
+        }).map(u => ({
+            id: u.id,
+            username: u.username,
+            display_name: u.display_name,
+            employee_code: u.employee_code || '',
+            role: u.role,
+            can_regenerate_timetable: u.role === 'DEPARTMENT_ADMIN' ? Number(u.can_regenerate_timetable || 0) : 0,
+            initial_used: Number(u.initial_used || 0),
+            grant_balance: Number(u.grant_balance || 0),
+            used_count: Number(u.used_count || 0),
+            last_generated_at: u.last_generated_at,
+            last_granted_at: u.last_granted_at
+        }));
+
+        res.json({ success: true, session_id: parseInt(session_id, 10), department_id: parseInt(department_id, 10), data: filtered });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   POST /api/timetable/lead-hod (Super Admin only)
+// Designates strictly ONE HOD (DEPARTMENT_ADMIN) per department with unlimited timetable generation
+export const setLeadTimetableHod = async (req, res, next) => {
+    let connection;
+    try {
+        if (req.user?.role !== 'SUPER_ADMIN') {
+            return res.status(403).json({ success: false, message: 'Only Super Admin can designate the Lead Timetable HOD.' });
+        }
+        const { department_id, user_id } = req.body;
+        if (!department_id) {
+            return res.status(400).json({ success: false, message: 'Department ID is required.' });
+        }
+
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+
+        if (user_id) {
+            const [targetRows] = await connection.query(
+                "SELECT id, username, role, department_id FROM users WHERE id = ? AND is_active = 1 LIMIT 1",
+                [user_id]
+            );
+            if (targetRows.length === 0) {
+                await connection.rollback();
+                return res.status(404).json({ success: false, message: 'Target HOD user not found or inactive.' });
+            }
+            const tUser = targetRows[0];
+            if (tUser.role !== 'DEPARTMENT_ADMIN' || Number(tUser.department_id) !== Number(department_id)) {
+                await connection.rollback();
+                return res.status(400).json({ success: false, message: 'Only a Department Admin (HOD) of this department can be designated as Lead Timetable HOD.' });
+            }
+        }
+
+        await connection.query(
+            "UPDATE users SET can_regenerate_timetable = 0 WHERE department_id = ?",
+            [department_id]
+        );
+        if (user_id) {
+            await connection.query(
+                "UPDATE users SET can_regenerate_timetable = 1 WHERE id = ?",
+                [user_id]
+            );
+        }
+
+        await connection.query(
+            `INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`,
+            [req.user.id, 'set_lead_timetable_hod', 'users', JSON.stringify({ department_id, user_id: user_id || null })]
+        );
+
+        await connection.commit();
+        res.json({
+            success: true,
+            message: user_id
+                ? 'Lead Timetable HOD designated for this department (1 per department).'
+                : 'Lead Timetable HOD designation cleared for this department.'
+        });
+    } catch (error) {
+        if (connection) await connection.rollback().catch(() => {});
+        next(error);
+    } finally {
+        if (connection) connection.release();
+    }
+};
+
+// @route   POST /api/timetable/grant-regenerate (Super Admin or department's 1 Lead HOD)
+// Grants (+1 or +N) or revokes unused extra timetable generation permission for an HOD or Faculty
+export const grantRegeneratePermission = async (req, res, next) => {
+    try {
+        let { user_id, department_id, session_id, delta = 1 } = req.body;
+        if (!user_id || !session_id) {
+            return res.status(400).json({ success: false, message: 'User ID and Session ID are required.' });
+        }
+
+        if (req.user?.role !== 'SUPER_ADMIN') {
+            department_id = req.departmentId || req.user.department_id;
+            const [uRows] = await db.query('SELECT can_regenerate_timetable, role FROM users WHERE id = ?', [req.user.id]);
+            const isLeadHod = uRows.length > 0 && uRows[0].role === 'DEPARTMENT_ADMIN' && Number(uRows[0].can_regenerate_timetable) === 1;
+            if (!isLeadHod) {
+                return res.status(403).json({ success: false, message: 'Only Super Admin or the designated Lead HOD can grant re-generation permission.' });
+            }
+        }
+
+        if (!department_id) {
+            return res.status(400).json({ success: false, message: 'Department ID is required.' });
+        }
+
+        const [targetRows] = await db.query(
+            'SELECT id, username, role, department_id, is_active FROM users WHERE id = ? LIMIT 1',
+            [user_id]
+        );
+        if (targetRows.length === 0 || targetRows[0].is_active === 0) {
+            return res.status(404).json({ success: false, message: 'Target user not found or inactive.' });
+        }
+        const targetUser = targetRows[0];
+        if (Number(targetUser.department_id) !== Number(department_id)) {
+            return res.status(403).json({ success: false, message: 'Target user does not belong to this department.' });
+        }
+
+        const numDelta = parseInt(delta, 10);
+        if (Number.isNaN(numDelta) || numDelta === 0) {
+            return res.status(400).json({ success: false, message: 'Delta must be a non-zero integer.' });
+        }
+
+        const [existing] = await db.query(
+            'SELECT id, grant_balance FROM timetable_generation_quotas WHERE user_id = ? AND department_id = ? AND session_id = ? LIMIT 1',
+            [user_id, department_id, session_id]
+        );
+
+        let nextBalance = Math.max(0, numDelta);
+        if (existing.length > 0) {
+            nextBalance = Math.max(0, Number(existing[0].grant_balance || 0) + numDelta);
+            await db.query(
+                'UPDATE timetable_generation_quotas SET grant_balance = ?, last_granted_by = ?, last_granted_at = NOW() WHERE id = ?',
+                [nextBalance, req.user.id, existing[0].id]
+            );
+        } else {
+            await db.query(
+                `INSERT INTO timetable_generation_quotas (user_id, department_id, session_id, initial_used, grant_balance, used_count, last_granted_by, last_granted_at)
+                 VALUES (?, ?, ?, 0, ?, 0, ?, NOW())`,
+                [user_id, department_id, session_id, nextBalance, req.user.id]
+            );
+        }
+
+        await db.query(
+            `INSERT INTO audit_logs (user_id, action, table_name, record_id, new_value) VALUES (?, ?, ?, ?, ?)`,
+            [req.user.id, 'grant_timetable_regenerate', 'timetable_generation_quotas', user_id, JSON.stringify({ department_id, session_id, delta: numDelta, grant_balance: nextBalance })]
+        );
+
+        res.json({
+            success: true,
+            grant_balance: nextBalance,
+            message: numDelta > 0
+                ? `Granted re-generation permission to ${targetUser.username} (Available grants: ${nextBalance}).`
+                : `Updated grant balance for ${targetUser.username} (Available grants: ${nextBalance}).`
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 // @route   POST /api/timetable/generate
 export const generateTimetable = async (req, res, next) => {
     try {
@@ -195,19 +590,41 @@ export const generateTimetable = async (req, res, next) => {
             return res.status(400).json({ success: false, message: 'Session ID is required.' });
         }
 
-        // Authorization check
+        let effectiveDeptId = null;
         if (req.user.role === 'DEPARTMENT_ADMIN' || (req.user.role === 'FACULTY' && req.user.permissions?.includes('manage_timetable'))) {
-            scope = 'department';
-            target_id = req.departmentId || req.user.department_id;
-            if (!target_id) {
+            effectiveDeptId = req.departmentId || req.user.department_id;
+            if (!effectiveDeptId) {
                 return res.status(400).json({ success: false, message: 'Your account is not linked to a department.' });
             }
-            const [deptRows] = await db.query('SELECT timetable_enabled FROM departments WHERE id = ?', [target_id]);
-            if (deptRows.length > 0 && deptRows[0].timetable_enabled === 0) {
-                return res.status(403).json({ success: false, message: 'Timetable is currently turned OFF for your department by Super Admin.' });
+            if (scope === 'class' && target_id) {
+                // Verify class belongs to user's department
+                const [clsCheck] = await db.query('SELECT department_id FROM classes WHERE id = ? LIMIT 1', [target_id]);
+                if (clsCheck.length === 0 || Number(clsCheck[0].department_id) !== Number(effectiveDeptId)) {
+                    return res.status(403).json({ success: false, message: 'Forbidden: Class does not belong to your department.' });
+                }
+            } else {
+                scope = 'department';
+                target_id = effectiveDeptId;
             }
         } else if (req.user.role !== 'SUPER_ADMIN') {
             return res.status(403).json({ success: false, message: 'Forbidden' });
+        } else {
+            if (scope === 'department' && target_id) effectiveDeptId = parseInt(target_id, 10);
+        }
+
+        const genAccess = await evaluateGenerationAccess(req.user, {
+            sessionId: parseInt(session_id, 10),
+            departmentId: effectiveDeptId,
+            scope,
+            targetId: target_id ? parseInt(target_id, 10) : null
+        });
+
+        if (!genAccess.canGenerate) {
+            return res.status(403).json({
+                success: false,
+                code: 'GENERATION_LOCKED',
+                message: genAccess.reason
+            });
         }
 
         // Log generation start
@@ -221,6 +638,34 @@ export const generateTimetable = async (req, res, next) => {
             targetId: target_id,
             userId: req.user.id
         });
+
+        // Consume 1-time / grant quota only for non-unlimited users after successful non-cancelled generation
+        if (!genAccess.isUnlimited && effectiveDeptId && !global.cancelTimetableGeneration[session_id] && !result?.cancelled && Number(result?.count || 0) > 0) {
+            const [qRows] = await db.query(
+                'SELECT id, initial_used, grant_balance, used_count FROM timetable_generation_quotas WHERE user_id = ? AND department_id = ? AND session_id = ? LIMIT 1',
+                [req.user.id, effectiveDeptId, session_id]
+            );
+            if (qRows.length > 0) {
+                const q = qRows[0];
+                if (Number(q.grant_balance) > 0) {
+                    await db.query(
+                        'UPDATE timetable_generation_quotas SET grant_balance = GREATEST(grant_balance - 1, 0), used_count = used_count + 1, last_generated_at = NOW() WHERE id = ?',
+                        [q.id]
+                    );
+                } else {
+                    await db.query(
+                        'UPDATE timetable_generation_quotas SET initial_used = 1, used_count = used_count + 1, last_generated_at = NOW() WHERE id = ?',
+                        [q.id]
+                    );
+                }
+            } else {
+                await db.query(
+                    `INSERT INTO timetable_generation_quotas (user_id, department_id, session_id, initial_used, grant_balance, used_count, last_generated_at)
+                     VALUES (?, ?, ?, 1, 0, 1, NOW())`,
+                    [req.user.id, effectiveDeptId, session_id]
+                );
+            }
+        }
 
         // Log generation complete
         await db.query(`INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)`,

@@ -9,7 +9,7 @@ xlsx.set_fs(fs);
 export const getUsers = async (req, res, next) => {
     try {
         let query = `
-            SELECT u.id, u.username, u.email, u.mobile, u.is_active, u.failed_login_attempts, u.created_at, u.accessible_departments, u.permissions, u.role, u.department_id, u.teacher_id, d.name as department_name, d.short_code as department_code, t.full_name as teacher_name
+            SELECT u.id, u.username, u.email, u.mobile, u.is_active, u.failed_login_attempts, u.created_at, u.accessible_departments, u.permissions, u.can_regenerate_timetable, u.role, u.department_id, u.teacher_id, d.name as department_name, d.short_code as department_code, t.full_name as teacher_name
             FROM users u
             LEFT JOIN departments d ON u.department_id = d.id
             LEFT JOIN teachers t ON u.teacher_id = t.id
@@ -80,7 +80,7 @@ export const createUser = async (req, res, next) => {
 export const updateUser = async (req, res, next) => {
     try {
         const { id } = req.params;
-        let { email, role, department_id, is_active, accessible_departments, permissions, mobile, teacher_id } = req.body;
+        let { email, role, department_id, is_active, accessible_departments, permissions, can_regenerate_timetable, mobile, teacher_id } = req.body;
 
         if (req.user.role === 'DEPARTMENT_ADMIN') {
             const [targetUser] = await db.query('SELECT department_id FROM users WHERE id = ?', [id]);
@@ -89,6 +89,7 @@ export const updateUser = async (req, res, next) => {
             }
             role = 'FACULTY';
             department_id = req.user.department_id;
+            can_regenerate_timetable = undefined; // Only Super Admin can set Lead HOD flag
         }
 
         const finalDepartmentId = role === 'SUPER_ADMIN' ? null : (department_id || null);
@@ -100,7 +101,7 @@ export const updateUser = async (req, res, next) => {
             }
         }
 
-        const [existingUsers] = await db.query('SELECT permissions, accessible_departments FROM users WHERE id = ?', [id]);
+        const [existingUsers] = await db.query('SELECT permissions, accessible_departments, can_regenerate_timetable FROM users WHERE id = ?', [id]);
         if (existingUsers.length === 0) {
             return res.status(404).json({ success: false, message: 'User not found.' });
         }
@@ -112,8 +113,20 @@ export const updateUser = async (req, res, next) => {
             ? (permissions ? JSON.stringify(permissions) : null)
             : existingUser.permissions;
 
-        let updateQuery = `UPDATE users SET email = ?, role = ?, department_id = ?, is_active = ?, accessible_departments = ?, permissions = ?, mobile = ?, teacher_id = ?`;
-        const queryParams = [email, role, finalDepartmentId, is_active, finalAccessibleDepts, finalPermissions, mobile || null, teacher_id || null];
+        let finalCanRegen = Number(existingUser.can_regenerate_timetable || 0);
+        if (req.user.role === 'SUPER_ADMIN' && can_regenerate_timetable !== undefined) {
+            finalCanRegen = (role === 'DEPARTMENT_ADMIN' && finalDepartmentId && (can_regenerate_timetable === 1 || can_regenerate_timetable === true || can_regenerate_timetable === '1')) ? 1 : 0;
+        } else if (role !== 'DEPARTMENT_ADMIN') {
+            finalCanRegen = 0;
+        }
+
+        // Enforce strictly 1 Lead HOD per department
+        if (finalCanRegen === 1 && finalDepartmentId) {
+            await db.query("UPDATE users SET can_regenerate_timetable = 0 WHERE department_id = ? AND id != ?", [finalDepartmentId, id]);
+        }
+
+        let updateQuery = `UPDATE users SET email = ?, role = ?, department_id = ?, is_active = ?, accessible_departments = ?, permissions = ?, can_regenerate_timetable = ?, mobile = ?, teacher_id = ?`;
+        const queryParams = [email, role, finalDepartmentId, is_active, finalAccessibleDepts, finalPermissions, finalCanRegen, mobile || null, teacher_id || null];
         
         if (is_active === 1 || is_active === true || is_active === "1") {
             updateQuery += `, failed_login_attempts = 0`;

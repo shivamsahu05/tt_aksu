@@ -12,6 +12,7 @@ import ManualEditModal from '../../components/timetable/ManualEditModal';
 import TimetableHistoryModal from '../../components/timetable/TimetableHistoryModal';
 import HiddenSlotsModal from '../../components/timetable/HiddenSlotsModal';
 import GapAnalysisModal from '../../components/timetable/GapAnalysisModal';
+import GenerationPermissionsModal from '../../components/timetable/GenerationPermissionsModal';
 import * as XLSX from 'xlsx';
 import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
 
@@ -130,6 +131,28 @@ const TimetableManager = () => {
     const [editingEntries, setEditingEntries] = useState([]);
     const [editMeta, setEditMeta] = useState(null);
     const [showGapAnalysisModal, setShowGapAnalysisModal] = useState(false);
+    const [genStatus, setGenStatus] = useState(null);
+    const [showGenPermsModal, setShowGenPermsModal] = useState(false);
+
+    const fetchGenerationStatus = async () => {
+        if (!selectedSession || !selectedDepartment) {
+            setGenStatus(null);
+            return;
+        }
+        try {
+            const res = await api.get('/timetable/generation-status', {
+                params: {
+                    session_id: selectedSession,
+                    department_id: selectedDepartment
+                }
+            });
+            if (res.data?.success) {
+                setGenStatus(res.data.data);
+            }
+        } catch {
+            // Keep silent if status fails
+        }
+    };
 
     useEffect(() => {
         api.get('/sessions?limit=100').then(res => {
@@ -199,6 +222,10 @@ const TimetableManager = () => {
         setViewingHistoryBatch(null);
     }, [selectedDepartment, selectedSession]);
 
+    useEffect(() => {
+        fetchGenerationStatus();
+    }, [selectedDepartment, selectedSession]);
+
     const fetchTimetable = async () => {
         const timestamp = Date.now();
         const batchParam = viewingHistoryBatch ? `&batch_id=${viewingHistoryBatch}` : '';
@@ -239,6 +266,23 @@ const TimetableManager = () => {
 
     const handleGenerate = async () => {
         if (!selectedSession) { toast.warning('Please select an Academic Session first.'); return; }
+        if (genStatus && !genStatus.canGenerate) {
+            Swal.fire({
+                title: 'Generation Permission Required',
+                html: `
+                    <div class="text-start small">
+                        <p class="mb-2">${genStatus.reason}</p>
+                        <div class="alert alert-info border-0 py-2 px-3 mb-0">
+                            <i class="bi bi-pencil-square me-1"></i>
+                            You can still perform <strong>manual slot edits</strong> directly on the timetable grid.
+                        </div>
+                    </div>
+                `,
+                icon: 'info',
+                confirmButtonColor: '#6366f1'
+            });
+            return;
+        }
 
         const { value: formValues } = await Swal.fire({
             title: 'Generate Timetable',
@@ -504,6 +548,7 @@ const TimetableManager = () => {
                         confirmButtonColor: '#6366f1'
                     });
                     fetchTimetable();
+                    fetchGenerationStatus();
                 }
             } catch (err) {
                 Swal.fire('Error', err.response?.data?.message || 'Generation failed', 'error');
@@ -553,11 +598,20 @@ const TimetableManager = () => {
                         >
                             <i className="bi bi-clock-history me-1"></i> <span className="d-none d-sm-inline">View History</span>
                         </button>
+                        {genStatus?.canManageGrants && (
+                            <button
+                                className="btn btn-outline-info text-nowrap"
+                                onClick={() => setShowGenPermsModal(true)}
+                                title="Grant timetable re-generation permission to other HODs or Faculty"
+                            >
+                                <i className="bi bi-shield-lock me-1"></i> <span className="d-none d-sm-inline">Gen. Permissions</span>
+                            </button>
+                        )}
                     </div>
                 }
                 actionButton={{
-                    label: "Generate Timetable",
-                    icon: "bi-magic",
+                    label: (genStatus && !genStatus.canGenerate) ? "Generate Locked (Edit Only)" : "Generate Timetable",
+                    icon: (genStatus && !genStatus.canGenerate) ? "bi-lock-fill" : "bi-magic",
                     onClick: handleGenerate
                 }}
             />
@@ -616,6 +670,37 @@ const TimetableManager = () => {
                 </div>
 
                 {/* Section info strip */}
+                {genStatus && (
+                    <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 pt-2 border-top small">
+                        <div className="d-flex align-items-center flex-wrap gap-2">
+                            {genStatus.isLeadHod || genStatus.isUnlimited ? (
+                                <span className="badge bg-warning text-dark px-2 py-1">
+                                    <i className="bi bi-award-fill me-1"></i>Lead Timetable HOD · Unlimited Generate
+                                </span>
+                            ) : genStatus.canGenerate && genStatus.mode === 'grant' ? (
+                                <span className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-2 py-1">
+                                    <i className="bi bi-unlock-fill me-1"></i>Re-generate Granted ({genStatus.grantBalance} available)
+                                </span>
+                            ) : genStatus.canGenerate ? (
+                                <span className="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 px-2 py-1">
+                                    <i className="bi bi-1-circle-fill me-1"></i>1-Time Initial Generate Available
+                                </span>
+                            ) : (
+                                <span className="badge bg-secondary bg-opacity-10 text-secondary border px-2 py-1">
+                                    <i className="bi bi-lock-fill me-1"></i>Auto-Generate Locked · Manual Edits Allowed
+                                </span>
+                            )}
+                            {!genStatus.isUnlimited && !genStatus.canGenerate && (
+                                <span className="text-muted" style={{ fontSize: '0.78rem' }}>{genStatus.reason}</span>
+                            )}
+                        </div>
+                        {genStatus.leadHod && !genStatus.isLeadHod && (
+                            <span className="text-muted" style={{ fontSize: '0.78rem' }}>
+                                Lead HOD: <strong>{genStatus.leadHod.username}</strong>
+                            </span>
+                        )}
+                    </div>
+                )}
                 {sectionInfo && (
                     <div style={{
                         display: 'flex', gap: '20px', flexWrap: 'wrap',
@@ -1350,6 +1435,16 @@ const TimetableManager = () => {
                 sessionId={selectedSession}
                 departmentId={selectedDepartment}
                 departmentName={departments.find(d => d.id?.toString() === selectedDepartment?.toString())?.name || ''}
+            />
+
+            <GenerationPermissionsModal
+                show={showGenPermsModal}
+                onHide={() => setShowGenPermsModal(false)}
+                sessionId={selectedSession}
+                departmentId={selectedDepartment}
+                departmentName={departments.find(d => d.id?.toString() === selectedDepartment?.toString())?.name || ''}
+                isSuperAdmin={false}
+                onUpdated={fetchGenerationStatus}
             />
         </div>
     );
