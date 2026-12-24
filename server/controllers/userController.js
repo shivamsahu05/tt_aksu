@@ -16,7 +16,13 @@ export const getUsers = async (req, res, next) => {
         `;
         let params = [];
         if (req.user.role === 'DEPARTMENT_ADMIN') {
-            query += ` WHERE u.department_id = ? AND u.role = 'FACULTY' `;
+            const [adminRows] = await db.query('SELECT can_regenerate_timetable FROM users WHERE id = ? LIMIT 1', [req.user.id]);
+            const isLeadHod = adminRows.length > 0 && Number(adminRows[0].can_regenerate_timetable) === 1;
+            if (isLeadHod) {
+                query += ` WHERE u.department_id = ? AND u.role IN ('DEPARTMENT_ADMIN', 'FACULTY') `;
+            } else {
+                query += ` WHERE u.department_id = ? AND u.role = 'FACULTY' `;
+            }
             params.push(req.user.department_id);
         }
         query += ` ORDER BY u.created_at DESC `;
@@ -83,18 +89,22 @@ export const updateUser = async (req, res, next) => {
         let { email, role, department_id, is_active, accessible_departments, permissions, can_regenerate_timetable, mobile, teacher_id } = req.body;
 
         if (req.user.role === 'DEPARTMENT_ADMIN') {
-            const [targetUser] = await db.query('SELECT department_id FROM users WHERE id = ?', [id]);
-            if (targetUser.length === 0 || targetUser[0].department_id !== req.user.department_id) {
-                return res.status(403).json({ success: false, message: 'Forbidden. Cannot modify users from other departments.' });
+            const [targetUser] = await db.query('SELECT id, department_id, role FROM users WHERE id = ?', [id]);
+            if (targetUser.length === 0 || targetUser[0].department_id !== req.user.department_id || targetUser[0].role === 'SUPER_ADMIN') {
+                return res.status(403).json({ success: false, message: 'Forbidden. Cannot modify users from other departments or Super Admin.' });
             }
-            if (permissions !== undefined) {
-                const [adminRows] = await db.query('SELECT can_regenerate_timetable FROM users WHERE id = ? LIMIT 1', [req.user.id]);
-                const isLeadHod = adminRows.length > 0 && Number(adminRows[0].can_regenerate_timetable) === 1;
-                if (!isLeadHod) {
-                    return res.status(403).json({ success: false, message: 'Forbidden. Only Super Admin or the designated Lead HOD can manage user permissions.' });
-                }
+            const [adminRows] = await db.query('SELECT can_regenerate_timetable FROM users WHERE id = ? LIMIT 1', [req.user.id]);
+            const isLeadHod = adminRows.length > 0 && Number(adminRows[0].can_regenerate_timetable) === 1;
+            if (targetUser[0].role === 'DEPARTMENT_ADMIN' && !isLeadHod) {
+                return res.status(403).json({ success: false, message: 'Forbidden. Only Super Admin or Lead HOD can manage other HOD accounts.' });
             }
-            role = 'FACULTY';
+            if (Number(targetUser[0].id) === Number(req.user.id) && is_active !== undefined && Number(is_active) === 0) {
+                return res.status(403).json({ success: false, message: 'Forbidden. You cannot deactivate your own account.' });
+            }
+            if (permissions !== undefined && !isLeadHod) {
+                return res.status(403).json({ success: false, message: 'Forbidden. Only Super Admin or the designated Lead HOD can manage user permissions.' });
+            }
+            role = targetUser[0].role === 'DEPARTMENT_ADMIN' ? 'DEPARTMENT_ADMIN' : 'FACULTY';
             department_id = req.user.department_id;
             can_regenerate_timetable = undefined; // Only Super Admin can set Lead HOD flag
         }
@@ -163,8 +173,13 @@ export const changePassword = async (req, res, next) => {
         if (user.length === 0) return res.status(404).json({ success: false, message: 'User not found' });
 
         if (req.user.role === 'DEPARTMENT_ADMIN') {
-            if (user[0].department_id !== req.user.department_id) {
-                return res.status(403).json({ success: false, message: 'Forbidden. Cannot reset password for users in other departments.' });
+            if (user[0].department_id !== req.user.department_id || user[0].role === 'SUPER_ADMIN') {
+                return res.status(403).json({ success: false, message: 'Forbidden. Cannot reset password for users in other departments or Super Admin.' });
+            }
+            const [adminRows] = await db.query('SELECT can_regenerate_timetable FROM users WHERE id = ? LIMIT 1', [req.user.id]);
+            const isLeadHod = adminRows.length > 0 && Number(adminRows[0].can_regenerate_timetable) === 1;
+            if (user[0].role === 'DEPARTMENT_ADMIN' && !isLeadHod) {
+                return res.status(403).json({ success: false, message: 'Forbidden. Only Super Admin or the designated Lead HOD can reset another HOD password.' });
             }
         }
 
@@ -194,12 +209,23 @@ export const changePassword = async (req, res, next) => {
 // @route   DELETE /api/users/:id
 export const deleteUser = async (req, res, next) => {
     try {
-        if (req.user.role === 'DEPARTMENT_ADMIN') {
-            return res.status(403).json({ success: false, message: 'Forbidden. Department Admins cannot delete users.' });
-        }
         const { id } = req.params;
         if (id == req.user.id) {
             return res.status(400).json({ success: false, message: 'Cannot delete your own account' });
+        }
+        if (req.user.role === 'DEPARTMENT_ADMIN') {
+            const [adminRows] = await db.query('SELECT can_regenerate_timetable FROM users WHERE id = ? LIMIT 1', [req.user.id]);
+            const isLeadHod = adminRows.length > 0 && Number(adminRows[0].can_regenerate_timetable) === 1;
+            if (!isLeadHod) {
+                return res.status(403).json({ success: false, message: 'Forbidden. Only Super Admin or the designated Lead HOD can delete users.' });
+            }
+            const [targetUser] = await db.query('SELECT id, role, department_id FROM users WHERE id = ? LIMIT 1', [id]);
+            if (targetUser.length === 0) {
+                return res.status(404).json({ success: false, message: 'User not found' });
+            }
+            if (targetUser[0].department_id !== req.user.department_id || targetUser[0].role === 'SUPER_ADMIN') {
+                return res.status(403).json({ success: false, message: 'Forbidden. Cannot delete users outside your department or Super Admin.' });
+            }
         }
         await db.query(`DELETE FROM users WHERE id = ?`, [id]);
         await db.query(`INSERT INTO audit_logs (user_id, action, table_name, record_id) VALUES (?, ?, ?, ?)`, 

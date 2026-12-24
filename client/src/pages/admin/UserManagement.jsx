@@ -22,9 +22,10 @@ const MODULE_PERMISSIONS = [
 
 const UserManagement = () => {
     const { user: currentUser } = useAuth();
+    const isLeadHod =
+        currentUser?.role === 'DEPARTMENT_ADMIN' && Number(currentUser?.can_regenerate_timetable) === 1;
     const canManageModulePermissions =
-        currentUser?.role === 'SUPER_ADMIN' ||
-        (currentUser?.role === 'DEPARTMENT_ADMIN' && Number(currentUser?.can_regenerate_timetable) === 1);
+        currentUser?.role === 'SUPER_ADMIN' || isLeadHod;
     const [users, setUsers] = useState([]);
     const [page, setPage] = useState(1);
     const [searchTerm, setSearchTerm] = useState('');
@@ -49,6 +50,11 @@ const UserManagement = () => {
     const [selectedUserPerms, setSelectedUserPerms] = useState([]);
     const [selectedPermDeptId, setSelectedPermDeptId] = useState('');
     const [canRegenTimetable, setCanRegenTimetable] = useState(false);
+    const [permSessions, setPermSessions] = useState([]);
+    const [permSessionId, setPermSessionId] = useState('');
+    const [permUserQuota, setPermUserQuota] = useState(null);
+    const [loadingPermQuota, setLoadingPermQuota] = useState(false);
+    const [grantBusy, setGrantBusy] = useState(false);
     const [isAnalyseModalOpen, setIsAnalyseModalOpen] = useState(false);
     const [uploadMode, setUploadMode] = useState('mixed');
 
@@ -69,13 +75,20 @@ const UserManagement = () => {
     const fetchData = async () => {
         try {
             setLoading(true);
-            const [userRes, deptRes] = await Promise.all([
+            const [userRes, deptRes, sessRes] = await Promise.all([
                 api.get('/users'),
-                api.get('/departments?limit=100')
+                api.get('/departments?limit=100'),
+                api.get('/sessions?limit=50').catch(() => ({ data: { data: [] } }))
             ]);
             setUsers(userRes.data.data);
             if (deptRes.data.success) {
                 setDepartments(deptRes.data.data);
+            }
+            const sessList = sessRes.data?.data || [];
+            setPermSessions(sessList);
+            if (sessList.length > 0 && !permSessionId) {
+                const active = sessList.find(s => Number(s.is_active) === 1) || sessList[0];
+                setPermSessionId(String(active.id));
             }
         } catch (error) {
             toast.error('Failed to load users');
@@ -130,6 +143,52 @@ const UserManagement = () => {
         setIsPwdModalOpen(true);
     };
 
+    const fetchUserGenQuota = async (targetUser, deptIdVal, sessionIdVal) => {
+        if (!canManageModulePermissions || !targetUser || !deptIdVal || !sessionIdVal) {
+            setPermUserQuota(null);
+            return;
+        }
+        try {
+            setLoadingPermQuota(true);
+            const res = await api.get('/timetable/generation-permissions', {
+                params: { session_id: sessionIdVal, department_id: deptIdVal }
+            });
+            const list = res.data?.data || [];
+            const match = list.find(item => Number(item.id) === Number(targetUser.id)) || null;
+            setPermUserQuota(match);
+        } catch {
+            setPermUserQuota(null);
+        } finally {
+            setLoadingPermQuota(false);
+        }
+    };
+
+    const handleGrantQuotaDelta = async (delta) => {
+        if (!editingUser) return;
+        const effectiveDeptId = currentUser.role === 'DEPARTMENT_ADMIN'
+            ? currentUser.department_id
+            : (selectedPermDeptId || editingUser.department_id);
+        if (!effectiveDeptId || !permSessionId) {
+            toast.warning('Please select both Target Department and Academic Session.');
+            return;
+        }
+        try {
+            setGrantBusy(true);
+            const res = await api.post('/timetable/grant-regenerate', {
+                user_id: editingUser.id,
+                department_id: parseInt(effectiveDeptId, 10),
+                session_id: parseInt(permSessionId, 10),
+                delta
+            });
+            toast.success(res.data?.message || (delta > 0 ? 'Re-generation permission granted!' : 'Re-generation grant revoked.'));
+            await fetchUserGenQuota(editingUser, effectiveDeptId, permSessionId);
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to update re-generation grant');
+        } finally {
+            setGrantBusy(false);
+        }
+    };
+
     const handleManagePermissions = (row) => {
         setEditingUser(row);
         let perms = row.permissions || [];
@@ -137,17 +196,26 @@ const UserManagement = () => {
             try { perms = JSON.parse(perms); } catch (e) { perms = []; }
         }
         setSelectedUserPerms(perms);
-        setSelectedPermDeptId(
-            row.department_id
-                ? String(row.department_id)
-                : (currentUser?.role === 'DEPARTMENT_ADMIN' && currentUser?.department_id ? String(currentUser.department_id) : '')
-        );
+        const effDeptId = row.department_id
+            ? String(row.department_id)
+            : (currentUser?.role === 'DEPARTMENT_ADMIN' && currentUser?.department_id ? String(currentUser.department_id) : '');
+        setSelectedPermDeptId(effDeptId);
         setCanRegenTimetable(row.role === 'DEPARTMENT_ADMIN' && Number(row.can_regenerate_timetable) === 1);
+        const defaultSessId = permSessionId || String((permSessions.find(s => Number(s.is_active) === 1) || permSessions[0])?.id || '');
+        if (!permSessionId && defaultSessId) setPermSessionId(defaultSessId);
+        setPermUserQuota(null);
         setIsPermModalOpen(true);
+        if (row.role !== 'SUPER_ADMIN' && effDeptId && defaultSessId) {
+            fetchUserGenQuota(row, effDeptId, defaultSessId);
+        }
     };
 
     const handlePermSubmit = async (e) => {
         e.preventDefault();
+        if (isLeadHod && editingUser?.role === 'DEPARTMENT_ADMIN') {
+            setIsPermModalOpen(false);
+            return;
+        }
         const effectiveDeptId = currentUser.role === 'DEPARTMENT_ADMIN'
             ? currentUser.department_id
             : (selectedPermDeptId ? parseInt(selectedPermDeptId, 10) : (editingUser.department_id || null));
@@ -476,32 +544,53 @@ const UserManagement = () => {
         },
         {
             header: 'Actions',
-            render: (_, row) => (
-                <div className="d-flex align-items-center gap-2">
-                    <button
-                        className={`btn btn-sm ${row.is_active ? 'btn-outline-danger' : 'btn-success text-white'}`}
-                        onClick={() => handleToggleBlock(row)}
-                        title={row.is_active ? "Block User" : "Unblock User"}
-                    >
-                        <i className={`bi ${row.is_active ? 'bi-lock-fill' : 'bi-unlock-fill'} me-1`}></i>
-                        {row.is_active ? 'Block' : 'Unblock'}
-                    </button>
-                    <button className="btn btn-sm btn-outline-warning" onClick={() => handlePwdChange(row)} title="Reset Password">
-                        <i className="bi bi-key"></i>
-                    </button>
-                    {canManageModulePermissions &&
-                      ((currentUser.role === 'SUPER_ADMIN' && ['FACULTY', 'DEPARTMENT_ADMIN'].includes(row.role)) ||
-                       (currentUser.role === 'DEPARTMENT_ADMIN' && row.role === 'FACULTY')) && (
-                        <button className="btn btn-sm btn-outline-info" onClick={() => handleManagePermissions(row)} title="Manage Permissions">
-                            <i className="bi bi-shield-lock me-1"></i>
-                        </button>
-                    )}
-                    <ActionButtons
-                        onEdit={() => handleEdit(row)}
-                        onDelete={currentUser.role === 'SUPER_ADMIN' ? () => handleDelete(row.id) : null}
-                    />
-                </div>
-            )
+            render: (_, row) => {
+                const isSelf = Number(row.id) === Number(currentUser?.id);
+                const canManageTarget =
+                    currentUser.role === 'SUPER_ADMIN' ||
+                    (isLeadHod && !isSelf) ||
+                    (currentUser.role === 'DEPARTMENT_ADMIN' && !isLeadHod && row.role === 'FACULTY');
+                const canOpenPerms = canManageModulePermissions && (
+                    (currentUser.role === 'SUPER_ADMIN' && ['FACULTY', 'DEPARTMENT_ADMIN'].includes(row.role)) ||
+                    (isLeadHod && (row.role === 'FACULTY' || (row.role === 'DEPARTMENT_ADMIN' && !isSelf)))
+                );
+                const canDeleteTarget =
+                    (currentUser.role === 'SUPER_ADMIN' && !isSelf) ||
+                    (isLeadHod && !isSelf && row.role !== 'SUPER_ADMIN');
+                return (
+                    <div className="d-flex align-items-center gap-2">
+                        {canManageTarget && (
+                            <>
+                                <button
+                                    className={`btn btn-sm ${row.is_active ? 'btn-outline-danger' : 'btn-success text-white'}`}
+                                    onClick={() => handleToggleBlock(row)}
+                                    title={row.is_active ? "Block User" : "Unblock User"}
+                                >
+                                    <i className={`bi ${row.is_active ? 'bi-lock-fill' : 'bi-unlock-fill'} me-1`}></i>
+                                    {row.is_active ? 'Block' : 'Unblock'}
+                                </button>
+                                <button className="btn btn-sm btn-outline-warning" onClick={() => handlePwdChange(row)} title="Reset Password">
+                                    <i className="bi bi-key"></i>
+                                </button>
+                            </>
+                        )}
+                        {canOpenPerms && (
+                            <button className="btn btn-sm btn-outline-info" onClick={() => handleManagePermissions(row)} title="Manage Permissions">
+                                <i className="bi bi-shield-lock"></i>
+                            </button>
+                        )}
+                        {canManageTarget && (
+                            <ActionButtons
+                                onEdit={() => handleEdit(row)}
+                                onDelete={canDeleteTarget ? () => handleDelete(row.id) : null}
+                            />
+                        )}
+                        {isSelf && currentUser.role === 'DEPARTMENT_ADMIN' && (
+                            <span className="badge bg-light text-muted border small">You (Lead HOD)</span>
+                        )}
+                    </div>
+                );
+            }
         }
     ];
 
@@ -881,7 +970,13 @@ const UserManagement = () => {
                                 <select
                                     className="form-select form-select-sm"
                                     value={currentUser.role === 'DEPARTMENT_ADMIN' ? String(currentUser.department_id || '') : selectedPermDeptId}
-                                    onChange={(e) => setSelectedPermDeptId(e.target.value)}
+                                    onChange={(e) => {
+                                        const nextDeptId = e.target.value;
+                                        setSelectedPermDeptId(nextDeptId);
+                                        if (editingUser && nextDeptId && permSessionId) {
+                                            fetchUserGenQuota(editingUser, nextDeptId, permSessionId);
+                                        }
+                                    }}
                                     disabled={currentUser.role === 'DEPARTMENT_ADMIN'}
                                 >
                                     <option value="">Select Department...</option>
@@ -919,6 +1014,82 @@ const UserManagement = () => {
                                             </div>
                                         </label>
                                     </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {canManageModulePermissions && editingUser.role !== 'SUPER_ADMIN' && (
+                            <div className="card border-primary bg-primary bg-opacity-10 mb-3">
+                                <div className="card-body py-2 px-3">
+                                    <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                                        <div className="fw-bold text-primary small">
+                                            <i className="bi bi-arrow-repeat me-1"></i>
+                                            Timetable Re-generation Permission (Per Session)
+                                        </div>
+                                        {permSessions.length > 0 && (
+                                            <select
+                                                className="form-select form-select-sm w-auto"
+                                                value={permSessionId}
+                                                onChange={(e) => {
+                                                    const nextSess = e.target.value;
+                                                    setPermSessionId(nextSess);
+                                                    const effDeptId = currentUser.role === 'DEPARTMENT_ADMIN'
+                                                        ? currentUser.department_id
+                                                        : (selectedPermDeptId || editingUser.department_id);
+                                                    fetchUserGenQuota(editingUser, effDeptId, nextSess);
+                                                }}
+                                            >
+                                                {permSessions.map(s => (
+                                                    <option key={s.id} value={String(s.id)}>
+                                                        {s.name}{Number(s.is_active) === 1 ? ' (Active)' : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        )}
+                                    </div>
+
+                                    {editingUser.role === 'DEPARTMENT_ADMIN' && (canRegenTimetable || Number(editingUser.can_regenerate_timetable) === 1) ? (
+                                        <div className="small text-success fw-semibold">
+                                            <i className="bi bi-check-circle-fill me-1"></i>
+                                            Lead HOD has Unlimited Timetable Re-generation access.
+                                        </div>
+                                    ) : loadingPermQuota ? (
+                                        <div className="small text-muted">Loading quota status...</div>
+                                    ) : permUserQuota ? (
+                                        <div className="d-flex align-items-center justify-content-between flex-wrap gap-2">
+                                            <div className="small">
+                                                <span className={`badge me-1 ${permUserQuota.initial_used ? 'bg-secondary' : 'bg-info text-dark'}`}>
+                                                    {permUserQuota.initial_used ? '1-Time Used' : '1-Time Initial Available'}
+                                                </span>
+                                                <span className={`badge me-1 ${Number(permUserQuota.grant_balance) > 0 ? 'bg-success' : 'bg-light text-dark border'}`}>
+                                                    Grants: {permUserQuota.grant_balance || 0}
+                                                </span>
+                                                <span className="text-muted">Total Generated: {permUserQuota.used_count || 0}</span>
+                                            </div>
+                                            <div className="d-flex gap-2">
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-sm btn-success"
+                                                    disabled={grantBusy}
+                                                    onClick={() => handleGrantQuotaDelta(1)}
+                                                >
+                                                    <i className="bi bi-plus-circle me-1"></i>+1 Grant Re-generate
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-sm btn-outline-danger"
+                                                    disabled={grantBusy || Number(permUserQuota.grant_balance) <= 0}
+                                                    onClick={() => handleGrantQuotaDelta(-1)}
+                                                >
+                                                    <i className="bi bi-dash-circle me-1"></i>-1 Revoke
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="small text-muted">
+                                            Select a Target Department &amp; Session to manage Timetable Re-generation grants.
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         )}
