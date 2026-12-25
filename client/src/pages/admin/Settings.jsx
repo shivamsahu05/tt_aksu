@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
 import { toast } from 'react-toastify';
+import { useAuth } from '../../context/AuthContext';
 
 const SettingsSection = ({ title, description, children, icon, accentColor }) => (
     <div style={{
@@ -97,6 +98,7 @@ const renderStatusBadge = (status) => {
 };
 
 const Settings = () => {
+    const { systemStatus, refreshSystemStatus } = useAuth();
     const [activeTab, setActiveTab] = useState('general'); // 'general' | 'sms'
 
     const [settings, setSettings] = useState({
@@ -111,7 +113,12 @@ const Settings = () => {
         auth_whatsapp_otp: 'disabled',
         pre_class_sms_alerts: 'disabled',
         pre_class_whatsapp_alerts: 'disabled',
-        new_timetable_email_alerts: 'enabled'
+        new_timetable_email_alerts: 'enabled',
+        maintenance_mode: 'disabled',
+        maintenance_roles: 'FACULTY,DEPARTMENT_ADMIN',
+        maintenance_title: 'Portal & Timetable Under Scheduled Work',
+        maintenance_message: 'We are currently performing scheduled server & timetable maintenance. Your saved data and timetables are completely safe.',
+        maintenance_eta: '30 Minutes'
     });
     const [smtpInfo, setSmtpInfo] = useState({ configured: false, host: '', user: '', port: '587' });
     const [loading, setLoading] = useState(true);
@@ -355,6 +362,7 @@ const Settings = () => {
         setSaving(true);
         try {
             await api.put('/settings', settings);
+            if (refreshSystemStatus) await refreshSystemStatus();
             toast.success('Settings saved successfully!');
             sessionStorage.removeItem('ttms-theme-override');
             if (settings.default_theme) {
@@ -946,6 +954,132 @@ const Settings = () => {
                                     <option value="disabled">Disabled</option>
                                 </select>
                                 <div className="form-text">Master toggle for all Renflair WhatsApp Gateway calls.</div>
+                            </div>
+                        </div>
+                    </SettingsSection>
+
+                    {/* ── 4. Portal Working / Maintenance Page ── */}
+                    <SettingsSection
+                        title="Portal Working / Maintenance Mode"
+                        description="Show an interactive 'Work in Progress' page to selected roles when updating the server or timetable"
+                        icon="cone-striped"
+                        accentColor="#f59e0b"
+                    >
+                        {systemStatus?.source === 'env' && systemStatus?.maintenance_mode && (
+                            <InfoBanner type="danger">
+                                <strong>Server .env Override Active:</strong> <code>MAINTENANCE_MODE=true</code> is currently forced in <code>server/.env</code>. To disable it completely, change <code>MAINTENANCE_MODE=false</code> in <code>server/.env</code> and restart Node.
+                            </InfoBanner>
+                        )}
+
+                        <div className="row g-3 mt-1">
+                            <div className="col-12 col-md-5">
+                                <label className="form-label fw-semibold">Portal Status</label>
+                                <select
+                                    className="form-select"
+                                    name="maintenance_mode"
+                                    value={settings.maintenance_mode || 'disabled'}
+                                    onChange={handleChange}
+                                >
+                                    <option value="disabled">Online (Normal Portal Access)</option>
+                                    <option value="enabled">Working / Maintenance Page Active</option>
+                                </select>
+                                <div className="form-text">
+                                    Turn ON while performing server or timetable maintenance. Click <strong>Save Settings</strong> below to apply.
+                                </div>
+                            </div>
+
+                            <div className="col-12 col-md-7">
+                                <label className="form-label fw-semibold">Show Working Page To (Roles)</label>
+                                <div className="d-flex flex-wrap gap-3 p-2 px-3 rounded border bg-light">
+                                    {[
+                                        { id: 'FACULTY', label: 'Faculty' },
+                                        { id: 'DEPARTMENT_ADMIN', label: 'Department Admin (HOD)' },
+                                        { id: 'SUPER_ADMIN', label: 'Super Admin' }
+                                    ].map(roleOpt => {
+                                        const selectedRoles = String(settings.maintenance_roles || 'FACULTY,DEPARTMENT_ADMIN')
+                                            .split(',')
+                                            .map(r => r.trim())
+                                            .filter(Boolean);
+                                        const checked = selectedRoles.includes(roleOpt.id);
+                                        return (
+                                            <div className="form-check mb-0" key={roleOpt.id}>
+                                                <input
+                                                    className="form-check-input"
+                                                    type="checkbox"
+                                                    id={`maintRole_${roleOpt.id}`}
+                                                    checked={checked}
+                                                    onChange={(e) => {
+                                                        const nextSet = new Set(selectedRoles);
+                                                        if (e.target.checked) nextSet.add(roleOpt.id);
+                                                        else nextSet.delete(roleOpt.id);
+                                                        setSettings(prev => ({
+                                                            ...prev,
+                                                            maintenance_roles: Array.from(nextSet).join(',')
+                                                        }));
+                                                    }}
+                                                />
+                                                <label className="form-check-label small fw-semibold" htmlFor={`maintRole_${roleOpt.id}`}>
+                                                    {roleOpt.label}
+                                                </label>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                <div className="form-text">
+                                    Note: <code>/admin/settings</code> always stays accessible to Super Admin so you can turn maintenance off anytime.
+                                </div>
+                            </div>
+
+                            <div className="col-12 col-md-8">
+                                <label className="form-label fw-semibold">Headline</label>
+                                <input
+                                    type="text"
+                                    className="form-control"
+                                    name="maintenance_title"
+                                    value={settings.maintenance_title || ''}
+                                    onChange={handleChange}
+                                    placeholder="Portal & Timetable Under Scheduled Work"
+                                />
+                            </div>
+
+                            <div className="col-12 col-md-4">
+                                <label className="form-label fw-semibold">Estimated Completion (ETA)</label>
+                                <input
+                                    type="text"
+                                    className="form-control"
+                                    name="maintenance_eta"
+                                    value={settings.maintenance_eta || ''}
+                                    onChange={handleChange}
+                                    placeholder="e.g. 30 Minutes"
+                                />
+                            </div>
+
+                            <div className="col-12">
+                                <label className="form-label fw-semibold">Message Shown on Working Page</label>
+                                <textarea
+                                    rows="2"
+                                    className="form-control"
+                                    name="maintenance_message"
+                                    value={settings.maintenance_message || ''}
+                                    onChange={handleChange}
+                                    placeholder="Describe the update briefly..."
+                                />
+                            </div>
+
+                            <div className="col-12 d-flex flex-wrap align-items-center justify-content-between gap-2 pt-1">
+                                <div className="small text-muted">
+                                    <i className="bi bi-terminal me-1 text-primary" />
+                                    <strong>Server CLI Shortcut:</strong> Add <code>MAINTENANCE_MODE=true</code> in <code>server/.env</code> &amp; restart Node to enable even during DB/backend work.
+                                </div>
+                                <a
+                                    href="/working"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="btn btn-sm btn-outline-primary fw-semibold"
+                                >
+                                    <i className="bi bi-box-arrow-up-right me-1" />
+                                    Open / Preview Working Page (/working)
+                                </a>
                             </div>
                         </div>
                     </SettingsSection>

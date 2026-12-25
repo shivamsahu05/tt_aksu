@@ -39,7 +39,7 @@ const normalizeSubjectName = (name) => {
 
 const SmartRoomAllocator = () => {
     const { user } = useAuth();
-    const isDeptAdmin = user?.role === 'DEPARTMENT_ADMIN';
+    const isDeptAdmin = ['DEPARTMENT_ADMIN', 'FACULTY'].includes(user?.role);
     const [buildings, setBuildings] = useState([]);
     const [departments, setDepartments] = useState([]);
     const [sessions, setSessions] = useState([]);

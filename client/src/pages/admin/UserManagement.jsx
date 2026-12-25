@@ -13,6 +13,8 @@ const MODULE_PERMISSIONS = [
     { id: 'manage_timetable', label: 'Timetable Manager (Generate & Edit)' },
     { id: 'manage_reports', label: 'Timetable Reports & Analysis' },
     { id: 'manage_daily_timetable', label: 'Daily Class Timetable (Daily Report)' },
+    { id: 'manage_allocations', label: 'Teacher–Subject Allocations' },
+    { id: 'manage_room_allocator', label: 'Smart Room & Lab Allocator' },
     { id: 'manage_internal_tests', label: 'Internal Tests & Exams' },
     { id: 'manage_leaves', label: 'Leaves Management' },
     { id: 'manage_subjects', label: 'Subjects Management' },

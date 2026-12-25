@@ -1,9 +1,11 @@
 import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import PortalWorking from '../../pages/shared/PortalWorking';
 
 const ProtectedRoute = ({ allowedRoles, allowedPermissions, children }) => {
-    const { user, loading } = useAuth();
+    const { user, loading, systemStatus } = useAuth();
+    const location = useLocation();
 
     if (loading) {
         return (
@@ -17,6 +19,21 @@ const ProtectedRoute = ({ allowedRoles, allowedPermissions, children }) => {
 
     if (!user) {
         return <Navigate to="/login" replace />;
+    }
+
+    // Show Maintenance / Working page when enabled for the user's role
+    // Keep /admin/settings accessible to SUPER_ADMIN so Maintenance Mode can always be turned off
+    const isExemptPath =
+        ['/working', '/maintenance', '/login'].includes(location.pathname) ||
+        (user.role === 'SUPER_ADMIN' && location.pathname === '/admin/settings');
+    const isRoleBlockedByMaintenance =
+        Boolean(systemStatus?.maintenance_mode) &&
+        Array.isArray(systemStatus?.roles) &&
+        systemStatus.roles.includes(user.role) &&
+        !isExemptPath;
+
+    if (isRoleBlockedByMaintenance) {
+        return <PortalWorking liveBlocked />;
     }
 
     if (!allowedRoles && !allowedPermissions) {

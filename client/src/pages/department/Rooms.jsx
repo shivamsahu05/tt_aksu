@@ -24,6 +24,7 @@ const Rooms = () => {
     const [deptFilter, setDeptFilter] = useState('');
     const [floorFilter, setFloorFilter] = useState('');
     const [typeFilter, setTypeFilter] = useState('');
+    const [statusFilter, setStatusFilter] = useState('');
     const [buildings, setBuildings] = useState([]);
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
@@ -138,6 +139,7 @@ const Rooms = () => {
             if (deptFilter) url += `&department=${deptFilter}`;
             if (floorFilter) url += `&floor=${floorFilter}`;
             if (typeFilter) url += `&type=${typeFilter}`;
+            if (statusFilter) url += `&status=${statusFilter}`;
             const res = await api.get(url);
             if (res.data.success) {
                 setRooms(res.data.data);
@@ -158,7 +160,7 @@ const Rooms = () => {
         fetchTeachers();
     }, []);
 
-    useEffect(() => { fetchRooms(); }, [page, searchTerm, buildingFilter, floorFilter, deptFilter, typeFilter]);
+    useEffect(() => { fetchRooms(); }, [page, searchTerm, buildingFilter, floorFilter, deptFilter, typeFilter, statusFilter]);
 
     const handleSearch = (val) => { setSearchTerm(val); setPage(1); };
     const handleBuildingFilter = (e) => { setBuildingFilter(e.target.value); setPage(1); };
@@ -199,9 +201,12 @@ const Rooms = () => {
             const deptIds = isSharedSelected
                 ? []
                 : deptList.map(d => Number(d.value)).filter(id => !isNaN(id) && id > 0);
+            const parsedCap = data.capacity !== '' && data.capacity !== null && data.capacity !== undefined
+                ? parseInt(data.capacity, 10)
+                : (editItem ? (Number(editItem.capacity) || 0) : 30);
             const payload = { 
                 ...data, 
-                capacity: parseInt(data.capacity), 
+                capacity: isNaN(parsedCap) ? 0 : parsedCap, 
                 is_lab: data.is_lab ? 1 : 0,
                 is_office: data.is_office ? 1 : 0,
                 lab_type: data.is_lab && data.lab_type ? data.lab_type.trim() : null,
@@ -223,6 +228,30 @@ const Rooms = () => {
             fetchRooms();
         } catch (error) {
             toast.error(error.response?.data?.message || 'Operation failed');
+        }
+    };
+
+    const handleToggleRoomStatus = async (room) => {
+        const currentlyActive = Number(room.is_active) === 1 || room.is_active === true;
+        const actionLabel = currentlyActive ? 'Deactivate' : 'Activate';
+        const confirmRes = await Swal.fire({
+            title: `${actionLabel} Room "${room.room_number}"?`,
+            text: currentlyActive
+                ? 'Inactive rooms will be excluded from Smart Room Allocator and Timetable manual slot selection.'
+                : 'Active rooms will be available again in Smart Room Allocator and Timetable.',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonColor: currentlyActive ? '#f59e0b' : '#10b981',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: `Yes, ${actionLabel}`
+        });
+        if (!confirmRes.isConfirmed) return;
+        try {
+            const res = await api.patch(`/rooms/${room.id}/toggle-status`);
+            showSuccess(res.data?.message || `Room ${currentlyActive ? 'deactivated' : 'activated'}`);
+            fetchRooms();
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Failed to update room status');
         }
     };
 
@@ -456,6 +485,15 @@ const Rooms = () => {
                             shadow: roomStats.unassigned > 0
                                 ? 'rgba(249,115,22,0.3)'
                                 : 'rgba(148,163,184,0.3)'
+                        }, {
+                            icon: 'bi-slash-circle-fill', label: 'Inactive',
+                            value: roomStats.inactive || 0,
+                            gradient: (roomStats.inactive || 0) > 0
+                                ? 'linear-gradient(135deg, #ef4444 0%, #f87171 100%)'
+                                : 'linear-gradient(135deg, #94a3b8 0%, #cbd5e1 100%)',
+                            shadow: (roomStats.inactive || 0) > 0
+                                ? 'rgba(239,68,68,0.3)'
+                                : 'rgba(148,163,184,0.3)'
                         }].map((stat, i) => (
                             <div key={i} className="hover-lift" style={{
                                 background: 'var(--app-surface, #fff)',
@@ -529,6 +567,11 @@ const Rooms = () => {
                             <option value="office">Office Only</option>
                             <option value="office_lab">Office + Laboratory</option>
                         </select>
+                        <select className="form-select form-select-sm bg-light rounded-pill border-0 px-3 w-auto" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+                            <option value="">All Status</option>
+                            <option value="active">Active Only</option>
+                            <option value="inactive">Inactive Only</option>
+                        </select>
                         {isDeptAdmin ? (
                             <select className="form-select form-select-sm bg-light rounded-pill border-0 px-3 w-auto" value={deptFilter} onChange={(e) => { setDeptFilter(e.target.value); setPage(1); }}>
                                 <option value="">My Dept Rooms</option>
@@ -569,7 +612,7 @@ const Rooms = () => {
                 emptyMessage="No rooms found. Add your first room to get started."
                 emptyIcon="bi-building"
                 renderRow={(room) => (
-                    <tr key={room.id}>
+                    <tr key={room.id} style={!room.is_active ? { opacity: 0.72, backgroundColor: 'rgba(239, 68, 68, 0.03)' } : undefined}>
                         <td style={{ paddingLeft: '16px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                 <div style={{
@@ -654,6 +697,12 @@ const Rooms = () => {
                         </td>
                         <td style={{ paddingRight: '16px' }}>
                             <ActionButtons
+                                customButtons={[{
+                                    onClick: () => handleToggleRoomStatus(room),
+                                    icon: Number(room.is_active) === 1 ? 'bi-pause-circle' : 'bi-play-circle-fill',
+                                    title: Number(room.is_active) === 1 ? 'Mark Inactive' : 'Mark Active',
+                                    color: Number(room.is_active) === 1 ? 'warning' : 'success'
+                                }]}
                                 onEdit={() => openEditModal(room)}
                                 onDelete={() => handleDelete(room.id, room.room_number)}
                             />
@@ -694,12 +743,15 @@ const Rooms = () => {
                             </select>
                         </div>
                         <div>
-                            <label className="form-label">Seat Capacity <span style={{ color: 'var(--danger)' }}>*</span></label>
+                            <label className="form-label">Seat Capacity {!editItem && <span style={{ color: 'var(--danger)' }}>*</span>}</label>
                             <input
                                 type="number"
                                 className={`form-control ${errors.capacity ? 'is-invalid' : ''}`}
-                                min="1"
-                                {...register('capacity', { required: 'Capacity is required', min: { value: 1, message: 'Min 1 seat' } })}
+                                min={editItem ? '0' : '1'}
+                                {...register('capacity', {
+                                    required: editItem ? false : 'Capacity is required',
+                                    min: { value: editItem ? 0 : 1, message: editItem ? 'Min 0' : 'Min 1 seat' }
+                                })}
                             />
                             {errors.capacity && <div className="invalid-feedback">{errors.capacity.message}</div>}
                         </div>

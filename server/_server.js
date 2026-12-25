@@ -131,6 +131,61 @@ app.get(['/health', '/api/health', '/ping'], (req, res) => {
     });
 });
 
+// Public System / Maintenance Status Endpoint (supports .env override + DB settings)
+app.get('/api/system-status', async (req, res) => {
+    const parseRoles = (raw) =>
+        String(raw || 'FACULTY,DEPARTMENT_ADMIN')
+            .split(',')
+            .map(r => r.trim().toUpperCase())
+            .filter(r => ['FACULTY', 'DEPARTMENT_ADMIN', 'SUPER_ADMIN'].includes(r));
+
+    const envFlag = String(process.env.MAINTENANCE_MODE || '').trim().toLowerCase();
+    if (['true', '1', 'enabled', 'on'].includes(envFlag)) {
+        return res.json({
+            success: true,
+            maintenance_mode: true,
+            source: 'env',
+            roles: parseRoles(process.env.MAINTENANCE_ROLES || 'FACULTY,DEPARTMENT_ADMIN,SUPER_ADMIN'),
+            title: process.env.MAINTENANCE_TITLE || 'Portal & Timetable Under Scheduled Work',
+            message: process.env.MAINTENANCE_MESSAGE || 'We are currently performing scheduled server & timetable maintenance. Your saved data and timetables are completely safe.',
+            eta: process.env.MAINTENANCE_ETA || '30 Minutes',
+            checked_at: new Date().toISOString()
+        });
+    }
+
+    try {
+        const [rows] = await db.query(
+            "SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('maintenance_mode', 'maintenance_roles', 'maintenance_title', 'maintenance_message', 'maintenance_eta')"
+        );
+        const map = {};
+        for (const r of rows) {
+            map[r.setting_key] = r.setting_value;
+        }
+        const enabled = String(map.maintenance_mode || 'disabled').toLowerCase() === 'enabled';
+        return res.json({
+            success: true,
+            maintenance_mode: enabled,
+            source: 'db',
+            roles: parseRoles(map.maintenance_roles || 'FACULTY,DEPARTMENT_ADMIN'),
+            title: map.maintenance_title || 'Portal & Timetable Under Scheduled Work',
+            message: map.maintenance_message || 'We are currently updating the Timetable Server & optimizing schedules. Your saved data and timetables are completely safe.',
+            eta: map.maintenance_eta || '30 Minutes',
+            checked_at: new Date().toISOString()
+        });
+    } catch (err) {
+        return res.json({
+            success: true,
+            maintenance_mode: false,
+            source: 'fallback',
+            roles: ['FACULTY', 'DEPARTMENT_ADMIN'],
+            title: 'Portal & Timetable Under Scheduled Work',
+            message: 'System status check completed.',
+            eta: 'Shortly',
+            checked_at: new Date().toISOString()
+        });
+    }
+});
+
 // SEO-friendly robots.txt, sitemap.xml, and favicon.ico endpoints
 app.get('/robots.txt', (req, res) => {
     res.type('text/plain');
@@ -824,6 +879,17 @@ const autoPatchDb = async () => {
         `);
     } catch (e) {
         console.error('Error patching timetable generation governance:', e.message);
+    }
+
+    // Patch 4m: Allow nullable leave_id on timetable_replacements for direct Self Learning / Library / Special slot engagements
+    try {
+        const [trCols] = await db.query("SHOW COLUMNS FROM timetable_replacements WHERE Field = 'leave_id'");
+        if (trCols.length > 0 && trCols[0].Null === 'NO') {
+            await db.query("ALTER TABLE timetable_replacements MODIFY COLUMN leave_id INT(10) UNSIGNED NULL DEFAULT NULL");
+            console.log('Made timetable_replacements.leave_id nullable for direct slot engagements.');
+        }
+    } catch (e) {
+        console.error('Error patching timetable_replacements.leave_id:', e.message);
     }
 
     // Patch 5: SMS & WhatsApp Logs table for automated pre-class alerts & OTP delivery logs

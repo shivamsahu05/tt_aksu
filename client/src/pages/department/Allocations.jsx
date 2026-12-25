@@ -11,7 +11,7 @@ import Swal from 'sweetalert2';
 
 const Allocations = () => {
     const { user } = useAuth();
-    const isDeptAdmin = user?.role === 'DEPARTMENT_ADMIN';
+    const isDeptAdmin = ['DEPARTMENT_ADMIN', 'FACULTY'].includes(user?.role);
     // Dropdowns
     const [sessions, setSessions] = useState([]);
     const [departments, setDepartments] = useState([]);

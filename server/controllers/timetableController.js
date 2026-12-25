@@ -1342,17 +1342,21 @@ export const getDailyTimetable = async (req, res, next) => {
         const leaveMap = {}; // teacher_id -> leave object
         leaves.forEach(l => leaveMap[l.teacher_id] = l);
 
-        // Fetch all replacements for this day (status approved or pending)
+        // Fetch all replacements for this day (status approved or pending, matching date if effective_date set)
         const [replacements] = await db.query(`
-            SELECT r.id, r.leave_id, r.timetable_id, r.substitute_teacher_id, r.time_slot_id, r.day_id,
-                   t.full_name as substitute_name,
+            SELECT r.id, r.leave_id, r.timetable_id, r.substitute_teacher_id, r.time_slot_id, r.day_id, r.effective_date,
+                   t.full_name as substitute_name, t.short_name as substitute_short_name,
                    COALESCE(l.teacher_id, tt.teacher_id) as absent_teacher_id
             FROM timetable_replacements r
             JOIN teachers t ON r.substitute_teacher_id = t.id
             LEFT JOIN teacher_leaves l ON r.leave_id = l.id
             LEFT JOIN timetable tt ON r.timetable_id = tt.id
             WHERE r.day_id = ? AND LOWER(r.status) IN ('approved', 'pending')
-        `, [day_id]);
+              AND (
+                  (r.effective_date IS NOT NULL AND DATE(r.effective_date) = ?)
+                  OR (r.effective_date IS NULL AND (r.leave_id IS NULL OR (DATE(l.leave_start) <= ? AND DATE(l.leave_end) >= ?)))
+              )
+        `, [day_id, date, date, date]);
 
         // Merge Data
         const enrichedTimetable = timetable.map(slot => {
@@ -1365,14 +1369,14 @@ export const getDailyTimetable = async (req, res, next) => {
                 leave_id = leaveMap[slot.teacher_id].id;
             }
 
-            // Check if there is a replacement assigned for this timetable entry
-            replacement = replacements.find(r =>
-                (r.timetable_id && r.timetable_id === slot.id) ||
-                (r.leave_id && leave_id && r.leave_id === leave_id && r.time_slot_id === slot.time_slot_id) ||
-                (r.absent_teacher_id && r.absent_teacher_id === slot.teacher_id && r.time_slot_id === slot.time_slot_id)
-            );
+            // Check exact timetable entry match first (covers direct SL / Library engagements cleanly), then leave match
+            replacement = replacements.find(r => r.timetable_id && Number(r.timetable_id) === Number(slot.id))
+                || replacements.find(r =>
+                    (r.leave_id && leave_id && Number(r.leave_id) === Number(leave_id) && Number(r.time_slot_id) === Number(slot.time_slot_id)) ||
+                    (!r.timetable_id && slot.teacher_id && r.absent_teacher_id && Number(r.absent_teacher_id) === Number(slot.teacher_id) && Number(r.time_slot_id) === Number(slot.time_slot_id))
+                );
 
-            if (replacement) {
+            if (replacement && (leave_id || replacement.leave_id)) {
                 is_on_leave = true;
             }
 
@@ -1383,6 +1387,7 @@ export const getDailyTimetable = async (req, res, next) => {
                 replacement_id: replacement ? replacement.id : null,
                 replacement_teacher_id: replacement ? replacement.substitute_teacher_id : null,
                 replacement_teacher_name: replacement ? replacement.substitute_name : null,
+                replacement_teacher_short_name: replacement ? replacement.substitute_short_name : null,
             };
         });
 

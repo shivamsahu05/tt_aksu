@@ -48,6 +48,7 @@ export const getRooms = async (req, res, next) => {
         const floor = req.query.floor || '';
         const department = req.query.department || '';
         const roomTypeFilter = req.query.type || '';
+        const statusFilter = String(req.query.status || '').trim().toLowerCase();
         const offset = (page - 1) * limit;
 
         let query = 'SELECT r.*, r.room_type = "lab" as is_lab, (r.room_type = "office" OR IFNULL(r.is_office, 0) = 1) as is_office, b.name as building, d.name as department_name, d.short_code as department_code, (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE sec.home_room_id = r.id AND sess.is_active = 1) as theory_allocation_count, (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE ss.room_id = r.id AND sess.is_active = 1) as lab_allocation_count FROM rooms r LEFT JOIN buildings b ON r.building_id = b.id LEFT JOIN departments d ON r.department_id = d.id';
@@ -87,6 +88,12 @@ export const getRooms = async (req, res, next) => {
             whereConditions.push('(r.room_type = "lab" AND IFNULL(r.is_office, 0) = 1)');
         }
 
+        if (req.query.for_timetable === 'true' || statusFilter === 'active') {
+            whereConditions.push('r.is_active = 1');
+        } else if (statusFilter === 'inactive') {
+            whereConditions.push('r.is_active = 0');
+        }
+
         if (search) {
             whereConditions.push('(r.room_number LIKE ? OR b.name LIKE ?)');
             params.push(`%${search}%`, `%${search}%`);
@@ -119,6 +126,7 @@ export const getRooms = async (req, res, next) => {
             SUM(CASE WHEN r.room_type = "lab" THEN 1 ELSE 0 END) as totalLab,
             SUM(CASE WHEN r.room_type != "lab" AND r.room_type != "office" AND IFNULL(r.is_office, 0) = 0 THEN 1 ELSE 0 END) as totalTheory,
             SUM(CASE WHEN r.room_type = "office" OR IFNULL(r.is_office, 0) = 1 THEN 1 ELSE 0 END) as totalOffice,
+            SUM(CASE WHEN r.is_active = 0 THEN 1 ELSE 0 END) as totalInactive,
             SUM(CASE WHEN r.id IN (SELECT home_room_id FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE home_room_id IS NOT NULL AND sess.is_active = 1) OR r.id IN (SELECT room_id FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE room_id IS NOT NULL AND sess.is_active = 1) THEN 1 ELSE 0 END) as assignedRooms,
             SUM(CASE WHEN r.id NOT IN (SELECT home_room_id FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE home_room_id IS NOT NULL AND sess.is_active = 1) AND r.id NOT IN (SELECT room_id FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE room_id IS NOT NULL AND sess.is_active = 1) THEN 1 ELSE 0 END) as unassignedRooms
         `);
@@ -134,6 +142,7 @@ export const getRooms = async (req, res, next) => {
             theory: parseInt(statsResult[0].totalTheory || 0),
             lab: parseInt(statsResult[0].totalLab || 0),
             office: parseInt(statsResult[0].totalOffice || 0),
+            inactive: parseInt(statsResult[0].totalInactive || 0),
             assigned: parseInt(statsResult[0].assignedRooms || 0),
             unassigned: parseInt(statsResult[0].unassignedRooms || 0)
         };
@@ -289,7 +298,30 @@ export const updateRoom = async (req, res, next) => {
         }
 
         const { id } = req.params;
+        if (req.departmentId) {
+            const [scopeRows] = await db.query(
+                `SELECT r.id, r.department_id FROM rooms r WHERE r.id = ? LIMIT 1`,
+                [id]
+            );
+            if (scopeRows.length === 0) {
+                return res.status(404).json({ success: false, message: 'Room not found' });
+            }
+            const [rdRows] = await db.query(
+                `SELECT 1 FROM room_departments WHERE room_id = ? AND department_id = ? LIMIT 1`,
+                [id, req.departmentId]
+            );
+            const ownsRoom =
+                Number(scopeRows[0].department_id) === Number(req.departmentId) ||
+                scopeRows[0].department_id === null ||
+                rdRows.length > 0;
+            if (!ownsRoom) {
+                return res.status(403).json({ success: false, message: 'Forbidden. You can only modify rooms assigned to your department or shared rooms.' });
+            }
+        }
         const { room_number, building, capacity, is_lab, is_office, lab_type, is_active, is_smart_room, incharge_ids } = req.body;
+        const safeCapacity = (capacity !== undefined && capacity !== null && capacity !== '' && !isNaN(parseInt(capacity, 10)))
+            ? parseInt(capacity, 10)
+            : 0;
         const active = is_active !== undefined ? is_active : 1;
         const lab = Number(is_lab) === 1 || is_lab === true ? 1 : 0;
         const office = Number(is_office) === 1 || is_office === true ? 1 : 0;
@@ -316,7 +348,7 @@ export const updateRoom = async (req, res, next) => {
 
         await db.query(
             'UPDATE rooms SET room_number = ?, building_id = ?, capacity = ?, room_type = ?, lab_type = ?, is_office = ?, is_active = ?, department_id = ?, is_smart_room = ? WHERE id = ?',
-            [room_number, building_id, capacity, roomTypeVal, cleanLabType, office, active, final_department_id, smart, id]
+            [room_number, building_id, safeCapacity, roomTypeVal, cleanLabType, office, active, final_department_id, smart, id]
         );
         await syncRoomDepartments(id, deptIds);
 
@@ -329,6 +361,46 @@ export const updateRoom = async (req, res, next) => {
         }
 
         res.json({ success: true, message: 'Room updated' });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   PATCH /api/rooms/:id/toggle-status
+export const toggleRoomStatus = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        const [rooms] = await db.query('SELECT id, room_number, is_active, department_id FROM rooms WHERE id = ? LIMIT 1', [id]);
+        if (rooms.length === 0) {
+            return res.status(404).json({ success: false, message: 'Room not found' });
+        }
+        const room = rooms[0];
+
+        if (req.departmentId) {
+            const [rdRows] = await db.query(
+                'SELECT 1 FROM room_departments WHERE room_id = ? AND department_id = ? LIMIT 1',
+                [id, req.departmentId]
+            );
+            const ownsRoom =
+                Number(room.department_id) === Number(req.departmentId) ||
+                room.department_id === null ||
+                rdRows.length > 0;
+            if (!ownsRoom) {
+                return res.status(403).json({ success: false, message: 'Forbidden. You can only change status for rooms in your department or shared rooms.' });
+            }
+        }
+
+        const nextActive = req.body?.is_active !== undefined
+            ? (Number(req.body.is_active) === 1 || req.body.is_active === true ? 1 : 0)
+            : (Number(room.is_active) === 1 ? 0 : 1);
+
+        await db.query('UPDATE rooms SET is_active = ? WHERE id = ?', [nextActive, id]);
+
+        res.json({
+            success: true,
+            data: { id: room.id, is_active: nextActive },
+            message: `Room ${room.room_number} marked as ${nextActive ? 'Active' : 'Inactive'}`
+        });
     } catch (error) {
         next(error);
     }

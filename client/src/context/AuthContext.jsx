@@ -7,13 +7,37 @@ export const AuthContext = createContext();
 export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [systemStatus, setSystemStatus] = useState({
+        maintenance_mode: false,
+        source: 'db',
+        roles: ['FACULTY', 'DEPARTMENT_ADMIN'],
+        title: 'Portal & Timetable Under Scheduled Work',
+        message: '',
+        eta: '30 Minutes'
+    });
+
+    const refreshSystemStatus = async () => {
+        try {
+            const res = await api.get('/system-status');
+            if (res.data?.success) {
+                setSystemStatus(res.data);
+                return res.data;
+            }
+        } catch {
+            // Keep existing status if unreachable
+        }
+        return null;
+    };
 
     useEffect(() => {
         const checkAuth = async () => {
             try {
-                const res = await api.get('/auth/me');
-                if (res.data.success) {
-                    const u = res.data.user;
+                const [meRes] = await Promise.all([
+                    api.get('/auth/me'),
+                    refreshSystemStatus()
+                ]);
+                if (meRes.data.success) {
+                    const u = meRes.data.user;
                     setUser(u);
                     sessionStorage.setItem('tt_session_active', 'true');
                     localStorage.setItem('tt_last_active_time', Date.now().toString());
@@ -164,7 +188,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     return (
-        <AuthContext.Provider value={{ user, loading, login, sendOtp, verifyOtp, resendOtp, logout }}>
+        <AuthContext.Provider value={{ user, loading, systemStatus, refreshSystemStatus, login, sendOtp, verifyOtp, resendOtp, logout }}>
             {children}
         </AuthContext.Provider>
     );

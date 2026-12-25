@@ -138,6 +138,12 @@ const Sidebar = ({ isOpen, setIsOpen, isCollapsed, setIsCollapsed }) => {
             extraMasterData.push({ to: '/faculty/rooms', icon: 'bi-building', label: 'Manage Rooms' });
         }
 
+        if (user.permissions.includes('manage_allocations')) {
+            extraScheduling.push({ to: '/faculty/allocations', icon: 'bi-person-lines-fill', label: 'Allocations' });
+        }
+        if (user.permissions.includes('manage_room_allocator')) {
+            extraScheduling.push({ to: '/faculty/room-allocator', icon: 'bi-magic', label: 'Smart Allocator' });
+        }
         if (user.permissions.includes('manage_timetable')) {
             extraScheduling.push({ to: '/faculty/timetable-manager', icon: 'bi-grid-3x3-gap-fill', label: 'Manage Timetable' });
         }

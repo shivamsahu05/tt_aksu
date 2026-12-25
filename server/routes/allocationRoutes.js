@@ -14,7 +14,7 @@ import {
     electivePreview,
     clearAllocations
 } from '../controllers/allocationController.js';
-import { protect, requireRole, departmentScope } from '../middlewares/authMiddleware.js';
+import { protect, departmentScope, hasPermission } from '../middlewares/authMiddleware.js';
 import { uploadCSV } from '../middlewares/uploadMiddleware.js';
 
 const router = express.Router();
@@ -36,14 +36,14 @@ router.get('/', getAllocations);
 router.get('/matrix', getAllocationMatrix);
 router.get('/bulk-template', bulkTemplate);
 router.get('/elective-preview', electivePreview);
-router.post('/bulk-upload', uploadCSV.single('file'), bulkUpload);
+router.post('/bulk-upload', hasPermission('manage_allocations'), uploadCSV.single('file'), bulkUpload);
 router.get('/available-subjects', getAvailableSubjects);
 router.get('/teachers-workload', getTeachersWorkload);
 
-router.post('/', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), validateAllocation, createAllocation);
-router.put('/:id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), validateUpdate, updateAllocation);
-router.patch('/:id/toggle-online', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), toggleOnlineStatus);
-router.delete('/clear/all', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), clearAllocations);
-router.delete('/:id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), deleteAllocation);
+router.post('/', hasPermission('manage_allocations'), validateAllocation, createAllocation);
+router.put('/:id', hasPermission('manage_allocations'), validateUpdate, updateAllocation);
+router.patch('/:id/toggle-online', hasPermission('manage_allocations'), toggleOnlineStatus);
+router.delete('/clear/all', hasPermission('manage_allocations'), clearAllocations);
+router.delete('/:id', hasPermission('manage_allocations'), deleteAllocation);
 
 export default router;

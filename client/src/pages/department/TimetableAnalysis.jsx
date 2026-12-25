@@ -3,10 +3,8 @@ import { useAuth } from '../../context/AuthContext';
 import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
 import { useReactToPrint } from 'react-to-print';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
 import logoImg from '../../assets/logo.png';
+import { exportRoomOccupancyPDF, exportRoomOccupancyExcel } from '../../utils/roomOccupancyExport';
 
 const TimetableAnalysis = () => {
     const { user } = useAuth();
@@ -151,6 +149,13 @@ const TimetableAnalysis = () => {
         return rType === String(filterType).toLowerCase();
     };
 
+    // Filtered days for Room Occupancy Matrix (single selected day OR all week days when 'all')
+    const matrixDays = useMemo(() => {
+        if (!selectedDay || selectedDay === 'all') return schema.days;
+        const filtered = schema.days.filter(d => String(d.id) === String(selectedDay));
+        return filtered.length > 0 ? filtered : schema.days;
+    }, [schema.days, selectedDay]);
+
     // Computed Free Rooms for Finder
     const freeRooms = useMemo(() => {
         if (!selectedDay || !selectedSlot) return [];
@@ -159,20 +164,25 @@ const TimetableAnalysis = () => {
         if (isBreak) return []; // No classes during break
 
         const available = [];
-        const key = `${selectedDay}_${selectedSlot}`;
 
         roomOccupancyMap.forEach(roomData => {
             // Filter by room type if requested
             if (!matchesRoomTypeFilter(roomData.room, selectedRoomType)) return;
 
-            const entries = roomData.slots.get(key) || [];
-            if (entries.length === 0) {
-                available.push(roomData.room);
+            if (selectedDay === 'all') {
+                const freeAllWeek = schema.days.every(d => (roomData.slots.get(`${d.id}_${selectedSlot}`) || []).length === 0);
+                if (freeAllWeek) available.push(roomData.room);
+            } else {
+                const key = `${selectedDay}_${selectedSlot}`;
+                const entries = roomData.slots.get(key) || [];
+                if (entries.length === 0) {
+                    available.push(roomData.room);
+                }
             }
         });
 
         return available.sort((a, b) => a.room_number.localeCompare(b.room_number, undefined, { numeric: true }));
-    }, [roomOccupancyMap, selectedDay, selectedSlot, selectedRoomType, schema.slots]);
+    }, [roomOccupancyMap, selectedDay, selectedSlot, selectedRoomType, schema.slots, schema.days]);
 
     const matricesToRender = useMemo(() => {
         const result = [];
@@ -220,6 +230,7 @@ const TimetableAnalysis = () => {
     };
 
     const getDayName = (dayId) => {
+        if (dayId === 'all') return 'All Days';
         return schema.days.find(d => d.id.toString() === dayId.toString())?.name || '';
     };
 
@@ -231,209 +242,26 @@ const TimetableAnalysis = () => {
     });
 
     const handleDownloadPDF = () => {
-        const doc = new jsPDF(orientation, 'mm', 'a3');
-        doc.setFontSize(14);
-
-        matricesToRender.forEach((matrix, index) => {
-            if (index > 0) doc.addPage();
-
-            const printDate = new Date().toLocaleString('en-IN');
-
-            if (logoBase64) {
-                doc.addImage(logoBase64, 'PNG', 14, 8, 14, 14);
-                doc.setFontSize(16);
-                doc.text("AKS University", 32, 14);
-                doc.setFontSize(12);
-                doc.text(`${matrix.title} (Filter: ${selectedRoomType})`, 32, 21);
-            } else {
-                doc.setFontSize(16);
-                doc.text("AKS University", 14, 12);
-                doc.setFontSize(12);
-                doc.text(`${matrix.title} (Filter: ${selectedRoomType})`, 14, 20);
-            }
-            doc.setFontSize(9);
-            doc.text(`Printed on: ${printDate}`, 14, 26);
-
-            const head1 = [
-                { content: 'Room', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
-                { content: 'Cap', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } }
-            ];
-            const head2 = [];
-
-            schema.days.forEach(day => {
-                head1.push({ content: day.name, colSpan: schema.slots.length, styles: { halign: 'center' } });
-                schema.slots.forEach(slot => {
-                    head2.push(slot.slot_type === 'break' ? 'B\nR\nK' : `P${slot.slot_order}`);
-                });
-            });
-
-            const body = [];
-            matrix.rooms.forEach((data, rIdx) => {
-                const isSharedRoom = !data.room.department_id;
-                const deptPart = data.room.department_code || data.room.department_name || (isSharedRoom ? 'General' : '');
-                const bldgPart = data.room.building ? ` - ${data.room.building}` : '';
-                const roomLabel = isSharedRoom
-                    ? `${data.room.room_number} [SHARED]\n(${deptPart}${bldgPart})`
-                    : `${data.room.room_number}\n(${deptPart}${bldgPart})`;
-                const row = [roomLabel, data.room.capacity];
-
-                schema.days.forEach(day => {
-                    schema.slots.forEach(slot => {
-                        if (slot.slot_type === 'break') {
-                            row.push('BREAK_CELL');
-                        } else {
-                            const key = `${day.id}_${slot.id}`;
-                            const entries = data.slots.get(key) || [];
-                            if (entries.length > 0) {
-                                row.push(''); // No text for occupied cells as requested
-                            } else {
-                                row.push('F'); // Show Free text
-                            }
-                        }
-                    });
-                });
-                body.push(row);
-            });
-
-            autoTable(doc, {
-                head: [head1, head2],
-                body: body,
-                startY: 30,
-                theme: 'grid',
-                styles: { fontSize: 7, cellPadding: 1, halign: 'center', valign: 'middle' },
-                headStyles: { fillColor: [240, 240, 240], textColor: [0, 0, 0], fontStyle: 'bold', lineWidth: 0.1, lineColor: [200, 200, 200] },
-                bodyStyles: { lineWidth: 0.1, lineColor: [200, 200, 200] },
-                didParseCell: function (data) {
-                    if (data.section === 'body') {
-                        if (data.cell.raw === 'BREAK_CELL') {
-                            data.cell.text = []; // Clear the text
-                            data.cell.styles.fillColor = [233, 236, 239]; // Gray
-                        } else if (data.cell.raw === '') {
-                            // Occupied cell
-                            data.cell.styles.fillColor = [248, 215, 218]; // Light red
-                        } else if (data.cell.raw === 'Free') {
-                            // Free cell
-                            data.cell.styles.fillColor = [255, 255, 255]; // White
-                            data.cell.styles.textColor = [100, 100, 100];
-                            data.cell.styles.fontStyle = 'bold';
-                            data.cell.styles.fontSize = 9;
-                        }
-
-                        // Style shared room rows — column 0 is the Room column
-                        if (data.column.index === 0 && typeof data.cell.raw === 'string' && data.cell.raw.includes('[SHARED]')) {
-                            data.cell.styles.fillColor = [219, 234, 254]; // Light blue background
-                            data.cell.styles.textColor = [29, 78, 216];   // Blue text
-                            data.cell.styles.fontStyle = 'bold';
-                            data.cell.styles.halign = 'left';
-                        }
-
-                        // Add dark border between days (except the last column)
-                        if (data.column.index >= 2 && ((data.column.index - 1) % schema.slots.length === 0)) {
-                            data.cell.styles.lineWidth = { top: 0.1, bottom: 0.1, left: 0.1, right: 0.6 };
-                            data.cell.styles.lineColor = [0, 0, 0];
-                        }
-                    }
-                }
-            });
+        exportRoomOccupancyPDF({
+            matricesToRender,
+            matrixDays,
+            slots: schema.slots,
+            orientation,
+            selectedDepartment,
+            selectedRoomType,
+            departments,
+            logoBase64
         });
-
-        const deptName = selectedDepartment ? departments.find(d => d.id.toString() === selectedDepartment)?.name : 'All_Departments';
-        doc.save(`Room_Occupancy_Matrix_${deptName.replace(/\s+/g, '_')}.pdf`);
     };
 
     const handleExportExcel = () => {
-        const wb = XLSX.utils.book_new();
-        const dateStr = new Date().toLocaleDateString('en-GB');
-
-        matricesToRender.forEach((matrix, index) => {
-            const timeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
-
-            const wsData = [];
-            wsData.push(["AKS University"]);
-            wsData.push([matrix.title]);
-            wsData.push([`Room Filter: ${selectedRoomType} | Printed on: ${dateStr}, ${timeStr}`]);
-            wsData.push([]);
-
-            const headerRow1 = ['Room', 'Cap'];
-            const headerRow2 = ['', ''];
-
-            schema.days.forEach(day => {
-                headerRow1.push(day.name);
-                for (let i = 1; i < schema.slots.length; i++) headerRow1.push(''); // Merge placeholders
-
-                schema.slots.forEach(slot => {
-                    headerRow2.push(slot.slot_type === 'break' ? 'BRK' : `P${slot.slot_order}`);
-                });
-            });
-            wsData.push(headerRow1);
-            wsData.push(headerRow2);
-
-            matrix.rooms.forEach(data => {
-                const deptOrShared = data.room.department_id ? (data.room.department_code || data.room.department_name || '') : 'Shared';
-                const bldgSuffix = data.room.building ? ` - ${data.room.building}` : '';
-                const row = [`${data.room.room_number} (${deptOrShared}${bldgSuffix})`, data.room.capacity];
-
-                schema.days.forEach(day => {
-                    schema.slots.forEach(slot => {
-                        if (slot.slot_type === 'break') {
-                            if (rIdx === 0) {
-                                row.push('B R E A K');
-                            } else {
-                                row.push('');
-                            }
-                        } else {
-                            const key = `${day.id}_${slot.id}`;
-                            const entries = data.slots.get(key) || [];
-                            if (entries.length > 0) {
-                                row.push([...new Set(entries.map(e => e.subject_code))].join(', '));
-                            } else {
-                                row.push('Free');
-                            }
-                        }
-                    });
-                });
-                wsData.push(row);
-            });
-
-            const ws = XLSX.utils.aoa_to_sheet(wsData);
-
-            if (!ws['!merges']) ws['!merges'] = [];
-            ws['!merges'].push(
-                { s: { r: 0, c: 0 }, e: { r: 0, c: headerRow1.length - 1 } },
-                { s: { r: 1, c: 0 }, e: { r: 1, c: headerRow1.length - 1 } },
-                { s: { r: 2, c: 0 }, e: { r: 2, c: headerRow1.length - 1 } }
-            );
-
-            ws['!merges'].push(
-                { s: { r: 4, c: 0 }, e: { r: 5, c: 0 } },
-                { s: { r: 4, c: 1 }, e: { r: 5, c: 1 } }
-            );
-
-            let currentC = 2;
-            schema.days.forEach(day => {
-                ws['!merges'].push({ s: { r: 4, c: currentC }, e: { r: 4, c: currentC + schema.slots.length - 1 } });
-
-                let slotC = currentC;
-                schema.slots.forEach(slot => {
-                    if (slot.slot_type === 'break' && matrix.rooms.length > 0) {
-                        ws['!merges'].push({ s: { r: 6, c: slotC }, e: { r: 6 + matrix.rooms.length - 1, c: slotC } });
-                    }
-                    slotC++;
-                });
-
-                currentC += schema.slots.length;
-            });
-
-            ws['!cols'] = [{ wch: 25 }, { wch: 8 }];
-            for (let i = 2; i < headerRow1.length; i++) ws['!cols'].push({ wch: 15 });
-
-            let sheetName = matrix.title.replace('Room Occupancy Matrix - ', '').substring(0, 31).replace(/[\\/?*[\]]/g, '');
-            if (wb.SheetNames.includes(sheetName)) sheetName = sheetName.substring(0, 27) + `_${index}`;
-
-            XLSX.utils.book_append_sheet(wb, ws, sheetName);
+        exportRoomOccupancyExcel({
+            matricesToRender,
+            matrixDays,
+            slots: schema.slots,
+            selectedDepartment,
+            selectedRoomType
         });
-
-        XLSX.writeFile(wb, 'Room_Occupancy_Matrix.xlsx');
     };
 
     return (
@@ -483,6 +311,7 @@ const TimetableAnalysis = () => {
                                 <div className="mb-3">
                                     <label className="form-label fw-medium small">Day of Week</label>
                                     <select className="form-select" value={selectedDay} onChange={e => setSelectedDay(e.target.value)}>
+                                        <option value="all">All Days (Full Week)</option>
                                         {schema.days.map(d => (
                                             <option key={d.id} value={d.id}>{d.name}</option>
                                         ))}
@@ -567,7 +396,11 @@ const TimetableAnalysis = () => {
                                 <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
                                     <div>
                                         <h5 className="mb-0 fw-bold"><i className="bi bi-grid-3x3 text-primary me-2"></i>Room Occupancy Matrix</h5>
-                                        <p className="text-muted small mt-1 mb-0">A visual heatmap of room utilization across all days and slots.</p>
+                                        <p className="text-muted small mt-1 mb-0">
+                                            {matrixDays.length === 1
+                                                ? `Showing room utilization for ${matrixDays[0].name} (select "All Days" to view the full week).`
+                                                : 'A visual heatmap of room utilization across all days and slots.'}
+                                        </p>
                                     </div>
                                     {selectedRoomType !== 'all' && (
                                         <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-2 ms-md-3 d-none d-md-inline-block">
@@ -575,6 +408,12 @@ const TimetableAnalysis = () => {
                                         </span>
                                     )}
                                     <div className="d-flex gap-2 ms-md-auto align-items-center flex-wrap w-100 w-md-auto">
+                                        <select className="form-select form-select-sm border-primary text-primary fw-medium" style={{ width: 'auto' }} value={selectedDay} onChange={(e) => setSelectedDay(e.target.value)} title="Filter Matrix by Day">
+                                            <option value="all">All Days (Week)</option>
+                                            {schema.days.map(d => (
+                                                <option key={d.id} value={d.id}>{d.name} Only</option>
+                                            ))}
+                                        </select>
                                         <select className="form-select form-select-sm border-secondary" style={{ width: 'auto' }} value={orientation} onChange={(e) => setOrientation(e.target.value)}>
                                             <option value="landscape">Landscape</option>
                                             <option value="portrait">Portrait</option>
@@ -594,19 +433,48 @@ const TimetableAnalysis = () => {
                             <div className="card-body p-0" ref={printRef}>
                                 <style>{`
                                     .print-text { display: none; }
-                                    .analysis-table th.day-end-border, .analysis-table td.day-end-border { border-right: 2px solid #343a40 !important; }
+                                    .analysis-table th.col-room, .analysis-table td.col-room {
+                                        border-right: 2.5px solid #1e293b !important;
+                                        white-space: nowrap !important;
+                                    }
+                                    .analysis-table th.col-cap, .analysis-table td.col-cap {
+                                        border-right: 2.5px solid #1e293b !important;
+                                        white-space: nowrap !important;
+                                    }
+                                    .analysis-table th.day-end-border, .analysis-table td.day-end-border { border-right: 2.5px solid #1e293b !important; }
                                     @media print {
                                         @page { size: ${orientation} a3; margin: 5mm; }
-                                        body { font-size: 8pt !important; }
+                                        body { font-size: 7.5pt !important; }
                                         .no-print { display: none !important; }
-                                        .print-text { display: block !important; }
+                                        .print-text { display: block !important; font-size: 6.5pt !important; line-height: 1.1; }
                                         .hide-on-print { display: none !important; }
-                                        .analysis-table th, .analysis-table td { padding: 2px !important; border: 1px solid #dee2e6 !important; }
+                                        .analysis-table {
+                                            width: 100% !important;
+                                            min-width: 0 !important;
+                                            table-layout: auto !important;
+                                            font-size: ${matrixDays.length > 3 ? '6.5pt' : '8pt'} !important;
+                                            border-collapse: collapse !important;
+                                        }
+                                        .analysis-table th, .analysis-table td { padding: 2px 2px !important; border: 1px solid #94a3b8 !important; }
                                         .analysis-table th { background-color: #f8f9fa !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
                                         .analysis-table td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                                        .analysis-table th.col-room, .analysis-table td.col-room {
+                                            width: 1% !important;
+                                            min-width: 0 !important;
+                                            max-width: 95px !important;
+                                            white-space: nowrap !important;
+                                            padding: 2px 6px !important;
+                                            border-right: 2.5px solid #000 !important;
+                                        }
+                                        .analysis-table th.col-cap, .analysis-table td.col-cap {
+                                            width: 1% !important;
+                                            white-space: nowrap !important;
+                                            padding: 2px 4px !important;
+                                            border-right: 2.5px solid #000 !important;
+                                        }
                                         .table-responsive { overflow: visible !important; max-height: none !important; }
-                                        .analysis-table th.day-end-border, .analysis-table td.day-end-border { border-right: 2px solid #000 !important; }
-                                        .print-matrix-page { page-break-after: always; }
+                                        .analysis-table th.day-end-border, .analysis-table td.day-end-border { border-right: 2.5px solid #000 !important; }
+                                        .print-matrix-page { page-break-after: always; width: 100% !important; }
                                         .print-matrix-page:last-child { page-break-after: auto; }
                                     }
                                 `}</style>
@@ -617,28 +485,30 @@ const TimetableAnalysis = () => {
                                     </div>
                                 ) : matricesToRender.map((matrix, mIdx) => (
                                     <div key={matrix.departmentId || mIdx} className="print-matrix-page mb-5">
-                                        <div className="d-none d-print-block text-center mb-4">
+                                        <div className="d-none d-print-block text-center mb-3 w-100">
                                             <div className="d-flex justify-content-center align-items-center mb-1">
-                                                <img src={logoImg} alt="Logo" style={{ width: '40px', height: '40px', objectFit: 'contain', marginRight: '10px' }} />
-                                                <h3 className="fw-bold m-0 p-0" style={{ fontSize: '18pt' }}>AKS University</h3>
+                                                <img src={logoImg} alt="Logo" style={{ width: '34px', height: '34px', objectFit: 'contain', marginRight: '8px' }} />
+                                                <h3 className="fw-bold m-0 p-0" style={{ fontSize: '15pt' }}>AKS University</h3>
                                             </div>
-                                            <h5 className="fw-bold mt-1 mb-1" style={{ fontSize: '14pt' }}>{matrix.title}</h5>
-                                            <div className="text-muted" style={{ fontSize: '10pt' }}>Printed on: {new Date().toLocaleString('en-IN')}</div>
+                                            <h5 className="fw-bold mt-1 mb-0" style={{ fontSize: '11.5pt' }}>
+                                                {matrix.title} ({matrixDays.length === 1 ? matrixDays[0].name : 'Full Week'})
+                                            </h5>
+                                            <div className="text-muted" style={{ fontSize: '9pt' }}>Printed on: {new Date().toLocaleString('en-IN')}</div>
                                         </div>
                                         <div className="table-responsive" style={{ maxHeight: '800px', overflowY: 'auto', overflowX: 'auto', width: '100%' }}>
-                                            <table id={`matrix-table-${mIdx}`} className="table table-bordered table-sm text-center mb-0 analysis-table" style={{ minWidth: '950px', fontSize: '11px', whiteSpace: 'nowrap' }}>
+                                            <table id={`matrix-table-${mIdx}`} className="table table-bordered table-sm text-center mb-0 analysis-table" style={{ minWidth: matrixDays.length === 1 ? '520px' : '950px', fontSize: '11px', whiteSpace: 'nowrap' }}>
                                                 <thead className="table-light" style={{ position: 'sticky', top: 0, zIndex: 12 }}>
                                                     <tr>
-                                                        <th className="align-middle" rowSpan={2} style={{ minWidth: '90px', position: 'sticky', left: 0, zIndex: 13, background: '#f8f9fa' }}>Room</th>
-                                                        <th className="align-middle" rowSpan={2} style={{ width: '40px', background: '#f8f9fa' }}>Cap</th>
-                                                        {schema.days.map(day => (
+                                                        <th className="align-middle col-room" rowSpan={2} style={{ position: 'sticky', left: 0, zIndex: 13, background: '#f8f9fa' }}>Room</th>
+                                                        <th className="align-middle col-cap" rowSpan={2} style={{ width: '38px', background: '#f8f9fa' }}>Cap</th>
+                                                        {matrixDays.map(day => (
                                                             <th key={day.id} colSpan={schema.slots.length} className="border-start border-end fw-bold text-dark text-uppercase">
                                                                 {day.name}
                                                             </th>
                                                         ))}
                                                     </tr>
                                                     <tr>
-                                                        {schema.days.map(day => (
+                                                        {matrixDays.map(day => (
                                                             schema.slots.map(slot => {
                                                                 const isBreak = slot.slot_type === 'break';
                                                                 const isLastSlot = slot.id === schema.slots[schema.slots.length - 1].id;
@@ -668,7 +538,7 @@ const TimetableAnalysis = () => {
                                                 <tbody>
                                                     {matrix.rooms.map((data, rIdx) => (
                                                         <tr key={data.room.id}>
-                                                             <td className="fw-bold text-start bg-white" style={{ position: 'sticky', left: 0, zIndex: 5 }}>
+                                                             <td className="fw-bold text-start bg-white col-room" style={{ position: 'sticky', left: 0, zIndex: 5 }}>
                                                                 <div className="text-nowrap d-flex align-items-center gap-1">
                                                                     {data.room.room_number}
                                                                     {!data.room.department_id && (
@@ -688,7 +558,7 @@ const TimetableAnalysis = () => {
                                                                     )}
                                                                 </div>
                                                                 {(data.room.department_name || data.room.building) && (
-                                                                    <div className="text-muted fw-normal text-truncate" style={{ fontSize: '10px', maxWidth: '130px' }} title={`${data.room.department_name || 'Shared Room'} (${data.room.building || 'N/A'})`}>
+                                                                    <div className="text-muted fw-normal text-truncate" style={{ fontSize: '10px', maxWidth: '105px' }} title={`${data.room.department_name || 'Shared Room'} (${data.room.building || 'N/A'})`}>
                                                                         {data.room.department_id
                                                                             ? `${!selectedDepartment ? `${data.room.department_code || data.room.department_name || ''} ` : ''}(${data.room.building || 'N/A'})`
                                                                             : `Shared (${data.room.building || 'N/A'})`
@@ -696,8 +566,8 @@ const TimetableAnalysis = () => {
                                                                     </div>
                                                                 )}
                                                             </td>
-                                                            <td className="text-muted bg-white">{data.room.capacity}</td>
-                                                            {schema.days.map(day => (
+                                                            <td className="text-muted bg-white col-cap">{data.room.capacity}</td>
+                                                            {matrixDays.map(day => (
                                                                 schema.slots.map(slot => {
                                                                     const isLastSlot = slot.id === schema.slots[schema.slots.length - 1].id;
                                                                     if (slot.slot_type === 'break') {

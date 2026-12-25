@@ -14,6 +14,7 @@ import { useReactToPrint } from 'react-to-print';
 import logoImg from '../../assets/logo.png';
 import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
 import { getDesignationShortCode, isLabStaffDesignation, getDesignationBadgeStyle } from '../../utils/teacherDesignationUtils';
+import { exportDailyTimetableExcel } from '../../utils/dailyTimetableExcel';
 
 
 const isNptelSubject = (item) => {
@@ -442,8 +443,9 @@ const DailyTimetable = () => {
         try {
             setAssigning(true);
             await api.post('/replacements', {
-                leave_id: engageData.leave_id || null, // Will be null if auto-creating
-                absent_teacher_id: engageData.teacher_id,
+                leave_id: engageData.leave_id || null, // Will be null for Self Learning / Library or auto-created for absent faculty
+                absent_teacher_id: engageData.teacher_id || null,
+                is_special_slot: isLibraryEntry(engageData) || isSelfLearningEntry(engageData),
                 date: date,
                 substitute_teacher_id: selectedSub,
                 timetable_id: engageData.id,
@@ -572,176 +574,17 @@ const DailyTimetable = () => {
             sectionsToExport = Array.from(secMap.values());
         }
 
-        const aoaData = [];
-
-        const downloadDateTime = new Date().toLocaleString('en-IN', {
-            day: '2-digit', month: '2-digit', year: 'numeric',
-            hour: '2-digit', minute: '2-digit', second: '2-digit',
-            hour12: true
+        const ok = exportDailyTimetableExcel({
+            schema,
+            sectionsToExport,
+            timetable,
+            deptName,
+            date,
+            dayName,
+            generatedDateStr
         });
-
-        // Title & Header Info
-        aoaData.push(['DAILY ENGAGEMENTS & TIMETABLE REPORT']);
-        const subtitleRow = [
-            `Department: ${deptName}`,
-            `Timetable Date: ${date} (${dayName || ''})`,
-            `Generated At: ${generatedDateStr} | Downloaded At: ${downloadDateTime}`
-        ];
-        while (subtitleRow.length <= schema.slots.length + 2) {
-            subtitleRow.push('');
-        }
-        aoaData.push(subtitleRow);
-        aoaData.push([]); // Empty spacing row
-
-        // Table Column Headers
-        const headers = ['Class & Section'];
-        schema.slots.forEach(slot => {
-            headers.push(slot.slot_type === 'break' ? 'LUNCH BREAK' : `P${slot.slot_order} (${slot.start_time.substring(0, 5)})`);
-        });
-        headers.push('Room', 'Strength / Capacity');
-        aoaData.push(headers);
-
-        const classIdToSections = {};
-        sectionsToExport.forEach(s => {
-            if (!classIdToSections[s.class_id]) classIdToSections[s.class_id] = [];
-            classIdToSections[s.class_id].push(s.id);
-        });
-        const getSectionDisplayName = (cls) => {
-            const siblings = classIdToSections[cls.class_id] || [];
-            if (siblings.length <= 1) return `${cls.semester} ${cls.program_name}`;
-            const sortedSiblings = [...siblings].sort((a, b) => a - b);
-            const idx = sortedSiblings.indexOf(cls.id);
-            return `${cls.semester} ${cls.program_name} B${idx + 1}`;
-        };
-
-        sectionsToExport.forEach(cls => {
-            const className = getSectionDisplayName(cls);
-
-            const row1 = [className];
-            schema.slots.forEach(slot => {
-                if (slot.slot_type === 'break') {
-                    row1.push('Lunch Break');
-                } else {
-                    const entry = timetable.find(t => t.section_id === cls.id && t.slot_order === slot.slot_order);
-                    if (entry) {
-                        const onlineTag = Number(entry.is_online) === 1 ? ' [ONLINE]' : '';
-                        const entryRoomStr = formatRoomName(entry);
-                        const clsHomeRoomStr = formatRoomName(cls);
-                        const isEntryLab = entry.subject_type === 'lab' || (entry.subject_type === 'both' && entry.lab_group_id);
-                        const roomSuffix = !isLibraryEntry(entry) && entryRoomStr && (isEntryLab || entryRoomStr !== clsHomeRoomStr || entryRoomStr.includes(' - '))
-                            ? ` [${entryRoomStr}]`
-                            : '';
-                        let cellText = `${entry.subject_code}${roomSuffix}\n${entry.teacher_name || entry.teacher_short_name || 'N/A'}${onlineTag}`;
-                        if (entry.replacement_teacher_name) {
-                            cellText += `\n[ENGAGED] ${entry.replacement_teacher_name}`;
-                        } else if (entry.is_on_leave) {
-                            cellText += `\n[ON LEAVE]`;
-                        }
-                        row1.push(cellText);
-                    } else {
-                        row1.push('-');
-                    }
-                }
-            });
-            row1.push(formatHomeRoomName(cls));
-            row1.push(`${cls.student_strength || '-'} / ${cls.capacity || '-'}`);
-            aoaData.push(row1);
-        });
-
-        if (aoaData.length <= 4) return toast.warning('No data to export');
-        const ws = XLSX.utils.aoa_to_sheet(aoaData);
-
-        // Column Widths
-        ws['!cols'] = [{ wch: 32 }]; // Class column width
-        for (let i = 0; i < schema.slots.length; i++) ws['!cols'].push({ wch: 22 });
-        ws['!cols'].push({ wch: 14 }, { wch: 22 }); // Room, Strength
-
-        // Merge Title & Subtitle Rows
-        ws['!merges'] = [
-            { s: { r: 0, c: 0 }, e: { r: 0, c: schema.slots.length + 2 } },
-            { s: { r: 1, c: 2 }, e: { r: 1, c: schema.slots.length + 2 } }
-        ];
-
-        // Apply Premium Styling to Cells
-        const range = XLSX.utils.decode_range(ws['!ref']);
-        for (let R = range.s.r; R <= range.e.r; ++R) {
-            for (let C = range.s.c; C <= range.e.c; ++C) {
-                const cellAddress = XLSX.utils.encode_cell({ r: R, c: C });
-                if (!ws[cellAddress]) continue;
-
-                const cell = ws[cellAddress];
-                let style = {
-                    font: { name: 'Calibri', sz: 11 },
-                    alignment: { vertical: 'center', horizontal: 'center', wrapText: true },
-                    border: {
-                        top: { style: 'thin', color: { rgb: 'D1D5DB' } },
-                        bottom: { style: 'thin', color: { rgb: 'D1D5DB' } },
-                        left: { style: 'thin', color: { rgb: 'D1D5DB' } },
-                        right: { style: 'thin', color: { rgb: 'D1D5DB' } }
-                    }
-                };
-
-                // Headings (Row 0)
-                if (R === 0) {
-                    style.font = { name: 'Calibri', sz: 14, bold: true, color: { rgb: "FFFFFF" } };
-                    style.fill = { fgColor: { rgb: "1E3A8A" } }; // Navy blue banner
-                    style.border = {};
-                    style.alignment.horizontal = 'center';
-                }
-                // Subtitle (Row 1)
-                else if (R === 1) {
-                    style.font = { name: 'Calibri', sz: 11, bold: true, color: { rgb: "1E3A8A" } };
-                    style.fill = { fgColor: { rgb: "EFF6FF" } };
-                    style.border = {};
-                    style.alignment.horizontal = 'left';
-                }
-                // Table Headers (Row 3)
-                else if (R === 3) {
-                    style.font = { name: 'Calibri', sz: 11, bold: true, color: { rgb: "FFFFFF" } };
-                    style.fill = { fgColor: { rgb: "2563EB" } }; // Primary Vivid Blue Header
-                }
-                // Data Rows (R >= 4)
-                else {
-                    const val = cell.v ? String(cell.v) : '';
-
-                    if (C === 0) {
-                        style.alignment.horizontal = 'left';
-                        if (!val.includes('↳')) {
-                            style.font.bold = true;
-                            style.fill = { fgColor: { rgb: "F3F4F6" } }; // Light gray background for Class column
-                        } else {
-                            style.font.color = { rgb: "4B5563" };
-                            style.font.italic = true;
-                        }
-                    }
-
-                    if (val === 'Lunch Break' || val === 'LUNCH BREAK') {
-                        style.fill = { fgColor: { rgb: "FEF08A" } }; // Gold yellow
-                        style.font.color = { rgb: "854D0E" };
-                        style.font.bold = true;
-                    } else if (val.includes('[ENGAGED]')) {
-                        style.fill = { fgColor: { rgb: "D1FAE5" } }; // Light mint green
-                        style.font.color = { rgb: "065F46" };
-                        style.font.bold = true;
-                    } else if (val.includes('[ON LEAVE')) {
-                        style.fill = { fgColor: { rgb: "FEE2E2" } }; // Soft red
-                        style.font.color = { rgb: "991B1B" };
-                        style.font.bold = true;
-                    } else if (val.includes('[SCHEDULED]')) {
-                        style.font.color = { rgb: "16A34A" }; // Green font
-                    } else if (R % 2 !== 0 && !val.includes('↳') && C !== 0) {
-                        style.fill = { fgColor: { rgb: "F9FAFB" } };
-                    }
-                }
-
-                cell.s = style;
-            }
-        }
-
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "Daily Timetable");
-        XLSX.writeFile(wb, `Daily_Timetable_Report_${date}.xlsx`);
-        toast.success("Timetable Excel downloaded in proper matrix format");
+        if (!ok) return toast.warning('No data to export');
+        toast.success('Timetable Excel downloaded in proper matrix format');
     };
 
     const formatCompactClass = (row) => {
@@ -1246,7 +1089,7 @@ const DailyTimetable = () => {
                                                                                 const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
 
                                                                                 let cellClass = entry.is_on_leave ? 'table-danger' : (isLib || isRem || isSL || isEngageSubj ? '' : (isLab ? 'table-success bg-opacity-50' : 'table-primary bg-opacity-10'));
-                                                                                const cellStyle = isLib || isSL ? { backgroundColor: '#e8f4f8' } : isRem ? { backgroundColor: '#fff3e0' } : isEngageSubj ? { backgroundColor: '#f3e8ff' } : {};
+                                                                                const cellStyle = isEngaged ? {} : (isLib || isSL ? { backgroundColor: '#e8f4f8' } : isRem ? { backgroundColor: '#fff3e0' } : isEngageSubj ? { backgroundColor: '#f3e8ff' } : {});
                                                                                 if (isEngaged) cellClass = 'bg-warning';
 
                                                                                 const entryRoomStr = formatRoomName(entry);
@@ -1262,8 +1105,7 @@ const DailyTimetable = () => {
                                                                                                 )}
                                                                                                 {tags.length > 0 && <span className="text-muted fw-normal" style={{ fontSize: '11px' }}>{tagStr}</span>}
                                                                                             </div>
-                                                                                            {!isLib && !isSL && (isEngaged ? (
-
+                                                                                            {isEngaged ? (
                                                                                                 <>
                                                                                                     <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '13px' }}>
                                                                                                         {subTeacher}
@@ -1278,16 +1120,18 @@ const DailyTimetable = () => {
                                                                                                 </>
                                                                                             ) : (
                                                                                                 <>
-                                                                                                    <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '13px' }} title={entry.teacher_name}>{origTeacher}</div>
+                                                                                                    {origTeacher && (
+                                                                                                        <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '13px' }} title={entry.teacher_name}>{origTeacher}</div>
+                                                                                                    )}
                                                                                                     <button
                                                                                                         className={`btn btn-sm px-2 py-0 mt-1 d-block w-100 shadow-sm d-print-none ${entry.is_on_leave ? 'btn-danger' : 'btn-outline-primary'}`}
-                                                                                                        style={{ fontSize: '13px' }}
+                                                                                                        style={{ fontSize: (isLib || isSL) ? '11px' : '13px' }}
                                                                                                         onClick={() => handleEngageClick(entry)}
                                                                                                     >
                                                                                                         Engage
                                                                                                     </button>
                                                                                                 </>
-                                                                                            ))}
+                                                                                            )}
                                                                                         </div>
                                                                                     </td>
                                                                                 );
@@ -1363,7 +1207,7 @@ const DailyTimetable = () => {
                                                                                                 )}
                                                                                                 {tags.length > 0 && <span className="text-muted fw-normal" style={{ fontSize: '11px' }}>{tagStr}</span>}
                                                                                             </div>
-                                                                                            {!isLib && !isSL0 && (isEngaged ? (
+                                                                                            {isEngaged ? (
                                                                                                 <>
                                                                                                     <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '13px' }}>
                                                                                                         {subTeacher}
@@ -1378,16 +1222,18 @@ const DailyTimetable = () => {
                                                                                                 </>
                                                                                             ) : (
                                                                                                 <>
-                                                                                                    <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '13px' }} title={e0.teacher_name}>{origTeacher}</div>
+                                                                                                    {origTeacher && (
+                                                                                                        <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '13px' }} title={e0.teacher_name}>{origTeacher}</div>
+                                                                                                    )}
                                                                                                     <button
                                                                                                         className={`btn btn-sm px-2 py-0 mt-1 d-block w-100 shadow-sm d-print-none ${e0.is_on_leave ? 'btn-danger' : 'btn-outline-primary'}`}
-                                                                                                        style={{ fontSize: '13px' }}
+                                                                                                        style={{ fontSize: (isLib || isSL0) ? '11px' : '13px' }}
                                                                                                         onClick={() => handleEngageClick(e0)}
                                                                                                     >
                                                                                                         Engage
                                                                                                     </button>
                                                                                                 </>
-                                                                                            ))}
+                                                                                            )}
                                                                                         </div>
                                                                                     );
                                                                                 });
@@ -1487,12 +1333,27 @@ const DailyTimetable = () => {
                                 <button type="button" className="btn-close" onClick={() => setShowEngageModal(false)}></button>
                             </div>
                             <div className="modal-body py-4">
-                                <div className="alert alert-danger border-0">
-                                    <div className="fw-bold mb-1">Teacher on Leave: {engageData.teacher_name}</div>
-                                    <div className="small">Class: {engageData.program_name} Sem {engageData.semester} - {engageData.section_name}</div>
-                                    <div className="small">Subject: {engageData.subject_name} ({engageData.subject_type})</div>
-                                    <div className="small">Time: {engageData.start_time} - {engageData.end_time}</div>
-                                </div>
+                                {(() => {
+                                    const isSpecialSlotModal = isLibraryEntry(engageData) || isSelfLearningEntry(engageData);
+                                    const slotTitleLabel = isLibraryEntry(engageData) ? 'Library Period' : (isSelfLearningEntry(engageData) ? 'Self Learning' : null);
+                                    const labSiblings = engageData.lab_group_id
+                                        ? timetable.filter(t => t.lab_group_id === engageData.lab_group_id).sort((a, b) => (a.slot_order || 0) - (b.slot_order || 0))
+                                        : [];
+                                    const displayEndTime = labSiblings.length > 1 ? labSiblings[labSiblings.length - 1].end_time : engageData.end_time;
+                                    const spanNote = labSiblings.length > 1 ? ` (${labSiblings.length} Slots)` : '';
+                                    return (
+                                        <div className={`alert border-0 ${isSpecialSlotModal ? 'alert-info' : 'alert-danger'}`}>
+                                            <div className="fw-bold mb-1">
+                                                {isSpecialSlotModal
+                                                    ? `Engage Faculty for: ${slotTitleLabel}`
+                                                    : `Teacher on Leave: ${engageData.teacher_name || 'N/A'}`}
+                                            </div>
+                                            <div className="small">Class: {engageData.program_name} Sem {engageData.semester} - {engageData.section_name}</div>
+                                            <div className="small">Subject: {engageData.subject_name} ({engageData.subject_type})</div>
+                                            <div className="small">Time: {engageData.start_time} - {displayEndTime}{spanNote}</div>
+                                        </div>
+                                    );
+                                })()}
 
                                 <div className="mb-3 mt-4">
                                     <label className="form-label fw-medium">Available Substitute Teachers</label>

@@ -78,6 +78,7 @@ const Login = lazyWithRetry(() => import('./pages/auth/Login'));
 
 // --- Shared Pages ---
 const Messages = lazyWithRetry(() => import('./pages/shared/Messages'));
+import PortalWorking from './pages/shared/PortalWorking';
 
 const DashboardRedirect = () => {
     const { user } = useAuth();
@@ -96,6 +97,8 @@ function App() {
         <React.Suspense fallback={<div className="vh-100 d-flex justify-content-center align-items-center"><div className="spinner-border text-primary" role="status"></div></div>}>
           <Routes>
             <Route path="/login" element={<Login />} />
+            <Route path="/working" element={<PortalWorking />} />
+            <Route path="/maintenance" element={<PortalWorking />} />
             
             <Route element={<ProtectedRoute />}>
               <Route element={<AppShell />}>
@@ -141,8 +144,8 @@ function App() {
                 <Route path="/department/rooms" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_rooms']}><DeptRooms /></ProtectedRoute>} />
                 <Route path="/department/timeslots" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptTimeSlots /></ProtectedRoute>} />
                 
-                <Route path="/department/room-allocator" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptSmartRoomAllocator /></ProtectedRoute>} />
-                <Route path="/department/allocations" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptAllocations /></ProtectedRoute>} />
+                <Route path="/department/room-allocator" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_room_allocator']}><DeptSmartRoomAllocator /></ProtectedRoute>} />
+                <Route path="/department/allocations" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_allocations']}><DeptAllocations /></ProtectedRoute>} />
                 <Route path="/department/timetable" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_timetable']}><DeptTimetableManager /></ProtectedRoute>} />
                 <Route path="/department/timetable/reports" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_reports']}><DeptTimetableReports /></ProtectedRoute>} />
                 <Route path="/department/timetable/daily" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']} allowedPermissions={['manage_daily_timetable']}><DeptDailyTimetable /></ProtectedRoute>} />
@@ -171,6 +174,8 @@ function App() {
                   <Route path="/faculty/manage-leaves" element={<ProtectedRoute allowedPermissions={['manage_leaves']}><DeptLeaveApprovals /></ProtectedRoute>} />
                   <Route path="/faculty/internal-tests" element={<ProtectedRoute allowedPermissions={['manage_internal_tests']}><InternalTests /></ProtectedRoute>} />
                   <Route path="/faculty/timetable-manager" element={<ProtectedRoute allowedPermissions={['manage_timetable']}><DeptTimetableManager /></ProtectedRoute>} />
+                  <Route path="/faculty/allocations" element={<ProtectedRoute allowedPermissions={['manage_allocations']}><DeptAllocations /></ProtectedRoute>} />
+                  <Route path="/faculty/room-allocator" element={<ProtectedRoute allowedPermissions={['manage_room_allocator']}><DeptSmartRoomAllocator /></ProtectedRoute>} />
                   <Route path="/faculty/timetable/reports" element={<ProtectedRoute allowedPermissions={['manage_reports']}><DeptTimetableReports /></ProtectedRoute>} />
                   <Route path="/faculty/timetable/analysis" element={<ProtectedRoute allowedPermissions={['manage_reports']}><DeptTimetableAnalysis /></ProtectedRoute>} />
                   <Route path="/faculty/timetable/daily" element={<ProtectedRoute allowedPermissions={['manage_daily_timetable']}><DeptDailyTimetable /></ProtectedRoute>} />

@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AKS University Timetable Portal — Maintenance in Progress</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background:
+        radial-gradient(circle at 15% 15%, rgba(79, 70, 229, 0.14), transparent 42%),
+        radial-gradient(circle at 85% 20%, rgba(14, 165, 233, 0.14), transparent 40%),
+        #f8fafc;
+      color: #0f172a;
+    }
+    .card {
+      max-width: 720px;
+      width: 100%;
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 22px;
+      box-shadow: 0 24px 60px -15px rgba(15, 23, 42, 0.14);
+      padding: 36px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #92400e;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+    .dot {
+      width: 9px; height: 9px; border-radius: 50%; background: #f59e0b;
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    h1 { font-size: 28px; line-height: 1.25; margin-bottom: 12px; }
+    p { color: #475569; line-height: 1.65; margin-bottom: 22px; font-size: 15px; }
+    .roles {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px;
+    }
+    .role-chip {
+      padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe;
+    }
+    .btn {
+      background: #4f46e5; color: #fff; border: 0; border-radius: 10px;
+      padding: 11px 20px; font-weight: 600; font-size: 14px; cursor: pointer;
+    }
+    .btn:hover { background: #4338ca; }
+    .status { margin-top: 14px; font-size: 13px; color: #64748b; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="pill"><span class="dot"></span> SERVER &amp; TIMETABLE WORK IN PROGRESS</div>
+    <h1>Portal &amp; Timetable Under Scheduled Maintenance</h1>
+    <p>
+      We are currently performing server updates and timetable optimization.
+      All saved schedules, department allocations, and data are completely safe. Please check back in a few minutes.
+    </p>
+    <div class="roles">
+      <span class="role-chip">Faculty Portal</span>
+      <span class="role-chip">Department Admin (HOD)</span>
+      <span class="role-chip">Super Admin</span>
+    </div>
+    <button class="btn" onclick="checkNow()">Check Server Status Now</button>
+    <div id="status" class="status">Auto-checking server health every 20 seconds...</div>
+  </div>
+  <script>
+    async function checkNow() {
+      const el = document.getElementById('status');
+      el.textContent = 'Checking server status...';
+      try {
+        const res = await fetch('/api/system-status', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (!data.maintenance_mode) {
+            el.textContent = 'Server is back online! Redirecting...';
+            window.location.href = '/dashboard';
+            return;
+          }
+          el.textContent = 'Maintenance is active (' + (data.eta || 'shortly') + '). Checked at ' + new Date().toLocaleTimeString();
+          return;
+        }
+      } catch (e) {}
+      el.textContent = 'Server update still in progress. Checked at ' + new Date().toLocaleTimeString();
+    }
+    setInterval(checkNow, 20000);
+  </script>
+</body>
+</html>
