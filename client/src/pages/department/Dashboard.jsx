@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import api from '../../utils/api';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import FreeTeachersCard from '../../components/common/FreeTeachersCard';
 
 const STAT_CARDS = [
     { key: 'departments',    label: 'Departments',     icon: 'bi-building-fill',      gradient: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)', shadow: 'rgba(99,102,241,0.3)' },
@@ -478,6 +479,9 @@ const Dashboard = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Free Teachers Section (20 per page) */}
+            <FreeTeachersCard freeTeachers={stats?.freeTeachersList} loading={loading} />
 
             <style>{`
                 /* 2 per row on mobile, 4 per row on larger screens */

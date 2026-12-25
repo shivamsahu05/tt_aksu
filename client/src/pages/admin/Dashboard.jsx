@@ -7,6 +7,7 @@ import {
     formatBackupDateTime,
     downloadUploadedBackupFile,
 } from '../../utils/backupDownload';
+import FreeTeachersCard from '../../components/common/FreeTeachersCard';
 
 const STAT_CARDS = [
     { key: 'departments',    label: 'Departments',     icon: 'bi-building-fill',      gradient: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)', shadow: 'rgba(99,102,241,0.3)' },
@@ -614,43 +615,8 @@ const Dashboard = () => {
                 </div>
             )}
 
-            {/* Free Teachers Section */}
-            <div style={{ marginTop: '24px', background: 'var(--app-surface)', border: '1px solid var(--app-border)', borderRadius: '16px', boxShadow: 'var(--shadow-sm)', overflow: 'hidden' }}>
-                <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--app-border-2)' }}>
-                    <div style={{ fontFamily: 'Outfit, sans-serif', fontWeight: 700, fontSize: '15px', color: 'var(--text-primary)' }}>Free Teachers (Zero Workload)</div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>Teachers with no assigned subjects</div>
-                </div>
-                <div style={{ padding: '0', overflowX: 'auto' }}>
-                    <table className="table table-hover mb-0" style={{ fontSize: '13px' }}>
-                        <thead style={{ background: 'var(--app-surface-2)' }}>
-                            <tr>
-                                <th style={{ color: 'var(--text-muted)', fontWeight: 600, padding: '12px 20px' }}>Name</th>
-                                <th style={{ color: 'var(--text-muted)', fontWeight: 600, padding: '12px 20px' }}>Short Name</th>
-                                <th style={{ color: 'var(--text-muted)', fontWeight: 600, padding: '12px 20px' }}>Employee Code</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {loading ? (
-                                <tr>
-                                    <td colSpan="3" style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>Loading...</td>
-                                </tr>
-                            ) : stats?.freeTeachersList && stats.freeTeachersList.length > 0 ? (
-                                stats.freeTeachersList.map((teacher, idx) => (
-                                    <tr key={idx}>
-                                        <td style={{ padding: '12px 20px', fontWeight: 500 }}>{teacher.full_name}</td>
-                                        <td style={{ padding: '12px 20px' }}>{teacher.short_name}</td>
-                                        <td style={{ padding: '12px 20px', color: 'var(--text-muted)' }}>{teacher.employee_code || '-'}</td>
-                                    </tr>
-                                ))
-                            ) : (
-                                <tr>
-                                    <td colSpan="3" style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--text-muted)' }}>No free teachers found.</td>
-                                </tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+            {/* Free Teachers Section (20 per page) */}
+            <FreeTeachersCard freeTeachers={stats?.freeTeachersList} loading={loading} />
 
             <style>{`
                 /* 2 per row on mobile, 4 per row on larger screens */
