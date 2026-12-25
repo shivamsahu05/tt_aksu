@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import fs from 'fs';
 import * as xlsx from 'xlsx';
 import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+import { parseUserPermissions, getMissingContactFields } from '../utils/userContactValidation.js';
 xlsx.set_fs(fs);
 
 // @route   GET /api/users
@@ -118,17 +119,33 @@ export const updateUser = async (req, res, next) => {
             }
         }
 
-        const [existingUsers] = await db.query('SELECT permissions, accessible_departments, can_regenerate_timetable FROM users WHERE id = ?', [id]);
+        const [existingUsers] = await db.query('SELECT id, username, email, mobile, permissions, accessible_departments, can_regenerate_timetable FROM users WHERE id = ?', [id]);
         if (existingUsers.length === 0) {
             return res.status(404).json({ success: false, message: 'User not found.' });
         }
         const existingUser = existingUsers[0];
+        const finalEmail = email !== undefined ? email : existingUser.email;
+        const finalMobile = mobile !== undefined ? mobile : existingUser.mobile;
         const finalAccessibleDepts = accessible_departments !== undefined
             ? (accessible_departments ? JSON.stringify(accessible_departments) : null)
             : existingUser.accessible_departments;
         const finalPermissions = permissions !== undefined
             ? (permissions ? JSON.stringify(permissions) : null)
             : existingUser.permissions;
+
+        if (role === 'FACULTY' && permissions !== undefined) {
+            const requestedPerms = parseUserPermissions(permissions);
+            if (requestedPerms.length > 0) {
+                const missingFields = getMissingContactFields({ email: finalEmail, mobile: finalMobile });
+                if (missingFields.length > 0) {
+                    return res.status(400).json({
+                        success: false,
+                        missing_contact_fields: missingFields,
+                        message: `Missing required contact info (${missingFields.join(' and ')}). Please update this user's Email ID and Mobile Number first before granting permissions (required for Email OTP verification).`
+                    });
+                }
+            }
+        }
 
         let finalCanRegen = Number(existingUser.can_regenerate_timetable || 0);
         if (req.user.role === 'SUPER_ADMIN' && can_regenerate_timetable !== undefined) {

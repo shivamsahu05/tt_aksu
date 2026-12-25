@@ -38,6 +38,7 @@ const Login = () => {
     // OTP Metadata
     const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
     const [otp, setOtp] = useState('');
+    const [otpUserRole, setOtpUserRole] = useState('');
     const [userEmail, setUserEmail] = useState('');
     const [userMobile, setUserMobile] = useState('');
     const [availableChannels, setAvailableChannels] = useState([]);
@@ -108,6 +109,7 @@ const Login = () => {
             const channels = result.availableChannels || [];
             setAvailableChannels(channels);
             setChannelStatus(result.channelStatus || {});
+            setOtpUserRole(result.role || '');
             setUserEmail(result.email || '');
             setUserMobile(result.mobile || '');
 
@@ -497,17 +499,19 @@ const Login = () => {
                                     marginBottom: '8px'
                                 }}>
                                     <i className="bi bi-shield-lock-fill"></i>
-                                    <span>2-Step Admin Verification</span>
+                                    <span>{otpUserRole === 'FACULTY' ? 'Delegated Faculty Verification' : '2-Step Admin Verification'}</span>
                                 </div>
                                 <h2 style={{
                                     fontFamily: 'Outfit, sans-serif',
                                     fontSize: '22px', fontWeight: 700,
                                     color: 'var(--text-primary)', marginBottom: '6px'
                                 }}>
-                                    Choose OTP Delivery Method
+                                    {otpUserRole === 'FACULTY' ? 'Email OTP Verification' : 'Choose OTP Delivery Method'}
                                 </h2>
                                 <p style={{ color: 'var(--text-muted)', fontSize: '13px', margin: 0 }}>
-                                    Select your preferred channel to receive your 6-digit verification code:
+                                    {otpUserRole === 'FACULTY'
+                                        ? 'Your account has delegated portal permissions. Verify via Email OTP to complete login:'
+                                        : 'Select your preferred channel to receive your 6-digit verification code:'}
                                 </p>
                             </div>
 
@@ -570,8 +574,8 @@ const Login = () => {
                                     );
                                 })()}
 
-                                {/* PRIORITY 2: SMS OTP (Renflair Gateway) */}
-                                {(() => {
+                                {/* PRIORITY 2: SMS OTP (Renflair Gateway) — Admins only */}
+                                {otpUserRole !== 'FACULTY' && (() => {
                                     const isSmsAvailable = availableChannels.includes('sms');
                                     return (
                                         <button
@@ -630,8 +634,8 @@ const Login = () => {
                                     );
                                 })()}
 
-                                {/* PRIORITY 3: WHATSAPP OTP (Renflair Gateway) */}
-                                {(() => {
+                                {/* PRIORITY 3: WHATSAPP OTP (Renflair Gateway) — Admins only */}
+                                {otpUserRole !== 'FACULTY' && (() => {
                                     const isWaAvailable = availableChannels.includes('whatsapp');
                                     return (
                                         <button

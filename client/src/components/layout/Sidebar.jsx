@@ -102,6 +102,7 @@ const menuItems = {
             items: [
                 { to: '/faculty/dashboard', icon: 'bi-speedometer2', label: 'My Dashboard' },
                 { to: '/faculty/timetable', icon: 'bi-calendar-week-fill', label: 'My Timetable' },
+                { to: '/faculty/leaves', icon: 'bi-calendar-minus-fill', label: 'Apply Leave' },
                 { to: '/faculty/messages', icon: 'bi-chat-dots-fill', label: 'Messages' }
             ]
         }

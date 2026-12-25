@@ -3,13 +3,7 @@ import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
 import { toast } from 'react-toastify';
 import FormModal from '../../components/common/FormModal';
-
-const STATUS_BADGE = {
-    approved: <span className="badge badge-success">Approved</span>,
-    rejected: <span className="badge badge-danger">Rejected</span>,
-    canceled:  <span className="badge badge-secondary">Canceled</span>,
-    pending:  <span className="badge badge-warning">Pending</span>,
-};
+import { getLeavePeriodTag, formatAppliedOn, formatLeaveRange } from '../../utils/leaveDisplayUtils';
 
 const LeaveApplication = () => {
     const [leaves, setLeaves] = useState([]);
@@ -21,9 +15,9 @@ const LeaveApplication = () => {
     const fetchLeaves = async () => {
         try {
             setLoading(true);
-            const res = await api.get('/leaves');
+            const res = await api.get('/leaves?my_leaves=1');
             if (res.data.success) setLeaves(res.data.data);
-        } catch (error) {
+        } catch {
             toast.error('Failed to fetch leaves');
         } finally {
             setLoading(false);
@@ -34,13 +28,20 @@ const LeaveApplication = () => {
 
     const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
 
+    const setQuickDate = (offset) => {
+        const d = new Date();
+        d.setDate(d.getDate() + offset);
+        const dateStr = d.toISOString().split('T')[0];
+        setFormData(prev => ({ ...prev, leave_start: dateStr, leave_end: dateStr }));
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         setIsSubmitting(true);
         try {
-            const res = await api.post('/leaves', formData);
+            const res = await api.post('/leaves', { ...formData, self_apply: true });
             if (res.data.success) {
-                toast.success('Leave applied successfully');
+                toast.success(res.data.message || 'Leave applied successfully');
                 setIsModalOpen(false);
                 setFormData({ leave_start: '', leave_end: '', reason: '' });
                 fetchLeaves();
@@ -52,24 +53,22 @@ const LeaveApplication = () => {
         }
     };
 
-    const activeLeaves = leaves.filter(l => l.status === 'pending' || l.status === 'approved');
+    const todayOrTomorrowCount = leaves.filter(l => Boolean(getLeavePeriodTag(l))).length;
 
     return (
         <div>
             <PageHeader
-                title="Leave Application"
-                subtitle="Apply for leave and track the status of your requests"
+                title="Apply Leave"
+                subtitle="Apply for leave and view your recorded leaves"
                 icon="bi-calendar-minus-fill"
-                actionButton={{ label: 'Apply for Leave', icon: 'bi-plus-lg', onClick: () => setIsModalOpen(true) }}
+                actionButton={{ label: 'Apply Leave', icon: 'bi-plus-lg', onClick: () => setIsModalOpen(true) }}
             />
 
-            {/* Status Summary */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '12px', marginBottom: '24px' }}>
+            {/* Summary */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '12px', marginBottom: '24px' }}>
                 {[
-                    { label: 'Total Applied', value: leaves.length, color: 'indigo', icon: 'bi-calendar2' },
-                    { label: 'Pending', value: leaves.filter(l => l.status === 'pending').length, color: 'amber', icon: 'bi-hourglass-split' },
-                    { label: 'Approved', value: leaves.filter(l => l.status === 'approved').length, color: 'green', icon: 'bi-check-circle' },
-                    { label: 'Rejected', value: leaves.filter(l => l.status === 'rejected').length, color: 'red', icon: 'bi-x-circle' },
+                    { label: 'Total Recorded Leaves', value: leaves.length },
+                    { label: 'Active (Today / Tomorrow)', value: todayOrTomorrowCount },
                 ].map(card => (
                     <div key={card.label} className="stat-card">
                         <div className="stat-card-label">{card.label}</div>
@@ -109,35 +108,39 @@ const LeaveApplication = () => {
                                     <th style={{ paddingLeft: '20px' }}>Leave Period</th>
                                     <th>Applied On</th>
                                     <th>Reason</th>
-                                    <th>Status</th>
-                                    <th>Reviewed By</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {leaves.map(leave => (
-                                    <tr key={leave.id}>
-                                        <td style={{ paddingLeft: '20px' }}>
-                                            <div style={{ fontWeight: 600, fontSize: '13.5px', color: 'var(--text-primary)' }}>
-                                                {leave.leave_start ? new Date(leave.leave_start).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
-                                            </div>
-                                            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                                                to {leave.leave_end ? new Date(leave.leave_end).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
-                                            </div>
-                                        </td>
-                                        <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                                            {leave.applied_at ? new Date(leave.applied_at).toLocaleDateString('en-IN') : '—'}
-                                        </td>
-                                        <td style={{ maxWidth: '220px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-                                            <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                {leave.reason || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No reason</span>}
-                                            </div>
-                                        </td>
-                                        <td>{STATUS_BADGE[leave.status] || STATUS_BADGE.pending}</td>
-                                        <td style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-                                            {leave.approver_name || '—'}
-                                        </td>
-                                    </tr>
-                                ))}
+                                {leaves.map(leave => {
+                                    const dayTag = getLeavePeriodTag(leave);
+                                    return (
+                                        <tr key={leave.id}>
+                                            <td style={{ paddingLeft: '20px' }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                                    <span style={{ fontWeight: 600, fontSize: '13.5px', color: 'var(--text-primary)' }}>
+                                                        {formatLeaveRange(leave.leave_start, leave.leave_end)}
+                                                    </span>
+                                                    {dayTag && (
+                                                        <span style={{
+                                                            fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px',
+                                                            background: dayTag.bg, color: dayTag.color, border: `1px solid ${dayTag.border}`,
+                                                        }}>
+                                                            {dayTag.label}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </td>
+                                            <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+                                                {formatAppliedOn(leave.applied_at)}
+                                            </td>
+                                            <td style={{ maxWidth: '300px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+                                                <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                    {leave.reason || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No reason</span>}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
                             </tbody>
                         </table>
                     </div>
@@ -150,7 +153,7 @@ const LeaveApplication = () => {
                 onClose={() => setIsModalOpen(false)}
                 onSubmit={handleSubmit}
                 isSubmitting={isSubmitting}
-                submitLabel="Submit Application"
+                submitLabel="Submit Leave"
             >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                     <div style={{
@@ -159,7 +162,16 @@ const LeaveApplication = () => {
                         borderRadius: 'var(--radius-sm)', fontSize: '12.5px', color: 'var(--info-dark)'
                     }}>
                         <i className="bi bi-info-circle" style={{ marginTop: '1px', flexShrink: 0 }}/>
-                        Your leave request will be sent to your HOD for approval.
+                        Your leave is recorded directly and immediately visible to your Department Admin (HOD) and Super Admin.
+                    </div>
+
+                    <div className="d-flex justify-content-between align-items-center">
+                        <span className="small fw-semibold text-muted">Quick Select:</span>
+                        <div className="btn-group btn-group-sm">
+                            <button type="button" className="btn btn-outline-primary" onClick={() => setQuickDate(0)}>Today</button>
+                            <button type="button" className="btn btn-outline-primary" onClick={() => setQuickDate(1)}>Tomorrow</button>
+                            <button type="button" className="btn btn-outline-secondary" onClick={() => setQuickDate(2)}>Day After</button>
+                        </div>
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>

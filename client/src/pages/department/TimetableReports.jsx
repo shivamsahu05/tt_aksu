@@ -9,7 +9,7 @@ import XLSX from 'xlsx-js-style';
 import { useLocation } from 'react-router-dom';
 import logoImg from '../../assets/logo.png';
 import Swal from 'sweetalert2';
-import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
+import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel, formatTeacherClassLabel, renderTeacherRoomBadge } from '../../utils/roomDisplayUtils';
 
 
 const getSubjectColor = (subjectStr) => {
@@ -363,7 +363,7 @@ const TimetableReports = () => {
             const table = tables[idx];
             if (!table) return;
             let rawName = group.title.replace(/^Department of\s+/i, '').replace(/\s*Master Timetable$/i, '');
-            let sheetName = rawName.substring(0, 31).replace(/[\\/*?:\[\]]/g, '').trim() || `Sheet_1`;
+            let sheetName = rawName.substring(0, 31).replace(/[\\/*?:[\]]/g, '').trim() || `Sheet_1`;
 
             // Create initial worksheet with title and subtitle rows
             const ws = XLSX.utils.aoa_to_sheet([
@@ -538,7 +538,7 @@ const TimetableReports = () => {
 
             XLSX.utils.book_append_sheet(wb, ws, sheetName);
 
-            let fileName = group.title.replace(/[\\/*?:\[\]]/g, '').trim();
+            let fileName = group.title.replace(/[\\/*?:[\]]/g, '').trim();
             XLSX.writeFile(wb, `${fileName}.xlsx`);
         });
     };
@@ -1244,13 +1244,22 @@ const TimetableReports = () => {
                                                                                             ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
                                                                                             : getSubjectColor(e.subject_code);
                                                                             const isLab = !isLib && !isRem && !isSL && !isEngage && (e.subject_type === 'lab' || (e.subject_type === 'both' && e.lab_group_id));
+                                                                            const shouldShowTeacher = reportType !== 'teacher';
+                                                                            const classLabel = reportType === 'teacher' ? formatTeacherClassLabel(e) : '';
                                                                             return (
                                                                                 <div key={idx} className={`p-2 rounded ${idx < cellEntries.length - 1 ? 'mb-2' : ''} h-100 d-flex flex-column justify-content-center`} style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '60px' }}>
                                                                                     <div className="fw-bold" style={{ color: colorStyle.text, fontSize: '12px' }}>{isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (e.subject_name || e.subject_code) : e.subject_code)}</div>
-                                                                                    {!isLib && !isSL && (
+                                                                                    {reportType === 'teacher' && classLabel && (
+                                                                                        <div className="fw-bold text-dark mt-1" style={{ fontSize: '11.5px', lineHeight: '1.25' }}>{classLabel}</div>
+                                                                                    )}
+                                                                                    {!isLib && !isSL && shouldShowTeacher && (
                                                                                         <div className="fw-bold text-dark" style={{ fontSize: '13px' }}>{isRem ? 'Class Teacher' : (isLab ? (e.teacher_name || e.teacher_short_name) : e.teacher_short_name)}</div>
                                                                                     )}
-                                                                                    {e.room_number && <div className="fw-bold mt-1" style={{ color: colorStyle.text, fontSize: '12px' }}>{renderRoomBadge(formatRoomName(e))}</div>}
+                                                                                    {e.room_number && (
+                                                                                        <div className="fw-bold mt-1" style={{ color: colorStyle.text, fontSize: '12px' }}>
+                                                                                            {reportType === 'teacher' ? renderTeacherRoomBadge(e) : renderRoomBadge(formatRoomName(e))}
+                                                                                        </div>
+                                                                                    )}
                                                                                     {Number(e.is_online) === 1 && (
                                                                                         <span className="badge bg-primary text-white mt-1 d-inline-block shadow-sm" style={{ fontSize: '9px', width: 'fit-content', margin: '0 auto' }}>
                                                                                             <i className="bi bi-wifi me-1"></i>ONLINE

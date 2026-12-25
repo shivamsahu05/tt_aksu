@@ -9,6 +9,12 @@ import { useForm } from 'react-hook-form';
 
 import ActionButtons from '../../components/common/ActionButtons';
 import { safeDelete } from '../../utils/alerts';
+import {
+    getLeavePeriodTag,
+    filterLeavesByOption,
+    formatAppliedOn,
+    formatLeaveRange,
+} from '../../utils/leaveDisplayUtils';
 
 const Leaves = () => {
     const [leaves, setLeaves] = useState([]);
@@ -162,51 +168,12 @@ const Leaves = () => {
     };
 
     const filteredLeaves = useMemo(() => {
-        if (globalDateFilter === 'all') return leaves;
-
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
-        const tomorrow = new Date(today);
-        tomorrow.setDate(today.getDate() + 1);
-
-        const next3Days = new Date(today);
-        next3Days.setDate(today.getDate() + 3);
-
-        const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-        const endOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-
-        const startOfLastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-        const endOfLastMonth = new Date(today.getFullYear(), today.getMonth(), 0);
-
-        return leaves.filter(l => {
-            if (!l.leave_start || !l.leave_end) return true;
-            
-            const lStart = new Date(l.leave_start);
-            lStart.setHours(0, 0, 0, 0);
-            
-            const lEnd = new Date(l.leave_end);
-            lEnd.setHours(23, 59, 59, 999);
-
-            switch (globalDateFilter) {
-                case 'today':
-                    return lStart <= today && lEnd >= today;
-                case 'tomorrow':
-                    return lStart <= tomorrow && lEnd >= tomorrow;
-                case 'next3days':
-                    return lStart <= next3Days && lEnd >= today;
-                case 'this_month':
-                    return lStart <= endOfMonth && lEnd >= startOfMonth;
-                case 'last_month':
-                    return lStart <= endOfLastMonth && lEnd >= startOfLastMonth;
-                default:
-                    return true;
-            }
-        });
+        return filterLeavesByOption(leaves, globalDateFilter);
     }, [leaves, globalDateFilter]);
 
     const columns = [
-        { label: 'Teacher' },
+        { label: 'Teacher / Emp ID' },
+        { label: 'Department' },
         { label: 'Applied On', headerStyle: { width: '120px' } },
         { label: 'Leave Period' },
         { label: 'Reason' },
@@ -292,29 +259,64 @@ const Leaves = () => {
                 emptyIcon="bi-calendar-check"
                 hidePagination
                 renderRow={(row) => {
+                    const dayTag = getLeavePeriodTag(row);
+                    const secondaryDepts = Array.isArray(row.secondary_department_list) ? row.secondary_department_list : [];
+
                     return (
                         <tr key={row.id}>
                             <td style={{ paddingLeft: '16px' }}>
                                 <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '14px' }}>{row.teacher_name}</div>
-                                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{row.department_name}</div>
-                            </td>
-                            <td style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-                                {row.applied_at ? new Date(row.applied_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}
+                                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                                    {row.employee_code ? `Emp ID: ${row.employee_code}` : '—'}
+                                </div>
                             </td>
                             <td>
-                                <div style={{ fontWeight: 500, fontSize: '13px', color: 'var(--text-primary)' }}>
-                                    {row.leave_start ? new Date(row.leave_start).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}
-                                    {' – '}
-                                    {row.leave_end ? new Date(row.leave_end).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
+                                    <span style={{
+                                        fontSize: '11.5px', fontWeight: 600, padding: '2px 8px', borderRadius: '6px',
+                                        background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe',
+                                    }}>
+                                        {row.department_code || row.department_name || '—'}
+                                    </span>
+                                    {secondaryDepts.map((sd) => (
+                                        <span
+                                            key={sd.id}
+                                            title={`Secondary Department: ${sd.name}`}
+                                            style={{
+                                                fontSize: '11px', fontWeight: 600, padding: '2px 7px', borderRadius: '6px',
+                                                background: '#f5f3ff', color: '#6d28d9', border: '1px solid #ddd6fe',
+                                            }}
+                                        >
+                                            +{sd.short_code || sd.name}
+                                        </span>
+                                    ))}
+                                </div>
+                            </td>
+                            <td style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+                                {formatAppliedOn(row.applied_at)}
+                            </td>
+                            <td>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                    <span style={{ fontWeight: 500, fontSize: '13px', color: 'var(--text-primary)' }}>
+                                        {formatLeaveRange(row.leave_start, row.leave_end)}
+                                    </span>
+                                    {dayTag && (
+                                        <span style={{
+                                            fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px',
+                                            background: dayTag.bg, color: dayTag.color, border: `1px solid ${dayTag.border}`,
+                                        }}>
+                                            {dayTag.label}
+                                        </span>
+                                    )}
                                 </div>
                             </td>
                             <td style={{ maxWidth: '200px', color: 'var(--text-secondary)', fontSize: '13px' }}>
-                                <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={row.reason || ''}>
                                     {row.reason || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No reason</span>}
                                 </div>
                             </td>
                             <td style={{ paddingRight: '16px', textAlign: 'right' }}>
-                                <ActionButtons 
+                                <ActionButtons
                                     onEdit={() => openEditModal(row)}
                                     onDelete={() => handleDelete(row.id)}
                                 />

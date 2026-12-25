@@ -90,3 +90,65 @@ export const renderHomeRoomLabel = (roomLabel) => {
             return <React.Fragment key={idx}>{idx > 0 ? ' / ' : ''}{rl}</React.Fragment>;
         });
 };
+
+/**
+ * Formats class + semester + batch/section label for a teacher's personal timetable slot
+ * (e.g. "4 BTech CSE B1" for multi-section classes, or "4 BTech CSE" for single-section).
+ */
+export const formatTeacherClassLabel = (entry) => {
+    if (!entry) return '';
+    if (entry.is_merged && entry.merged_class_name) {
+        return entry.merged_class_name;
+    }
+    const termPrefix = entry.semester
+        ? (entry.term_type === 'yearly' ? `Y${entry.semester}` : String(entry.semester))
+        : '';
+    const prog = entry.program_name || '';
+    const base = [termPrefix, prog].filter(Boolean).join(' ').trim();
+    const totalSecs = Number(entry.total_sections || 1);
+    const rawSec = String(entry.section_name || '').trim();
+    if (totalSecs > 1) {
+        const batchSuffix = /^B\d+$/i.test(rawSec)
+            ? rawSec.toUpperCase()
+            : (entry.section_seq ? `B${entry.section_seq}` : rawSec);
+        return batchSuffix ? `${base} ${batchSuffix}`.trim() : base;
+    }
+    if (rawSec && rawSec.toUpperCase() !== 'A') {
+        return `${base} ${rawSec}`.trim();
+    }
+    return base;
+};
+
+/**
+ * Renders room + building pill badge for teacher personal timetable slots.
+ * Highlights cross-building or cross-department rooms clearly with a warning block badge.
+ */
+export const renderTeacherRoomBadge = (entry) => {
+    if (!entry || !entry.room_number) return null;
+    const room = entry.room_number;
+    const block = entry.room_building_name || '';
+    const isCrossBuilding = Boolean(
+        (entry.teacher_building_id && entry.room_building_id && Number(entry.teacher_building_id) !== Number(entry.room_building_id)) ||
+        (entry.class_building_id && entry.room_building_id && Number(entry.class_building_id) !== Number(entry.room_building_id)) ||
+        (entry.department_id && entry.class_department_id && Number(entry.department_id) !== Number(entry.class_department_id))
+    );
+
+    return (
+        <span className="d-inline-flex flex-wrap align-items-center justify-content-center gap-1">
+            <span>[{room}]</span>{' '}
+            {block && (
+                <span
+                    className={
+                        isCrossBuilding
+                            ? 'badge bg-warning text-dark border border-warning px-1 py-0 shadow-sm'
+                            : 'badge bg-light text-secondary border px-1 py-0'
+                    }
+                    style={{ fontSize: '0.65rem', lineHeight: '1.2' }}
+                    title={isCrossBuilding ? `Other Building / Dept: ${block}` : block}
+                >
+                    {block}
+                </span>
+            )}
+        </span>
+    );
+};

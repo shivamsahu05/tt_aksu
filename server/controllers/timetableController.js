@@ -3,6 +3,7 @@ import TimetableEngine from '../services/TimetableEngine.js';
 import { getTimeSlotsForDepartment } from '../utils/timeSlotHelper.js';
 import { generateAndSaveTimetableExcel } from '../utils/timetableExcelExport.js';
 import NotificationService from '../services/NotificationService.js';
+import { getMissingContactFields } from '../utils/userContactValidation.js';
 
 const isDeptScopedUser = (req) =>
     req.user?.role === 'DEPARTMENT_ADMIN' ||
@@ -524,7 +525,7 @@ export const grantRegeneratePermission = async (req, res, next) => {
         }
 
         const [targetRows] = await db.query(
-            'SELECT id, username, role, department_id, is_active FROM users WHERE id = ? LIMIT 1',
+            'SELECT id, username, email, mobile, role, department_id, is_active FROM users WHERE id = ? LIMIT 1',
             [user_id]
         );
         if (targetRows.length === 0 || targetRows[0].is_active === 0) {
@@ -538,6 +539,17 @@ export const grantRegeneratePermission = async (req, res, next) => {
         const numDelta = parseInt(delta, 10);
         if (Number.isNaN(numDelta) || numDelta === 0) {
             return res.status(400).json({ success: false, message: 'Delta must be a non-zero integer.' });
+        }
+
+        if (targetUser.role === 'FACULTY' && numDelta > 0) {
+            const missingFields = getMissingContactFields(targetUser);
+            if (missingFields.length > 0) {
+                return res.status(400).json({
+                    success: false,
+                    missing_contact_fields: missingFields,
+                    message: `Cannot grant permission: ${targetUser.username} is missing ${missingFields.join(' and ')}. Please add Email ID and Mobile Number first.`
+                });
+            }
         }
 
         const [existing] = await db.query(
@@ -871,10 +883,13 @@ export const getTimetable = async (req, res, next) => {
             SELECT t.*, 
                    sub.full_name as subject_name, sub.short_code as subject_code, sub.subject_type, sub.is_nptel, sub.total_credits, sub.p_credit, sub.l_credit,
                    teach.full_name as teacher_name, teach.short_name as teacher_short_name, teach.department_id,
+                   td.building_id as teacher_building_id, tb.name as teacher_building_name,
                    r.room_number, r.room_type, r.building_id as room_building_id, b.name as room_building_name,
-                   sec.section_name,
+                   sec.section_name, sec.batch_name, sec.merge_group_id,
                    c.id as class_id, c.program_name, c.semester, c.term_type, c.department_id as class_department_id,
+                   d.short_code as class_department_code,
                    (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
+                   (SELECT COUNT(id) FROM sections s2 WHERE s2.class_id = c.id AND s2.id <= sec.id) as section_seq,
                    COALESCE(c.building_id, d.building_id) as class_building_id,
                    day_join.name as day_name, day_join.day_order,
                    s.start_time, s.end_time, s.slot_order, s.slot_type,
@@ -895,6 +910,8 @@ export const getTimetable = async (req, res, next) => {
             FROM timetable t
             JOIN subjects sub ON t.subject_id = sub.id
             LEFT JOIN teachers teach ON t.teacher_id = teach.id
+            LEFT JOIN departments td ON teach.department_id = td.id
+            LEFT JOIN buildings tb ON td.building_id = tb.id
             LEFT JOIN rooms r ON t.room_id = r.id
             LEFT JOIN buildings b ON r.building_id = b.id
             JOIN sections sec ON t.section_id = sec.id

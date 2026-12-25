@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useEffect, useContext, useMemo } from 'react';
 import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
@@ -9,6 +9,12 @@ import { useForm } from 'react-hook-form';
 import ActionButtons from '../../components/common/ActionButtons';
 import { safeDelete } from '../../utils/alerts';
 import { AuthContext } from '../../context/AuthContext';
+import {
+    getLeavePeriodTag,
+    filterLeavesByOption,
+    formatAppliedOn,
+    formatLeaveRange,
+} from '../../utils/leaveDisplayUtils';
 
 // ─── Helper: get YYYY-MM-DD for offset from today ─────────────────────────────
 const getDateStr = (offset = 0) => {
@@ -90,6 +96,7 @@ const LeavePicker = ({ selectedDays, onToggle }) => {
 const Leaves = () => {
     const { user } = useContext(AuthContext);
     const deptId = user?.department_id;
+    const isFacultyPortal = user?.role === 'FACULTY';
 
     const [leaves, setLeaves] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -103,6 +110,7 @@ const Leaves = () => {
     const [historyMonth, setHistoryMonth] = useState(new Date().toISOString().slice(0, 7));
 
     const [globalTeacher, setGlobalTeacher] = useState('');
+    const [globalDateFilter, setGlobalDateFilter] = useState('all');
 
     const { register, handleSubmit, reset, watch, setValue, formState: { errors, isSubmitting } } = useForm();
     const selectedTeacher = watch('teacher_id');
@@ -164,7 +172,7 @@ const Leaves = () => {
     const openAddModal = () => {
         setEditItem(null);
         setSelectedDays([]);
-        reset({ teacher_id: '', reason: '' });
+        reset({ teacher_id: isFacultyPortal && user?.teacher_id ? String(user.teacher_id) : '', reason: '' });
         setShowModal(true);
     };
 
@@ -237,19 +245,24 @@ const Leaves = () => {
         });
     };
 
+    const filteredLeaves = useMemo(() => {
+        return filterLeavesByOption(leaves, globalDateFilter);
+    }, [leaves, globalDateFilter]);
+
     const columns = [
-        { label: 'Teacher' },
+        { label: 'Teacher / Emp ID' },
+        { label: 'Department' },
         { label: 'Applied On', headerStyle: { width: '120px' } },
         { label: 'Leave Period' },
         { label: 'Reason' },
-        { label: 'Actions', headerStyle: { width: '120px', textAlign: 'right' } },
+        ...(isFacultyPortal ? [] : [{ label: 'Actions', headerStyle: { width: '120px', textAlign: 'right' } }]),
     ];
 
     return (
         <div>
             <PageHeader
                 title="Leaves"
-                subtitle="Record and manage faculty leaves"
+                subtitle={isFacultyPortal ? 'Apply and view department faculty leaves' : 'Record and manage faculty leaves'}
                 icon="bi-calendar-check-fill"
                 rightContent={
                     <div className="d-flex gap-2">
@@ -257,13 +270,13 @@ const Leaves = () => {
                             <i className="bi bi-clock-history me-2" />Monthly History
                         </button>
                         <button className="btn btn-primary shadow-sm" onClick={openAddModal}>
-                            <i className="bi bi-plus-lg me-2" />Add Leave
+                            <i className="bi bi-plus-lg me-2" />{isFacultyPortal ? 'Apply Leave' : 'Add Leave'}
                         </button>
                     </div>
                 }
             />
 
-            {/* ── Global Filter by Teacher ── */}
+            {/* ── Global Filters ── */}
             <div className="card border-0 shadow-sm rounded-4 mb-4">
                 <div className="card-body p-4">
                     <div className="row g-3">
@@ -280,43 +293,108 @@ const Leaves = () => {
                                 ))}
                             </select>
                         </div>
+                        <div className="col-md-4">
+                            <label className="form-label fw-bold text-dark small">Date Filter</label>
+                            <select
+                                className="form-select border-0 bg-light"
+                                value={globalDateFilter}
+                                onChange={e => setGlobalDateFilter(e.target.value)}
+                            >
+                                <option value="all">All Time</option>
+                                <option value="today">Today</option>
+                                <option value="tomorrow">Tomorrow</option>
+                                <option value="next3days">Next 3 Days</option>
+                                <option value="this_month">This Month</option>
+                                <option value="last_month">Previous Month</option>
+                            </select>
+                        </div>
                     </div>
                 </div>
             </div>
 
             <DataTable
                 columns={columns}
-                data={leaves}
+                data={filteredLeaves}
                 loading={loading}
-                emptyMessage="No leave requests found."
+                emptyMessage="No leave records found."
                 emptyIcon="bi-calendar-check"
                 hidePagination
-                renderRow={(row) => (
-                    <tr key={row.id}>
-                        <td style={{ paddingLeft: '16px' }}>
-                            <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '14px' }}>{row.teacher_name}</div>
-                            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{row.department_name}</div>
-                        </td>
-                        <td style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-                            {row.applied_at ? new Date(row.applied_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '–'}
-                        </td>
-                        <td>
-                            <div style={{ fontWeight: 500, fontSize: '13px', color: 'var(--text-primary)' }}>
-                                {row.leave_start ? new Date(row.leave_start).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '–'}
-                                {' – '}
-                                {row.leave_end ? new Date(row.leave_end).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '–'}
-                            </div>
-                        </td>
-                        <td style={{ maxWidth: '200px', color: 'var(--text-secondary)', fontSize: '13px' }}>
-                            <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                {row.reason || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No reason</span>}
-                            </div>
-                        </td>
-                        <td style={{ paddingRight: '16px', textAlign: 'right' }}>
-                            <ActionButtons onEdit={() => openEditModal(row)} onDelete={() => handleDelete(row.id)} />
-                        </td>
-                    </tr>
-                )}
+                renderRow={(row) => {
+                    const dayTag = getLeavePeriodTag(row);
+                    const secondaryDepts = Array.isArray(row.secondary_department_list) ? row.secondary_department_list : [];
+                    const isSecondaryTeacher = Boolean(row.department_id && deptId && Number(row.department_id) !== Number(deptId));
+
+                    return (
+                        <tr key={row.id}>
+                            <td style={{ paddingLeft: '16px' }}>
+                                <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '14px' }}>{row.teacher_name}</div>
+                                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                                    {row.employee_code ? `Emp ID: ${row.employee_code}` : '—'}
+                                </div>
+                            </td>
+                            <td>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
+                                    <span style={{
+                                        fontSize: '11.5px', fontWeight: 600, padding: '2px 8px', borderRadius: '6px',
+                                        background: isSecondaryTeacher ? '#fef3c7' : '#eff6ff',
+                                        color: isSecondaryTeacher ? '#92400e' : '#1d4ed8',
+                                        border: isSecondaryTeacher ? '1px solid #fde68a' : '1px solid #bfdbfe',
+                                    }}>
+                                        {row.department_code || row.department_name || '—'}
+                                    </span>
+                                    {isSecondaryTeacher && (
+                                        <span style={{ fontSize: '10.5px', fontWeight: 600, color: '#6d28d9' }}>
+                                            (Secondary Here)
+                                        </span>
+                                    )}
+                                    {secondaryDepts.map((sd) => (
+                                        <span
+                                            key={sd.id}
+                                            title={`Secondary Department: ${sd.name}`}
+                                            style={{
+                                                fontSize: '11px', fontWeight: 600, padding: '2px 7px', borderRadius: '6px',
+                                                background: '#f5f3ff', color: '#6d28d9', border: '1px solid #ddd6fe',
+                                            }}
+                                        >
+                                            +{sd.short_code || sd.name}
+                                        </span>
+                                    ))}
+                                </div>
+                            </td>
+                            <td style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+                                {formatAppliedOn(row.applied_at)}
+                            </td>
+                            <td>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                    <span style={{ fontWeight: 500, fontSize: '13px', color: 'var(--text-primary)' }}>
+                                        {formatLeaveRange(row.leave_start, row.leave_end)}
+                                    </span>
+                                    {dayTag && (
+                                        <span style={{
+                                            fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px',
+                                            background: dayTag.bg, color: dayTag.color, border: `1px solid ${dayTag.border}`,
+                                        }}>
+                                            {dayTag.label}
+                                        </span>
+                                    )}
+                                </div>
+                            </td>
+                            <td style={{ maxWidth: '200px', color: 'var(--text-secondary)', fontSize: '13px' }}>
+                                <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={row.reason || ''}>
+                                    {row.reason || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No reason</span>}
+                                </div>
+                            </td>
+                            {!isFacultyPortal && (
+                                <td style={{ paddingRight: '16px', textAlign: 'right' }}>
+                                    <ActionButtons
+                                        onEdit={() => openEditModal(row)}
+                                        onDelete={() => handleDelete(row.id)}
+                                    />
+                                </td>
+                            )}
+                        </tr>
+                    );
+                }}
             />
 
             {/* ── Add / Edit Leave Modal ── */}

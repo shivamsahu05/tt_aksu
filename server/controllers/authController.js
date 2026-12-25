@@ -5,6 +5,7 @@ import nodemailer from 'nodemailer';
 import axios from 'axios';
 import NotificationService from '../services/NotificationService.js';
 import { resolveTeacherIdForUser } from '../middlewares/authMiddleware.js';
+import { parseUserPermissions, isValidEmail } from '../utils/userContactValidation.js';
 
 const transporter = nodemailer.createTransport({
     host: 'smtp.hostinger.com',
@@ -61,7 +62,10 @@ export const login = async (req, res, next) => {
         // Reset failed attempts on successful password check
         await db.execute('UPDATE users SET failed_login_attempts = 0 WHERE id = ?', [user.id]);
 
-        if (user.role === 'SUPER_ADMIN' || user.role === 'DEPARTMENT_ADMIN') {
+        const userPermissions = parseUserPermissions(user.permissions);
+        const isDelegatedFaculty = user.role === 'FACULTY' && userPermissions.length > 0;
+
+        if (user.role === 'SUPER_ADMIN' || user.role === 'DEPARTMENT_ADMIN' || isDelegatedFaculty) {
             // Check Notification Settings (Separate Login OTP settings from Timetable alerts)
             const [settingsRows] = await db.query(
                 'SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("email_notifications", "sms_notifications", "whatsapp_notifications", "auth_sms_otp", "auth_email_otp", "auth_whatsapp_otp")'
@@ -75,6 +79,35 @@ export const login = async (req, res, next) => {
             const isEmailEnabled = settingsMap.auth_email_otp !== undefined 
                 ? settingsMap.auth_email_otp === 'enabled' 
                 : (settingsMap.email_notifications !== 'disabled');
+
+            if (isDelegatedFaculty) {
+                if (!isValidEmail(user.email)) {
+                    return res.status(403).json({
+                        success: false,
+                        message: 'Your account has delegated permissions, so Email OTP verification is required. Please ask your Admin or Lead HOD to add your registered Email ID first.'
+                    });
+                }
+                if (!isEmailEnabled) {
+                    return res.status(503).json({
+                        success: false,
+                        message: 'Server Maintenance Work is going on. Email OTP services are temporarily disabled.'
+                    });
+                }
+                return res.json({
+                    success: true,
+                    requiresOtp: true,
+                    role: user.role,
+                    email: user.email,
+                    mobile: user.mobile,
+                    username: user.username,
+                    availableChannels: ['email'],
+                    channelStatus: {
+                        email: true,
+                        sms: false,
+                        whatsapp: false
+                    }
+                });
+            }
 
             const isSmsEnabled = settingsMap.auth_sms_otp !== undefined 
                 ? settingsMap.auth_sms_otp === 'enabled' 
@@ -96,6 +129,7 @@ export const login = async (req, res, next) => {
             return res.json({ 
                 success: true, 
                 requiresOtp: true, 
+                role: user.role,
                 email: user.email, 
                 mobile: user.mobile,
                 username: user.username, 
@@ -239,18 +273,24 @@ export const sendOtp = async (req, res) => {
             ? settingsMap.auth_email_otp === 'enabled' 
             : (settingsMap.email_notifications !== 'disabled');
 
-        // Email channel (from legacy prompt)
+        // Email channel
         if (channel === 'email') {
             if (!isEmailEnabled) return res.status(403).json({ success: false, message: 'Authentication Email OTP is disabled in Admin Settings.' });
-            if (!user.email) return res.status(400).json({ success: false, message: 'No registered email found.' });
-            
+            if (user.role === 'FACULTY' && parseUserPermissions(user.permissions).length === 0) {
+                return res.status(403).json({ success: false, message: 'Email OTP login is only active for Admins and delegated Faculty accounts.' });
+            }
+            if (!isValidEmail(user.email)) return res.status(400).json({ success: false, message: 'No valid registered email found.' });
+
+            const verificationHeading = user.role === 'FACULTY'
+                ? 'Faculty Delegated Access Verification'
+                : 'Admin Login Verification';
             const htmlMessage = `
                 <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px 24px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.05);">
                     <div style="text-align: center; margin-bottom: 24px;">
                         <div style="display: inline-block; padding: 10px 18px; background: #eff6ff; border: 1px solid #dbeafe; border-radius: 30px; color: #1e40af; font-size: 13px; font-weight: 600;">
                             AKS UNIVERSITY • TTMS
                         </div>
-                        <h2 style="color: #0f172a; margin: 16px 0 6px 0; font-size: 22px; font-weight: 700;">Admin Login Verification</h2>
+                        <h2 style="color: #0f172a; margin: 16px 0 6px 0; font-size: 22px; font-weight: 700;">${verificationHeading}</h2>
                         <p style="color: #64748b; font-size: 14px; margin: 0;">Use the following One-Time Password (OTP) to complete your login.</p>
                     </div>
 
@@ -272,7 +312,17 @@ export const sendOtp = async (req, res) => {
                     </div>
                 </div>
             `;
-            await NotificationService.sendNotification('email', user.email, htmlMessage, `🔐 ${otpCode} is your AKS TTMS Admin Login OTP`);
+            const emailSent = await NotificationService.sendEmailDirect(
+                user.email,
+                `🔐 ${otpCode} is your AKS TTMS ${user.role === 'FACULTY' ? 'Faculty ' : ''}Login OTP`,
+                htmlMessage
+            );
+            if (!emailSent) {
+                return res.status(500).json({
+                    success: false,
+                    message: 'Failed to deliver OTP email via SMTP. Please verify mail server settings or contact Administrator.'
+                });
+            }
             return res.json({ success: true, message: `OTP sent successfully to registered email (${user.email}).` });
         }
 
@@ -447,6 +497,8 @@ export const verifyOtp = async (req, res, next) => {
         // OTP is valid! Clear OTP, reset failed attempts, and update last login
         await db.execute('UPDATE users SET otp_code = NULL, otp_expires_at = NULL, failed_login_attempts = 0, last_login_at = NOW() WHERE id = ?', [user.id]);
 
+        const resolvedTeacherId = user.teacher_id || (user.role === 'FACULTY' ? await resolveTeacherIdForUser(user) : null);
+
         const payload = {
             id: user.id,
             username: user.username,
@@ -454,8 +506,8 @@ export const verifyOtp = async (req, res, next) => {
             full_name: user.full_name,
             role: user.role,
             department_id: user.department_id,
-            teacher_id: user.teacher_id,
-            permissions: user.permissions ? (typeof user.permissions === 'string' ? JSON.parse(user.permissions) : user.permissions) : [],
+            teacher_id: resolvedTeacherId,
+            permissions: parseUserPermissions(user.permissions),
             accessible_departments: user.accessible_departments ? (typeof user.accessible_departments === 'string' ? JSON.parse(user.accessible_departments) : user.accessible_departments) : [],
             can_regenerate_timetable: user.role === 'DEPARTMENT_ADMIN' ? Number(user.can_regenerate_timetable || 0) : 0
         };

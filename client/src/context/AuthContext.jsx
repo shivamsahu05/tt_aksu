@@ -93,6 +93,7 @@ export const AuthProvider = ({ children }) => {
                 if (res.data.requiresOtp) {
                     return { 
                         requiresOtp: true, 
+                        role: res.data.role || '',
                         username: res.data.username, 
                         email: res.data.email, 
                         mobile: res.data.mobile, 

@@ -8,6 +8,7 @@ import { toast } from 'react-toastify';
 import Swal from 'sweetalert2';
 import { useAuth } from '../../context/AuthContext';
 import { exportToExcel } from '../../utils/exportToExcel';
+import { getMissingContactFields, parsePermissionsList } from '../../utils/userValidation';
 
 const MODULE_PERMISSIONS = [
     { id: 'manage_timetable', label: 'Timetable Manager (Generate & Edit)' },
@@ -165,8 +166,39 @@ const UserManagement = () => {
         }
     };
 
+    const showMissingContactAlert = async (targetUser, missingFields) => {
+        const listHtml = missingFields.map(f => `<li><strong>${f}</strong></li>`).join('');
+        const res = await Swal.fire({
+            icon: 'warning',
+            title: 'Missing Contact Information!',
+            html: `
+                <div class="text-start small">
+                    <p class="mb-2">Cannot grant delegated permissions to <strong>${targetUser.username}</strong> because required contact details for Email OTP login verification are missing:</p>
+                    <ul class="text-danger mb-2 ps-3">${listHtml}</ul>
+                    <p class="mb-0 text-muted">Please add their missing Email ID and Mobile Number first, then grant permissions.</p>
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonColor: '#4f46e5',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: 'Add Missing Info (Edit User)',
+            cancelButtonText: 'Close'
+        });
+        if (res.isConfirmed) {
+            setIsPermModalOpen(false);
+            handleEdit(targetUser);
+        }
+    };
+
     const handleGrantQuotaDelta = async (delta) => {
         if (!editingUser) return;
+        if (editingUser.role === 'FACULTY' && delta > 0) {
+            const missingFields = getMissingContactFields(editingUser);
+            if (missingFields.length > 0) {
+                await showMissingContactAlert(editingUser, missingFields);
+                return;
+            }
+        }
         const effectiveDeptId = currentUser.role === 'DEPARTMENT_ADMIN'
             ? currentUser.department_id
             : (selectedPermDeptId || editingUser.department_id);
@@ -192,11 +224,18 @@ const UserManagement = () => {
     };
 
     const handleManagePermissions = (row) => {
-        setEditingUser(row);
         let perms = row.permissions || [];
         if (typeof perms === 'string') {
             try { perms = JSON.parse(perms); } catch (e) { perms = []; }
         }
+        if (row.role === 'FACULTY' && perms.length === 0) {
+            const missingFields = getMissingContactFields(row);
+            if (missingFields.length > 0) {
+                showMissingContactAlert(row, missingFields);
+                return;
+            }
+        }
+        setEditingUser(row);
         setSelectedUserPerms(perms);
         const effDeptId = row.department_id
             ? String(row.department_id)
@@ -221,6 +260,14 @@ const UserManagement = () => {
         const effectiveDeptId = currentUser.role === 'DEPARTMENT_ADMIN'
             ? currentUser.department_id
             : (selectedPermDeptId ? parseInt(selectedPermDeptId, 10) : (editingUser.department_id || null));
+
+        if (editingUser.role === 'FACULTY' && selectedUserPerms.length > 0) {
+            const missingFields = getMissingContactFields(editingUser);
+            if (missingFields.length > 0) {
+                await showMissingContactAlert(editingUser, missingFields);
+                return;
+            }
+        }
 
         if (editingUser.role === 'FACULTY' && selectedUserPerms.length > 0 && !effectiveDeptId) {
             toast.warning('Please select a target department for these delegated permissions.');
@@ -964,6 +1011,33 @@ const UserManagement = () => {
                     <div className="mb-3">
                         <p className="form-label mb-3">Assign specific module permissions to <strong>{editingUser.username}</strong></p>
 
+                        {editingUser.role === 'FACULTY' && (() => {
+                            const missing = getMissingContactFields(editingUser);
+                            if (missing.length > 0) {
+                                return (
+                                    <div className="alert alert-danger py-2 px-3 small d-flex align-items-center justify-content-between gap-2 mb-3">
+                                        <div>
+                                            <i className="bi bi-exclamation-triangle-fill me-2"></i>
+                                            <strong>Missing {missing.join(' & ')}:</strong> Required for Email OTP verification before saving permissions.
+                                        </div>
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-danger text-nowrap"
+                                            onClick={() => { setIsPermModalOpen(false); handleEdit(editingUser); }}
+                                        >
+                                            Add Info
+                                        </button>
+                                    </div>
+                                );
+                            }
+                            return (
+                                <div className="alert alert-info py-2 px-3 small mb-3">
+                                    <i className="bi bi-envelope-check-fill me-2"></i>
+                                    <strong>Login OTP Enabled:</strong> Granting permissions requires Email OTP verification on login to <strong>{editingUser.email}</strong>.
+                                </div>
+                            );
+                        })()}
+
                         {editingUser.role !== 'SUPER_ADMIN' && (
                             <div className="mb-3">
                                 <label className="form-label small fw-semibold text-muted mb-1">
@@ -1152,56 +1226,48 @@ const UserManagement = () => {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {users.filter(u => {
-                                            if (u.role === 'SUPER_ADMIN' || u.role === 'DEPARTMENT_ADMIN') return false;
-                                            let perms = [];
-                                            if (typeof u.permissions === 'string') {
-                                                try { perms = JSON.parse(u.permissions); } catch (e) { }
-                                            } else if (Array.isArray(u.permissions)) {
-                                                perms = u.permissions;
-                                            }
-                                            return perms && perms.length > 0;
-                                        }).map(u => {
-                                            let perms = [];
-                                            if (typeof u.permissions === 'string') {
-                                                try { perms = JSON.parse(u.permissions); } catch (e) { }
-                                            } else if (Array.isArray(u.permissions)) {
-                                                perms = u.permissions;
-                                            }
-                                            const dept = departments.find(d => d.id === u.department_id);
-                                            return (
-                                                <tr key={u.id}>
-                                                    <td>{u.username}</td>
-                                                    <td><span className="badge bg-info">FACULTY</span></td>
-                                                    <td>{dept ? dept.short_code || dept.name : '-'}</td>
-                                                    <td>
-                                                        <div className="d-flex flex-wrap gap-1">
-                                                            {perms.map(p => (
-                                                                <span key={p} className="badge bg-secondary bg-opacity-10 text-secondary border border-secondary-subtle">
-                                                                    {MODULE_PERMISSIONS.find(m => m.id === p)?.label || p.replace('manage_', '').replace(/_/g, ' ')}
-                                                                </span>
-                                                            ))}
-                                                        </div>
-                                                    </td>
-                                                </tr>
+                                        {(() => {
+                                            const delegatedFaculty = users.filter(u =>
+                                                u.role === 'FACULTY' && parsePermissionsList(u.permissions).length > 0
                                             );
-                                        })}
-                                        {users.filter(u => {
-                                            if (u.role === 'SUPER_ADMIN' || u.role === 'DEPARTMENT_ADMIN') return false;
-                                            let perms = [];
-                                            if (typeof u.permissions === 'string') {
-                                                try { perms = JSON.parse(u.permissions); } catch (e) { }
-                                            } else if (Array.isArray(u.permissions)) {
-                                                perms = u.permissions;
+                                            if (delegatedFaculty.length === 0) {
+                                                return (
+                                                    <tr>
+                                                        <td colSpan="4" className="text-center py-4 text-muted">
+                                                            No faculty members have been granted special permissions yet.
+                                                        </td>
+                                                    </tr>
+                                                );
                                             }
-                                            return perms && perms.length > 0;
-                                        }).length === 0 && (
-                                                <tr>
-                                                    <td colSpan="4" className="text-center py-4 text-muted">
-                                                        No faculty members have been granted special permissions yet.
-                                                    </td>
-                                                </tr>
-                                            )}
+                                            return delegatedFaculty.map(u => {
+                                                const perms = parsePermissionsList(u.permissions);
+                                                const dept = departments.find(d => d.id === u.department_id);
+                                                const missing = getMissingContactFields(u);
+                                                return (
+                                                    <tr key={u.id}>
+                                                        <td>
+                                                            <div>{u.username}</div>
+                                                            {missing.length > 0 && (
+                                                                <span className="badge bg-danger-subtle text-danger border border-danger-subtle mt-1" style={{ fontSize: '10px' }}>
+                                                                    Missing {missing.join(' / ')}
+                                                                </span>
+                                                            )}
+                                                        </td>
+                                                        <td><span className="badge bg-info">FACULTY</span></td>
+                                                        <td>{dept ? dept.short_code || dept.name : '-'}</td>
+                                                        <td>
+                                                            <div className="d-flex flex-wrap gap-1">
+                                                                {perms.map(p => (
+                                                                    <span key={p} className="badge bg-secondary bg-opacity-10 text-secondary border border-secondary-subtle">
+                                                                        {MODULE_PERMISSIONS.find(m => m.id === p)?.label || p.replace('manage_', '').replace(/_/g, ' ')}
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            });
+                                        })()}
                                     </tbody>
                                 </table>
                             </div>

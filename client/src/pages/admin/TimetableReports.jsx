@@ -9,7 +9,7 @@ import { useLocation } from 'react-router-dom';
 import logoImg from '../../assets/logo.png';
 import Swal from 'sweetalert2';
 import { toast } from 'react-toastify';
-import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
+import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel, formatTeacherClassLabel, renderTeacherRoomBadge } from '../../utils/roomDisplayUtils';
 
 
 const getSubjectColor = (subjectStr) => {
@@ -1606,14 +1606,22 @@ const TimetableReports = () => {
 
                                                                             const shouldShowTeacher = reportType !== 'teacher';
                                                                             const teacherText = isRem ? 'Class Teacher' : (isSL || isLib) ? '' : (isLab ? (e.teacher_name || e.teacher_short_name) : e.teacher_short_name);
+                                                                            const classLabel = reportType === 'teacher' ? formatTeacherClassLabel(e) : '';
 
                                                                             return (
                                                                                 <div key={idx} className={`p-2 rounded ${idx < cellEntries.length - 1 ? 'mb-2' : ''} h-100 d-flex flex-column justify-content-center`} style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '60px' }}>
                                                                                     <div className="fw-bold" style={{ color: colorStyle.text, fontSize: '12px' }}>{labDisplayName}</div>
+                                                                                    {reportType === 'teacher' && classLabel && (
+                                                                                        <div className="fw-bold text-dark mt-1" style={{ fontSize: '11.5px', lineHeight: '1.25' }}>{classLabel}</div>
+                                                                                    )}
                                                                                     {!isLib && shouldShowTeacher && (
                                                                                         <div className="fw-bold text-dark" style={{ fontSize: '13px' }}>{teacherText}</div>
                                                                                     )}
-                                                                                    {e.room_number && <div className="fw-bold mt-1" style={{ color: colorStyle.text, fontSize: '12px' }}>{renderRoomBadge(formatRoomName(e))}</div>}
+                                                                                    {e.room_number && (
+                                                                                        <div className="fw-bold mt-1" style={{ color: colorStyle.text, fontSize: '12px' }}>
+                                                                                            {reportType === 'teacher' ? renderTeacherRoomBadge(e) : renderRoomBadge(formatRoomName(e))}
+                                                                                        </div>
+                                                                                    )}
                                                                                     {Number(e.is_online) === 1 && (
                                                                                         <span className="badge bg-primary text-white mt-1 d-inline-block shadow-sm" style={{ fontSize: '9px', width: 'fit-content', margin: '0 auto' }}>
                                                                                             <i className="bi bi-wifi me-1"></i>ONLINE

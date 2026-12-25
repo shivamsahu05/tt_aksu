@@ -42,6 +42,10 @@ export const sendNotification = async (type, to, content, subject = '') => {
     return false;
 };
 
+export const sendEmailDirect = async (email, subject, htmlContent) => {
+    return sendEmailNotification(email, subject, htmlContent);
+};
+
 // 1. Email Notification Logic
 const sendEmailNotification = async (email, subject, htmlContent) => {
     if (!email) return false;
@@ -1051,6 +1055,7 @@ export const sendNewTimetableNotificationEmails = async ({ session_id, scope = '
 
 export default {
     sendNotification,
+    sendEmailDirect,
     sendRenflairSms,
     sendRenflairOtp,
     sendRenflairWhatsapp,
