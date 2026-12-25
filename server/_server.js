@@ -56,6 +56,7 @@ import messageRoutes from './routes/messageRoutes.js';
 import holidayRoutes from './routes/holidayRoutes.js';
 import hodDeanOfficeRoutes from './routes/hodDeanOfficeRoutes.js';
 import ns2Routes from './routes/ns2Routes.js';
+import uploadedFileRoutes from './routes/uploadedFileRoutes.js';
 import { errorHandler, notFound } from './middlewares/errorHandler.js';
 import { fileURLToPath } from 'url';
 import db from './config/db.js';
@@ -66,8 +67,8 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 
-// Serve static files (uploads)
-app.use('/uploads', express.static(path.join(__dirname, 'public/uploads')));
+// Serve static teacher photos ONLY (never expose /uploads/history or /uploads/temp publicly)
+app.use('/uploads/teachers', express.static(path.join(__dirname, 'public/uploads/teachers')));
 
 app.set('trust proxy', 1);
 
@@ -120,6 +121,7 @@ app.use('/api/messages', messageRoutes);
 app.use('/api/holidays', holidayRoutes);
 app.use('/api/hod-dean-offices', hodDeanOfficeRoutes);
 app.use('/api/ns2', ns2Routes);
+app.use('/api/uploaded-files', uploadedFileRoutes);
 
 // Health Check Endpoints (prevent hosting container restart loops & 503 errors)
 app.get(['/health', '/api/health', '/ping'], (req, res) => {
@@ -950,6 +952,37 @@ const autoPatchDb = async () => {
         console.log('Granular notification settings verified / initialized.');
     } catch (e) {
         console.error('Error initializing granular notification settings:', e.message);
+    }
+
+    // Patch 7: Uploaded CSV/Excel Archive History table (Super Admin backup tracking)
+    try {
+        await db.query(`
+            CREATE TABLE IF NOT EXISTS uploaded_files_history (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                category VARCHAR(64) NOT NULL,
+                status ENUM('success', 'error') NOT NULL DEFAULT 'success',
+                original_name VARCHAR(255) NOT NULL,
+                stored_name VARCHAR(255) NOT NULL,
+                relative_path VARCHAR(512) NOT NULL UNIQUE,
+                file_size BIGINT NOT NULL DEFAULT 0,
+                mime_type VARCHAR(128) NULL,
+                uploaded_by INT NULL,
+                uploaded_by_username VARCHAR(100) NULL,
+                uploaded_by_role VARCHAR(50) NULL,
+                department_id INT NULL,
+                department_name VARCHAR(150) NULL,
+                department_code VARCHAR(50) NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_ufh_category (category),
+                INDEX idx_ufh_status (status),
+                INDEX idx_ufh_dept (department_id),
+                INDEX idx_ufh_user (uploaded_by),
+                INDEX idx_ufh_created (created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+        console.log('uploaded_files_history table verified / initialized.');
+    } catch (e) {
+        console.error('Error creating uploaded_files_history table:', e.message);
     }
 };
 autoPatchDb();

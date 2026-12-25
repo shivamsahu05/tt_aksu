@@ -1,1 +1,0 @@
-import"./rolldown-runtime-aKtaBQYM.js";import{i as e,p as t}from"./index-CgrWqgR5.js";t();var n=e(),r=({active:e,activeLabel:t=`Active`,inactiveLabel:r=`Inactive`})=>e?(0,n.jsx)(`span`,{className:`badge badge-success`,children:t}):(0,n.jsx)(`span`,{className:`badge badge-secondary`,children:r});export{r as t};

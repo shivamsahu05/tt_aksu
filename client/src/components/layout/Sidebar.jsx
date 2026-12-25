@@ -50,6 +50,7 @@ const menuItems = {
             group: 'System',
             items: [
                 { to: '/admin/users', icon: 'bi-shield-lock-fill', label: 'Users & Roles' },
+                { to: '/admin/uploaded-files', icon: 'bi-cloud-arrow-down-fill', label: 'Uploaded Backups' },
                 { to: '/admin/audit', icon: 'bi-journal-text', label: 'Audit Logs' },
                 { to: '/admin/settings', icon: 'bi-gear-fill', label: 'Settings' },
             ]

@@ -52,19 +52,44 @@ const openEditModal = (slot) => {
     setShowModal(true);
 };
 
+const showRegenAlertIfNeeded = async (resData, defaultMsg) => {
+    if (resData?.requires_regeneration) {
+        const deptsText = (resData.affected_departments || []).join(', ') || 'your department';
+        await Swal.fire({
+            icon: 'warning',
+            title: 'Timetable Re-generation Required',
+            html: `
+                <div class="text-start small">
+                    <p class="mb-2"><strong>${defaultMsg}</strong></p>
+                    <p class="mb-0 text-danger">
+                        <strong>${deptsText}</strong> already has a generated timetable. Because time slots were changed/added/removed, please <strong>re-generate the timetable</strong> so classes reflect the updated slots.
+                    </p>
+                </div>
+            `,
+            confirmButtonColor: '#4f46e5',
+            confirmButtonText: 'OK, Got It',
+        });
+    } else {
+        showSuccess(defaultMsg);
+    }
+};
+
 const handleSave = async (e) => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
+        let res;
         if (formData.id) {
-            await api.put(`/timeslots/${formData.id}`, formData);
-            showSuccess('Time slot updated');
+            res = await api.put(`/timeslots/${formData.id}`, formData);
+            setShowModal(false);
+            fetchSlots();
+            await showRegenAlertIfNeeded(res.data, 'Time slot updated');
         } else {
-            await api.post('/timeslots', formData);
-            showSuccess('Time slot created');
+            res = await api.post('/timeslots', formData);
+            setShowModal(false);
+            fetchSlots();
+            await showRegenAlertIfNeeded(res.data, 'Time slot created');
         }
-        setShowModal(false);
-        fetchSlots();
     } catch (error) {
         toast.error(error.response?.data?.message || 'Error saving time slot');
     } finally {
@@ -85,11 +110,20 @@ const handleDelete = async (id) => {
     });
     if (result.isConfirmed) {
         try {
-            await api.delete(`/timeslots/${id}`);
-            showSuccess('Time slot deleted');
+            const res = await api.delete(`/timeslots/${id}`);
             fetchSlots();
+            await showRegenAlertIfNeeded(res.data, 'Time slot deleted');
         } catch (error) {
-            toast.error(error.response?.data?.message || 'Error deleting time slot');
+            if (error.response?.status === 409 && error.response?.data?.active_tt_blocked) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Timetable Currently ON',
+                    text: error.response.data.message,
+                    confirmButtonColor: '#4f46e5',
+                });
+            } else {
+                toast.error(error.response?.data?.message || 'Error deleting time slot');
+            }
         }
     }
 };

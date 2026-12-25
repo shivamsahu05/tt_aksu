@@ -1,6 +1,7 @@
 import db from '../config/db.js';
 import fs from 'fs';
 import path from 'path';
+import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
 import xlsx from 'xlsx';
 
 const MONTH_MAP = {
@@ -941,17 +942,15 @@ export const bulkUploadHolidays = async (req, res) => {
             }
         }
 
-        // Archive / cleanup uploaded file
-        try {
-            if (fs.existsSync(uploadedFilePath)) fs.unlinkSync(uploadedFilePath);
-        } catch (_) {}
+        // Archive uploaded file for Super Admin backup history
+        archiveUploadedFile(req, 'holidays');
 
         const message = `Bulk upload complete. ${results.inserted} holiday day(s) added, ${results.skipped} skipped.`;
         res.json({ success: true, message, data: results });
 
     } catch (error) {
         console.error('Error in bulk upload holidays:', error);
-        // Cleanup on error
+        archiveUploadedFile(req, 'holidays_error');
         try { if (uploadedFilePath && fs.existsSync(uploadedFilePath)) fs.unlinkSync(uploadedFilePath); } catch (_) {}
         res.status(500).json({ success: false, message: error.message || 'Server error during bulk upload.' });
     }

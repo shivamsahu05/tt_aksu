@@ -2,6 +2,11 @@ import React, { useEffect, useState } from 'react';
 import api from '../../utils/api';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import {
+    formatFileSize,
+    formatBackupDateTime,
+    downloadUploadedBackupFile,
+} from '../../utils/backupDownload';
 
 const STAT_CARDS = [
     { key: 'departments',    label: 'Departments',     icon: 'bi-building-fill',      gradient: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)', shadow: 'rgba(99,102,241,0.3)' },
@@ -121,6 +126,10 @@ const Dashboard = () => {
     const [loading, setLoading] = useState(true);
     const [leavesDateFilter, setLeavesDateFilter] = useState('Today');
     const [leavesDepartmentFilter, setLeavesDepartmentFilter] = useState('');
+    const [recentBackups, setRecentBackups] = useState([]);
+    const [backupStats, setBackupStats] = useState(null);
+    const [backupSecurityAlerts, setBackupSecurityAlerts] = useState([]);
+    const [backupModuleFilter, setBackupModuleFilter] = useState('all');
 
     useEffect(() => {
         const fetchStats = async () => {
@@ -134,7 +143,31 @@ const Dashboard = () => {
             }
         };
         fetchStats();
-    }, []);
+
+        if (!isDeptAdmin && user?.role === 'SUPER_ADMIN') {
+            api.get('/uploaded-files', { params: { limit: 6 } })
+                .then(res => {
+                    if (res.data?.success) {
+                        setRecentBackups(res.data.data || []);
+                        setBackupStats(res.data.stats || null);
+                        setBackupSecurityAlerts(res.data.security_alerts || []);
+                    }
+                })
+                .catch(() => {});
+        }
+    }, [isDeptAdmin, user?.role]);
+
+    const handleBackupModuleFilter = (mod) => {
+        setBackupModuleFilter(mod);
+        if (user?.role !== 'SUPER_ADMIN') return;
+        api.get('/uploaded-files', { params: { limit: 6, ...(mod !== 'all' ? { category: mod } : {}) } })
+            .then(res => {
+                if (res.data?.success) {
+                    setRecentBackups(res.data.data || []);
+                }
+            })
+            .catch(() => {});
+    };
 
     const s = stats?.stats || {};
 
@@ -478,6 +511,108 @@ const Dashboard = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Uploaded Excel/CSV Backups Section (Super Admin Only) */}
+            {!isDeptAdmin && user?.role === 'SUPER_ADMIN' && (
+                <div style={{ marginTop: '24px', background: 'var(--app-surface)', border: '1px solid var(--app-border)', borderRadius: '16px', boxShadow: 'var(--shadow-sm)', overflow: 'hidden' }}>
+                    <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--app-border-2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                        <div>
+                            <div style={{ fontFamily: 'Outfit, sans-serif', fontWeight: 700, fontSize: '15px', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <i className="bi bi-cloud-arrow-down-fill text-primary" />
+                                Uploaded Excel &amp; CSV Backups
+                                {backupStats && (
+                                    <span className="badge bg-primary-subtle text-primary border border-primary-subtle" style={{ fontSize: '11px' }}>
+                                        {backupStats.available_files} files ({formatFileSize(backupStats.total_bytes)})
+                                    </span>
+                                )}
+                                {backupSecurityAlerts.length > 0 && (
+                                    <Link to="/admin/uploaded-files" className="badge bg-danger text-white text-decoration-none" style={{ fontSize: '11px' }}>
+                                        <i className="bi bi-shield-exclamation me-1" />
+                                        {backupSecurityAlerts.length} Security Alert{backupSecurityAlerts.length > 1 ? 's' : ''}
+                                    </Link>
+                                )}
+                            </div>
+                            <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                Recent spreadsheet backups uploaded across modules (protected — Super Admin download only)
+                            </div>
+                        </div>
+                        <div className="d-flex align-items-center gap-2 flex-wrap">
+                            <select
+                                className="form-select form-select-sm"
+                                style={{ width: 'auto', fontSize: '12px' }}
+                                value={backupModuleFilter}
+                                onChange={(e) => handleBackupModuleFilter(e.target.value)}
+                            >
+                                <option value="all">All Modules</option>
+                                <option value="teachers">Teachers</option>
+                                <option value="subjects">Subjects</option>
+                                <option value="classes">Classes &amp; Sections</option>
+                                <option value="class_batches">Class Batches</option>
+                                <option value="rooms">Rooms &amp; Labs</option>
+                                <option value="allocations">Allocations</option>
+                                <option value="users">Users &amp; Roles</option>
+                                <option value="hod_dean_offices">HOD / Dean Offices</option>
+                                <option value="holidays">Holidays</option>
+                            </select>
+                            <Link to="/admin/uploaded-files" className="btn btn-sm btn-outline-primary text-nowrap">
+                                View All Backups <i className="bi bi-arrow-right ms-1" />
+                            </Link>
+                        </div>
+                    </div>
+                    <div style={{ overflowX: 'auto' }}>
+                        <table className="table table-hover mb-0" style={{ fontSize: '13px' }}>
+                            <thead style={{ background: 'var(--app-surface-2)' }}>
+                                <tr>
+                                    <th style={{ color: 'var(--text-muted)', fontWeight: 600, padding: '10px 20px' }}>File</th>
+                                    <th style={{ color: 'var(--text-muted)', fontWeight: 600, padding: '10px 16px' }}>Module</th>
+                                    <th style={{ color: 'var(--text-muted)', fontWeight: 600, padding: '10px 16px' }}>Uploaded By</th>
+                                    <th style={{ color: 'var(--text-muted)', fontWeight: 600, padding: '10px 16px' }}>Uploaded On</th>
+                                    <th style={{ color: 'var(--text-muted)', fontWeight: 600, padding: '10px 16px' }}>Size</th>
+                                    <th style={{ color: 'var(--text-muted)', fontWeight: 600, padding: '10px 20px', textAlign: 'right' }}>Download</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {recentBackups.length > 0 ? recentBackups.map((f) => (
+                                    <tr key={f.id || f.relative_path}>
+                                        <td style={{ padding: '10px 20px', fontWeight: 500 }}>
+                                            <span className="badge bg-success-subtle text-success border border-success-subtle me-2" style={{ fontSize: '10px' }}>{f.ext}</span>
+                                            <span>{f.original_name || f.stored_name}</span>
+                                        </td>
+                                        <td style={{ padding: '10px 16px' }}>
+                                            <span className="badge bg-primary-subtle text-primary border border-primary-subtle">{f.category_label}</span>
+                                        </td>
+                                        <td style={{ padding: '10px 16px', color: 'var(--text-secondary)' }}>
+                                            {f.uploaded_by_username ? `${f.uploaded_by_username} (${f.department_code || 'ADMIN'})` : (f.department_code || 'Server Archive')}
+                                        </td>
+                                        <td style={{ padding: '10px 16px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                            {formatBackupDateTime(f.created_at)}
+                                        </td>
+                                        <td style={{ padding: '10px 16px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                            {formatFileSize(f.file_size)}
+                                        </td>
+                                        <td style={{ padding: '10px 20px', textAlign: 'right' }}>
+                                            <button
+                                                type="button"
+                                                className="btn btn-sm btn-outline-primary py-0 px-2"
+                                                disabled={!f.file_exists}
+                                                onClick={() => downloadUploadedBackupFile(f)}
+                                            >
+                                                <i className="bi bi-download me-1" />Download
+                                            </button>
+                                        </td>
+                                    </tr>
+                                )) : (
+                                    <tr>
+                                        <td colSpan="6" style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                                            No uploaded Excel/CSV backups found for this filter.
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
 
             {/* Free Teachers Section */}
             <div style={{ marginTop: '24px', background: 'var(--app-surface)', border: '1px solid var(--app-border)', borderRadius: '16px', boxShadow: 'var(--shadow-sm)', overflow: 'hidden' }}>

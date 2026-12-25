@@ -1,6 +1,8 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import db from '../config/db.js';
+import { scanFilenameForThreats } from '../utils/fileSecurityScanner.js';
 
 // Helper to ensure directory exists
 const ensureDirExists = (dirPath) => {
@@ -23,6 +25,10 @@ const storage = multer.diskStorage({
 
 // Check file type
 function checkFileType(file, cb) {
+    const secCheck = scanFilenameForThreats(file.originalname);
+    if (secCheck.isSuspicious) {
+        return cb(new Error(`Security block: ${secCheck.warnings.join('; ')}`));
+    }
     const filetypes = /jpeg|jpg|png|webp/;
     const extname = filetypes.test(path.extname(file.originalname).toLowerCase());
     const mimetype = filetypes.test(file.mimetype);
@@ -62,22 +68,32 @@ export const uploadCSV = multer({
         const allowedExts = ['.csv', '.xlsx', '.xls'];
         const allowedMimeTypes = [
             'text/csv',
+            'application/csv',
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'application/vnd.ms-excel'
+            'application/vnd.ms-excel',
+            'application/octet-stream'
         ];
 
-        if (allowedMimeTypes.includes(file.mimetype) || allowedExts.includes(ext)) {
+        const secCheck = scanFilenameForThreats(file.originalname);
+        if (secCheck.isSuspicious) {
+            return cb(new Error(`Security block: ${secCheck.warnings.join('; ')}`));
+        }
+
+        if (allowedExts.includes(ext) && allowedMimeTypes.includes(file.mimetype)) {
+            return cb(null, true);
+        } else if (allowedExts.includes(ext) && !file.mimetype) {
             return cb(null, true);
         } else {
-            cb(new Error('Only CSV and Excel (.xlsx, .xls) files are allowed!'));
+            cb(new Error('Only valid CSV and Excel (.xlsx, .xls) files are allowed!'));
         }
     }
 });
 
-// Helper to archive uploaded bulk files
+// Helper to archive uploaded bulk files & record metadata safely
 export const archiveUploadedFile = (req, type) => {
     if (!req.file || !fs.existsSync(req.file.path)) return;
     try {
+        const safeType = String(type || 'misc').replace(/[^a-zA-Z0-9_-]/g, '');
         const date = new Date();
         const pad = (n) => n.toString().padStart(2, '0');
         const day = pad(date.getDate());
@@ -88,28 +104,78 @@ export const archiveUploadedFile = (req, type) => {
         let hours = date.getHours();
         const ampm = hours >= 12 ? 'pm' : 'am';
         hours = hours % 12;
-        hours = hours ? hours : 12; // the hour '0' should be '12'
+        hours = hours ? hours : 12;
         const hour = pad(hours);
         const min = pad(date.getMinutes());
+        const sec = pad(date.getSeconds());
 
-        const dateStr = `${day}_${month}_${year}_${hour}-${min}_${ampm}`;
+        const dateStr = `${day}_${month}_${year}_${hour}-${min}-${sec}_${ampm}`;
 
+        const effectiveDeptId = req.departmentId || req.user?.department_id || null;
         let deptStr = 'admin';
-        if (req.user && req.user.role === 'DEPARTMENT_ADMIN' && req.user.department_id) {
-            deptStr = `dept-${req.user.department_id}`;
+        if (req.user && req.user.role !== 'SUPER_ADMIN' && effectiveDeptId) {
+            deptStr = `dept-${effectiveDeptId}`;
         }
 
-        const ext = path.extname(req.file.originalname) || '.xlsx';
-        const fileName = `${type}_upload_${deptStr}_${dateStr}${ext}`;
+        const ext = (path.extname(req.file.originalname) || '.xlsx').toLowerCase();
+        const actorSuffix = req.user?.id ? `_u${req.user.id}` : '';
+        const fileName = `${safeType}_upload_${deptStr}${actorSuffix}_${dateStr}${ext}`;
 
-        const dir = path.join('public', 'uploads', 'history', type);
+        const dir = path.join('public', 'uploads', 'history', safeType);
         ensureDirExists(dir);
 
         const newPath = path.join(dir, fileName);
         fs.renameSync(req.file.path, newPath);
+
+        const fileSize = fs.existsSync(newPath) ? fs.statSync(newPath).size : (req.file.size || 0);
+        const relativePath = `${safeType}/${fileName}`;
+        const status = safeType.endsWith('_error') ? 'error' : 'success';
+        const baseCategory = safeType.replace(/_error$/, '');
+        const originalName = path.basename(req.file.originalname || fileName).slice(0, 255);
+
+        // Fire-and-forget DB history log so upload responses stay fast and non-blocking
+        (async () => {
+            try {
+                let deptName = null;
+                let deptCode = null;
+                if (effectiveDeptId && req.user?.role !== 'SUPER_ADMIN') {
+                    const [dRows] = await db.query('SELECT name, short_code FROM departments WHERE id = ? LIMIT 1', [effectiveDeptId]);
+                    if (dRows.length > 0) {
+                        deptName = dRows[0].name;
+                        deptCode = dRows[0].short_code;
+                    }
+                } else if (req.user?.role === 'SUPER_ADMIN') {
+                    deptName = 'Super Admin';
+                    deptCode = 'ADMIN';
+                }
+
+                await db.query(
+                    `INSERT INTO uploaded_files_history
+                     (category, status, original_name, stored_name, relative_path, file_size, mime_type,
+                      uploaded_by, uploaded_by_username, uploaded_by_role, department_id, department_name, department_code)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        baseCategory,
+                        status,
+                        originalName,
+                        fileName,
+                        relativePath,
+                        fileSize,
+                        req.file.mimetype || null,
+                        req.user?.id || null,
+                        req.user?.username || req.user?.name || null,
+                        req.user?.role || null,
+                        effectiveDeptId ? Number(effectiveDeptId) : null,
+                        deptName,
+                        deptCode,
+                    ]
+                );
+            } catch (dbErr) {
+                console.error('Error logging uploaded file history:', dbErr.message);
+            }
+        })();
     } catch (error) {
         console.error("Error archiving file:", error);
-        // Fallback cleanup
         if (fs.existsSync(req.file.path)) {
             try { fs.unlinkSync(req.file.path); } catch (e) { }
         }

@@ -67,19 +67,44 @@ const TimeSlots = () => {
         setShowModal(true);
     };
 
+    const showRegenAlertIfNeeded = async (resData, defaultMsg) => {
+        if (resData?.requires_regeneration) {
+            const deptsText = (resData.affected_departments || []).join(', ') || 'affected department(s)';
+            await Swal.fire({
+                icon: 'warning',
+                title: 'Timetable Re-generation Required',
+                html: `
+                    <div class="text-start small">
+                        <p class="mb-2"><strong>${defaultMsg}</strong></p>
+                        <p class="mb-0 text-danger">
+                            <strong>${deptsText}</strong> already has a generated timetable. Because time slots were changed/added/removed, please <strong>re-generate the timetable</strong> in Timetable Manager so classes reflect the updated slots.
+                        </p>
+                    </div>
+                `,
+                confirmButtonColor: '#4f46e5',
+                confirmButtonText: 'OK, Got It',
+            });
+        } else {
+            showSuccess(defaultMsg);
+        }
+    };
+
     const handleSave = async (e) => {
         e.preventDefault();
         setIsSubmitting(true);
         try {
+            let res;
             if (formData.id) {
-                await api.put(`/timeslots/${formData.id}`, formData);
-                showSuccess('Time slot updated');
+                res = await api.put(`/timeslots/${formData.id}`, formData);
+                setShowModal(false);
+                fetchSlots();
+                await showRegenAlertIfNeeded(res.data, 'Time slot updated');
             } else {
-                await api.post('/timeslots', formData);
-                showSuccess('Time slot created');
+                res = await api.post('/timeslots', formData);
+                setShowModal(false);
+                fetchSlots();
+                await showRegenAlertIfNeeded(res.data, 'Time slot created');
             }
-            setShowModal(false);
-            fetchSlots();
         } catch (error) {
             toast.error(error.response?.data?.message || 'Error saving time slot');
         } finally {
@@ -90,7 +115,7 @@ const TimeSlots = () => {
     const handleDelete = async (id) => {
         const result = await Swal.fire({
             title: 'Delete Time Slot?',
-            text: 'This action cannot be undone.',
+            text: 'If a TT-OFF department uses this slot, its removed-slot entries will be cleared so you can re-generate cleanly.',
             icon: 'warning',
             showCancelButton: true,
             confirmButtonColor: '#ef4444',
@@ -100,11 +125,20 @@ const TimeSlots = () => {
         });
         if (result.isConfirmed) {
             try {
-                await api.delete(`/timeslots/${id}`);
-                showSuccess('Time slot deleted');
+                const res = await api.delete(`/timeslots/${id}`);
                 fetchSlots();
+                await showRegenAlertIfNeeded(res.data, 'Time slot deleted');
             } catch (error) {
-                toast.error(error.response?.data?.message || 'Error deleting time slot');
+                if (error.response?.status === 409 && error.response?.data?.active_tt_blocked) {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Timetable Currently ON',
+                        text: error.response.data.message,
+                        confirmButtonColor: '#4f46e5',
+                    });
+                } else {
+                    toast.error(error.response?.data?.message || 'Error deleting time slot');
+                }
             }
         }
     };
@@ -249,10 +283,29 @@ const TimeSlots = () => {
                             >
                                 <option value="">Global / Common Slots</option>
                                 {departments.map(d => (
-                                    <option key={d.id} value={d.id}>{d.name}</option>
+                                    <option key={d.id} value={d.id}>
+                                        {d.name}{Number(d.timetable_enabled) === 0 ? ' (TT OFF)' : ''}
+                                    </option>
                                 ))}
                             </select>
                         </div>
+                        {(() => {
+                            const selDeptObj = selectedDept ? departments.find(d => String(d.id) === String(selectedDept)) : null;
+                            if (!selDeptObj) return null;
+                            const isOff = Number(selDeptObj.timetable_enabled) === 0;
+                            return (
+                                <div className="col-md-6 col-lg-5">
+                                    <div className={`alert py-1 px-3 mb-0 small d-inline-flex align-items-center gap-2 ${isOff ? 'alert-warning border-warning' : 'alert-success border-success-subtle'}`}>
+                                        <i className={`bi ${isOff ? 'bi-pause-circle-fill' : 'bi-check-circle-fill'}`} />
+                                        <span>
+                                            {isOff
+                                                ? <><strong>TT OFF:</strong> Existing timetable data is paused — slots can be edited/deleted freely. Re-generate after editing.</>
+                                                : <><strong>TT ON:</strong> Department timetable is active.</>}
+                                        </span>
+                                    </div>
+                                </div>
+                            );
+                        })()}
                         <div className="col-auto">
                             <div className="dropdown d-inline-block" style={{ position: 'relative' }}>
                                 <button
