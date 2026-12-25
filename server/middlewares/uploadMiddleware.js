@@ -1,8 +1,15 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { fileURLToPath } from 'url';
 import db from '../config/db.js';
-import { scanFilenameForThreats } from '../utils/fileSecurityScanner.js';
+import { scanFilenameForThreats, inspectFileContentForThreats } from '../utils/fileSecurityScanner.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Always anchor uploads inside server/public/uploads regardless of process.cwd()
+export const UPLOADS_BASE_DIR = path.resolve(__dirname, '../public/uploads');
 
 // Helper to ensure directory exists
 const ensureDirExists = (dirPath) => {
@@ -14,7 +21,7 @@ const ensureDirExists = (dirPath) => {
 // Set storage engine
 const storage = multer.diskStorage({
     destination: function (req, file, cb) {
-        const dir = 'public/uploads/teachers/';
+        const dir = path.join(UPLOADS_BASE_DIR, 'teachers');
         ensureDirExists(dir);
         cb(null, dir);
     },
@@ -51,7 +58,7 @@ export const uploadTeacherPhoto = multer({
 // CSV Upload Middleware for bulk operations
 const csvStorage = multer.diskStorage({
     destination: function (req, file, cb) {
-        const dir = 'public/uploads/temp/';
+        const dir = path.join(UPLOADS_BASE_DIR, 'temp');
         ensureDirExists(dir);
         cb(null, dir);
     },
@@ -89,7 +96,7 @@ export const uploadCSV = multer({
     }
 });
 
-// Helper to archive uploaded bulk files & record metadata safely
+// Helper to archive uploaded bulk files & persist backup in both server disk and MySQL
 export const archiveUploadedFile = (req, type) => {
     if (!req.file || !fs.existsSync(req.file.path)) return;
     try {
@@ -121,11 +128,16 @@ export const archiveUploadedFile = (req, type) => {
         const actorSuffix = req.user?.id ? `_u${req.user.id}` : '';
         const fileName = `${safeType}_upload_${deptStr}${actorSuffix}_${dateStr}${ext}`;
 
-        const dir = path.join('public', 'uploads', 'history', safeType);
+        const dir = path.join(UPLOADS_BASE_DIR, 'history', safeType);
         ensureDirExists(dir);
 
         const newPath = path.join(dir, fileName);
-        fs.renameSync(req.file.path, newPath);
+        try {
+            fs.renameSync(req.file.path, newPath);
+        } catch {
+            fs.copyFileSync(req.file.path, newPath);
+            fs.unlinkSync(req.file.path);
+        }
 
         const fileSize = fs.existsSync(newPath) ? fs.statSync(newPath).size : (req.file.size || 0);
         const relativePath = `${safeType}/${fileName}`;
@@ -133,7 +145,18 @@ export const archiveUploadedFile = (req, type) => {
         const baseCategory = safeType.replace(/_error$/, '');
         const originalName = path.basename(req.file.originalname || fileName).slice(0, 255);
 
-        // Fire-and-forget DB history log so upload responses stay fast and non-blocking
+        // Only store file bytes into DB if file passes threat inspection
+        let fileBuffer = null;
+        const scan = inspectFileContentForThreats(newPath);
+        if (!scan.isSuspicious && fileSize > 0 && fileSize <= 5 * 1024 * 1024) {
+            try {
+                fileBuffer = fs.readFileSync(newPath);
+            } catch {
+                fileBuffer = null;
+            }
+        }
+
+        // Fire-and-forget DB history log (includes LONGBLOB backup so Hostinger redeploys never lose uploads)
         (async () => {
             try {
                 let deptName = null;
@@ -149,27 +172,47 @@ export const archiveUploadedFile = (req, type) => {
                     deptCode = 'ADMIN';
                 }
 
-                await db.query(
-                    `INSERT INTO uploaded_files_history
-                     (category, status, original_name, stored_name, relative_path, file_size, mime_type,
-                      uploaded_by, uploaded_by_username, uploaded_by_role, department_id, department_name, department_code)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                    [
-                        baseCategory,
-                        status,
-                        originalName,
-                        fileName,
-                        relativePath,
-                        fileSize,
-                        req.file.mimetype || null,
-                        req.user?.id || null,
-                        req.user?.username || req.user?.name || null,
-                        req.user?.role || null,
-                        effectiveDeptId ? Number(effectiveDeptId) : null,
-                        deptName,
-                        deptCode,
-                    ]
-                );
+                const insertParams = [
+                    baseCategory,
+                    status,
+                    originalName,
+                    fileName,
+                    relativePath,
+                    fileSize,
+                    req.file.mimetype || null,
+                    fileBuffer,
+                    req.user?.id || null,
+                    req.user?.username || req.user?.name || null,
+                    req.user?.role || null,
+                    effectiveDeptId ? Number(effectiveDeptId) : null,
+                    deptName,
+                    deptCode,
+                ];
+
+                try {
+                    await db.query(
+                        `INSERT INTO uploaded_files_history
+                         (category, status, original_name, stored_name, relative_path, file_size, mime_type, file_data,
+                          uploaded_by, uploaded_by_username, uploaded_by_role, department_id, department_name, department_code)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        insertParams
+                    );
+                } catch (blobErr) {
+                    // Fallback: store metadata without blob if packet size limit hit or column not yet patched
+                    await db.query(
+                        `INSERT INTO uploaded_files_history
+                         (category, status, original_name, stored_name, relative_path, file_size, mime_type,
+                          uploaded_by, uploaded_by_username, uploaded_by_role, department_id, department_name, department_code)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            baseCategory, status, originalName, fileName, relativePath, fileSize,
+                            req.file.mimetype || null, req.user?.id || null,
+                            req.user?.username || req.user?.name || null, req.user?.role || null,
+                            effectiveDeptId ? Number(effectiveDeptId) : null, deptName, deptCode,
+                        ]
+                    );
+                    console.warn('Stored uploaded file metadata without blob:', blobErr.message);
+                }
             } catch (dbErr) {
                 console.error('Error logging uploaded file history:', dbErr.message);
             }

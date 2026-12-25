@@ -14,8 +14,12 @@ xlsx.set_fs(fs);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const UPLOADS_DIR = path.resolve(__dirname, '../public/uploads');
-const HISTORY_DIR = path.resolve(UPLOADS_DIR, 'history');
+const SERVER_UPLOADS_DIR = path.resolve(__dirname, '../public/uploads');
+// Legacy CWD root uploads dir (when Hostinger runs node server/server.js from repo root)
+const ROOT_UPLOADS_DIR = path.resolve(__dirname, '../../public/uploads');
+
+const UPLOAD_ROOTS = Array.from(new Set([SERVER_UPLOADS_DIR, ROOT_UPLOADS_DIR]));
+const HISTORY_ROOTS = UPLOAD_ROOTS.map(dir => path.resolve(dir, 'history'));
 
 const CATEGORY_LABELS = {
     teachers: 'Teachers',
@@ -35,51 +39,56 @@ const getCategoryLabel = (cat) => {
 };
 
 /**
- * Recursively walks public/uploads/history returning only validated Excel/CSV files.
+ * Recursively scans all history roots (server/public/uploads/history + legacy root public/uploads/history)
+ * returning validated Excel/CSV files.
  */
 const scanHistoryDiskFiles = () => {
-    const results = [];
-    if (!fs.existsSync(HISTORY_DIR)) return results;
+    const byRelPath = new Map();
 
-    const rootReal = fs.realpathSync(HISTORY_DIR);
+    for (const historyDir of HISTORY_ROOTS) {
+        if (!fs.existsSync(historyDir)) continue;
+        const rootReal = fs.realpathSync(historyDir);
 
-    const walk = (currentDir, relDir) => {
-        const entries = fs.readdirSync(currentDir, { withFileTypes: true });
-        for (const entry of entries) {
-            if (entry.name.startsWith('.')) continue;
-            const fullPath = path.join(currentDir, entry.name);
-            let realEntryPath;
-            try {
-                realEntryPath = fs.realpathSync(fullPath);
-            } catch {
-                continue;
+        const walk = (currentDir, relDir) => {
+            const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+            for (const entry of entries) {
+                if (entry.name.startsWith('.')) continue;
+                const fullPath = path.join(currentDir, entry.name);
+                let realEntryPath;
+                try {
+                    realEntryPath = fs.realpathSync(fullPath);
+                } catch {
+                    continue;
+                }
+                if (!realEntryPath.startsWith(rootReal + path.sep)) continue;
+
+                const relPath = (relDir ? `${relDir}/${entry.name}` : entry.name).replace(/\\/g, '/');
+                if (entry.isDirectory()) {
+                    walk(fullPath, relPath);
+                } else if (entry.isFile()) {
+                    const ext = path.extname(entry.name).toLowerCase();
+                    if (!ALLOWED_SPREADSHEET_EXTS.has(ext)) continue;
+                    if (byRelPath.has(relPath)) continue;
+                    const stat = fs.statSync(fullPath);
+                    const scan = inspectFileContentForThreats(realEntryPath);
+                    byRelPath.set(relPath, {
+                        relative_path: relPath,
+                        full_path: realEntryPath,
+                        stored_name: entry.name,
+                        folder: (relDir.split('/')[0] || 'misc'),
+                        ext: ext.replace('.', '').toUpperCase(),
+                        file_size: stat.size,
+                        mtime: stat.mtime,
+                        security: scan,
+                    });
+                }
             }
-            if (!realEntryPath.startsWith(rootReal + path.sep)) continue;
+        };
 
-            const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
-            if (entry.isDirectory()) {
-                walk(fullPath, relPath);
-            } else if (entry.isFile()) {
-                const ext = path.extname(entry.name).toLowerCase();
-                if (!ALLOWED_SPREADSHEET_EXTS.has(ext)) continue;
-                const stat = fs.statSync(fullPath);
-                const scan = inspectFileContentForThreats(realEntryPath);
-                results.push({
-                    relative_path: relPath.replace(/\\/g, '/'),
-                    full_path: realEntryPath,
-                    stored_name: entry.name,
-                    folder: (relDir.split('/')[0] || 'misc'),
-                    ext: ext.replace('.', '').toUpperCase(),
-                    file_size: stat.size,
-                    mtime: stat.mtime,
-                    security: scan,
-                });
-            }
-        }
-    };
+        walk(historyDir, '');
+    }
 
-    walk(HISTORY_DIR, '');
-    return results;
+    return Array.from(byRelPath.values());
 };
 
 const parseLegacyFilenameMeta = (fileEntry, deptMap) => {
@@ -128,8 +137,8 @@ const parseLegacyFilenameMeta = (fileEntry, deptMap) => {
     };
 };
 
-// Strictly resolves and validates a relative path inside a root directory against traversal/symlinks
-const resolveSafeFileWithin = (rootDir, requestedRelPath, { allowAnyExt = false } = {}) => {
+// Strictly resolves a relative path inside any candidate root directory against traversal/symlinks
+const resolveSafeFileAcrossRoots = (rootDirs, requestedRelPath, { allowAnyExt = false } = {}) => {
     if (!requestedRelPath || typeof requestedRelPath !== 'string' || requestedRelPath.includes('\0')) {
         return { error: 'Invalid file path parameter.' };
     }
@@ -143,30 +152,42 @@ const resolveSafeFileWithin = (rootDir, requestedRelPath, { allowAnyExt = false 
         return { error: 'Only Excel (.xlsx, .xls) and CSV (.csv) backup files are permitted here.' };
     }
 
-    if (!fs.existsSync(rootDir)) {
-        return { error: 'Directory does not exist.' };
+    for (const rootDir of rootDirs) {
+        if (!fs.existsSync(rootDir)) continue;
+        const rootReal = fs.realpathSync(rootDir);
+        const candidate = path.resolve(rootReal, normalized);
+        if (!candidate.startsWith(rootReal + path.sep)) {
+            return { error: 'Access denied: path outside allowed directory.' };
+        }
+        if (!fs.existsSync(candidate)) continue;
+
+        const realFile = fs.realpathSync(candidate);
+        if (!realFile.startsWith(rootReal + path.sep)) {
+            return { error: 'Access denied: invalid file location.' };
+        }
+        const stat = fs.statSync(realFile);
+        if (stat.isFile()) {
+            return { fullPath: realFile, relativePath: normalized, ext, size: stat.size };
+        }
     }
 
-    const rootReal = fs.realpathSync(rootDir);
-    const candidate = path.resolve(rootReal, normalized);
-    if (!candidate.startsWith(rootReal + path.sep)) {
-        return { error: 'Access denied: path outside allowed directory.' };
-    }
-    if (!fs.existsSync(candidate)) {
-        return { error: 'File not found on disk.' };
-    }
+    return { notFoundOnDisk: true, relativePath: normalized, ext };
+};
 
-    const realFile = fs.realpathSync(candidate);
-    if (!realFile.startsWith(rootReal + path.sep)) {
-        return { error: 'Access denied: invalid file location.' };
+// Fallback lookup in MySQL uploaded_files_history.file_data when disk file is absent after redeploys
+const fetchDbBackupRecord = async (relativePath) => {
+    try {
+        const [rows] = await db.query(
+            'SELECT original_name, stored_name, file_size, mime_type, file_data FROM uploaded_files_history WHERE relative_path = ? LIMIT 1',
+            [relativePath]
+        );
+        if (rows.length > 0 && rows[0].file_data) {
+            return rows[0];
+        }
+    } catch {
+        // column or table unavailable
     }
-
-    const stat = fs.statSync(realFile);
-    if (!stat.isFile()) {
-        return { error: 'Target is not a regular file.' };
-    }
-
-    return { fullPath: realFile, relativePath: normalized, ext, size: stat.size };
+    return null;
 };
 
 // @route   GET /api/uploaded-files (SUPER_ADMIN only)
@@ -180,14 +201,29 @@ export const getUploadedFiles = async (req, res, next) => {
         let dbRows = [];
         try {
             const [rows] = await db.query(`
-                SELECT f.*, u.username as live_username, u.role as live_role
+                SELECT f.id, f.category, f.status, f.original_name, f.stored_name, f.relative_path,
+                       f.file_size, f.mime_type, (f.file_data IS NOT NULL) as has_db_backup,
+                       f.uploaded_by, f.uploaded_by_username, f.uploaded_by_role,
+                       f.department_id, f.department_name, f.department_code, f.created_at,
+                       u.username as live_username, u.role as live_role
                 FROM uploaded_files_history f
                 LEFT JOIN users u ON f.uploaded_by = u.id
                 ORDER BY f.created_at DESC
             `);
             dbRows = rows;
         } catch (err) {
-            console.warn('uploaded_files_history query skipped:', err.message);
+            // Fallback query if file_data column is not present yet
+            try {
+                const [rows] = await db.query(`
+                    SELECT f.*, 0 as has_db_backup, u.username as live_username, u.role as live_role
+                    FROM uploaded_files_history f
+                    LEFT JOIN users u ON f.uploaded_by = u.id
+                    ORDER BY f.created_at DESC
+                `);
+                dbRows = rows;
+            } catch (err2) {
+                console.warn('uploaded_files_history query skipped:', err.message || err2.message);
+            }
         }
 
         const diskFiles = scanHistoryDiskFiles();
@@ -205,6 +241,7 @@ export const getUploadedFiles = async (req, res, next) => {
             if (!ALLOWED_SPREADSHEET_EXTS.has(ext)) continue;
 
             const dObj = r.department_id ? deptMap.get(Number(r.department_id)) : null;
+            const hasDbBackup = Number(r.has_db_backup) === 1;
             combined.push({
                 id: r.id,
                 category: r.category,
@@ -222,7 +259,7 @@ export const getUploadedFiles = async (req, res, next) => {
                 department_name: dObj ? dObj.name : (r.department_name || (r.uploaded_by_role === 'SUPER_ADMIN' ? 'Super Admin' : null)),
                 department_code: dObj ? (dObj.short_code || dObj.name) : (r.department_code || (r.uploaded_by_role === 'SUPER_ADMIN' ? 'ADMIN' : null)),
                 created_at: r.created_at,
-                file_exists: Boolean(diskMatch),
+                file_exists: Boolean(diskMatch) || hasDbBackup,
                 is_legacy: false,
                 security: diskMatch?.security || { isSuspicious: false, warnings: [] },
             });
@@ -236,8 +273,16 @@ export const getUploadedFiles = async (req, res, next) => {
 
         combined.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
-        // Deep security scan across the entire server uploads directory for unauthorized (.php, .exe, .sh, etc.) or disguised files
-        const securityAlerts = scanUploadsTreeForThreats(UPLOADS_DIR);
+        // Scan all upload roots for rogue / unauthorized files (.php, .exe, .sh, etc.)
+        const threatMap = new Map();
+        for (const uploadRoot of UPLOAD_ROOTS) {
+            for (const t of scanUploadsTreeForThreats(uploadRoot)) {
+                if (!threatMap.has(t.relative_path)) {
+                    threatMap.set(t.relative_path, t);
+                }
+            }
+        }
+        const securityAlerts = Array.from(threatMap.values());
 
         const availableCategories = Array.from(new Set(combined.map(item => item.category))).sort();
         const stats = {
@@ -311,25 +356,52 @@ export const getUploadedFiles = async (req, res, next) => {
 export const previewUploadedFile = async (req, res, next) => {
     try {
         const relPath = req.query.path;
-        const resolved = resolveSafeFileWithin(HISTORY_DIR, relPath);
+        const resolved = resolveSafeFileAcrossRoots(HISTORY_ROOTS, relPath);
         if (resolved.error) {
             return res.status(400).json({ success: false, message: resolved.error });
         }
 
-        const scan = inspectFileContentForThreats(resolved.fullPath);
-        if (scan.isSuspicious) {
-            return res.status(403).json({
-                success: false,
-                security_blocked: true,
-                warnings: scan.warnings,
-                message: `Security Alert: Preview blocked because suspicious payload was detected (${scan.warnings.join('; ')}).`,
-            });
+        let workbook;
+        let originalName = path.basename(resolved.relativePath);
+        let storedName = originalName;
+        let fileSize = resolved.size || 0;
+
+        if (!resolved.notFoundOnDisk) {
+            const scan = inspectFileContentForThreats(resolved.fullPath);
+            if (scan.isSuspicious) {
+                return res.status(403).json({
+                    success: false,
+                    security_blocked: true,
+                    warnings: scan.warnings,
+                    message: `Security Alert: Preview blocked because suspicious payload was detected (${scan.warnings.join('; ')}).`,
+                });
+            }
+            workbook = xlsx.readFile(resolved.fullPath, { cellDates: true, raw: false });
+            try {
+                const [rows] = await db.query(
+                    'SELECT original_name FROM uploaded_files_history WHERE relative_path = ? LIMIT 1',
+                    [resolved.relativePath]
+                );
+                if (rows.length > 0 && rows[0].original_name) {
+                    originalName = path.basename(rows[0].original_name);
+                }
+            } catch {
+                // fallback
+            }
+        } else {
+            const dbRec = await fetchDbBackupRecord(resolved.relativePath);
+            if (!dbRec) {
+                return res.status(400).json({ success: false, message: 'Backup file not found on disk or database.' });
+            }
+            workbook = xlsx.read(dbRec.file_data, { type: 'buffer', cellDates: true, raw: false });
+            originalName = path.basename(dbRec.original_name || dbRec.stored_name || originalName);
+            storedName = path.basename(dbRec.stored_name || storedName);
+            fileSize = Number(dbRec.file_size || dbRec.file_data.length || 0);
         }
 
         const MAX_ROWS = 100;
         const MAX_COLS = 50;
 
-        const workbook = xlsx.readFile(resolved.fullPath, { cellDates: true, raw: false });
         const sheets = (workbook.SheetNames || []).slice(0, 10).map((sheetName) => {
             const ws = workbook.Sheets[sheetName];
             const matrix = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' });
@@ -350,25 +422,12 @@ export const previewUploadedFile = async (req, res, next) => {
             };
         });
 
-        let originalName = path.basename(resolved.fullPath);
-        try {
-            const [rows] = await db.query(
-                'SELECT original_name FROM uploaded_files_history WHERE relative_path = ? LIMIT 1',
-                [resolved.relativePath]
-            );
-            if (rows.length > 0 && rows[0].original_name) {
-                originalName = path.basename(rows[0].original_name);
-            }
-        } catch {
-            // fallback
-        }
-
         res.json({
             success: true,
             file_name: originalName,
-            stored_name: path.basename(resolved.fullPath),
+            stored_name: storedName,
             ext: resolved.ext.replace('.', '').toUpperCase(),
-            file_size: resolved.size,
+            file_size: fileSize,
             sheets,
         });
     } catch (error) {
@@ -380,32 +439,41 @@ export const previewUploadedFile = async (req, res, next) => {
 export const downloadUploadedFile = async (req, res, next) => {
     try {
         const relPath = req.query.path;
-        const resolved = resolveSafeFileWithin(HISTORY_DIR, relPath);
+        const resolved = resolveSafeFileAcrossRoots(HISTORY_ROOTS, relPath);
         if (resolved.error) {
             return res.status(400).json({ success: false, message: resolved.error });
         }
 
-        const scan = inspectFileContentForThreats(resolved.fullPath);
-        if (scan.isSuspicious) {
-            return res.status(403).json({
-                success: false,
-                security_blocked: true,
-                warnings: scan.warnings,
-                message: `Security Alert: Download blocked! Suspicious threat detected: ${scan.warnings.join('; ')}`,
-            });
-        }
+        let downloadName = path.basename(resolved.relativePath);
+        let dbRec = null;
 
-        let downloadName = path.basename(resolved.fullPath);
-        try {
-            const [rows] = await db.query(
-                'SELECT original_name FROM uploaded_files_history WHERE relative_path = ? LIMIT 1',
-                [resolved.relativePath]
-            );
-            if (rows.length > 0 && rows[0].original_name) {
-                downloadName = path.basename(rows[0].original_name);
+        if (!resolved.notFoundOnDisk) {
+            const scan = inspectFileContentForThreats(resolved.fullPath);
+            if (scan.isSuspicious) {
+                return res.status(403).json({
+                    success: false,
+                    security_blocked: true,
+                    warnings: scan.warnings,
+                    message: `Security Alert: Download blocked! Suspicious threat detected: ${scan.warnings.join('; ')}`,
+                });
             }
-        } catch {
-            // fallback to stored filename
+            try {
+                const [rows] = await db.query(
+                    'SELECT original_name FROM uploaded_files_history WHERE relative_path = ? LIMIT 1',
+                    [resolved.relativePath]
+                );
+                if (rows.length > 0 && rows[0].original_name) {
+                    downloadName = path.basename(rows[0].original_name);
+                }
+            } catch {
+                // fallback
+            }
+        } else {
+            dbRec = await fetchDbBackupRecord(resolved.relativePath);
+            if (!dbRec) {
+                return res.status(400).json({ success: false, message: 'Backup file not found on disk or database.' });
+            }
+            downloadName = path.basename(dbRec.original_name || dbRec.stored_name || downloadName);
         }
 
         try {
@@ -419,24 +487,36 @@ export const downloadUploadedFile = async (req, res, next) => {
         }
 
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        return res.download(resolved.fullPath, downloadName);
+        if (!resolved.notFoundOnDisk) {
+            return res.download(resolved.fullPath, downloadName);
+        }
+
+        const safeName = downloadName.replace(/["\r\n]/g, '_');
+        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+        res.setHeader('Content-Type', dbRec.mime_type || 'application/octet-stream');
+        return res.send(dbRec.file_data);
     } catch (error) {
         next(error);
     }
 };
 
 // @route   DELETE /api/uploaded-files/threat?path=... (SUPER_ADMIN only)
-// Deletes ONLY files flagged by the security scanner inside public/uploads/
 export const deleteThreatFile = async (req, res, next) => {
     try {
         const relPath = req.query.path;
-        const resolved = resolveSafeFileWithin(UPLOADS_DIR, relPath, { allowAnyExt: true });
+        const resolved = resolveSafeFileAcrossRoots(UPLOAD_ROOTS, relPath, { allowAnyExt: true });
         if (resolved.error) {
             return res.status(400).json({ success: false, message: resolved.error });
         }
+        if (resolved.notFoundOnDisk) {
+            return res.status(404).json({ success: false, message: 'File not found on disk.' });
+        }
 
-        const currentThreats = scanUploadsTreeForThreats(UPLOADS_DIR);
-        const match = currentThreats.find(t => t.relative_path === resolved.relativePath);
+        const threats = [];
+        for (const uploadRoot of UPLOAD_ROOTS) {
+            threats.push(...scanUploadsTreeForThreats(uploadRoot));
+        }
+        const match = threats.find(t => t.relative_path === resolved.relativePath);
         if (!match) {
             return res.status(403).json({
                 success: false,

@@ -954,7 +954,7 @@ const autoPatchDb = async () => {
         console.error('Error initializing granular notification settings:', e.message);
     }
 
-    // Patch 7: Uploaded CSV/Excel Archive History table (Super Admin backup tracking)
+    // Patch 7: Uploaded CSV/Excel Archive History table (Super Admin backup tracking + persistent LONGBLOB)
     try {
         await db.query(`
             CREATE TABLE IF NOT EXISTS uploaded_files_history (
@@ -966,6 +966,7 @@ const autoPatchDb = async () => {
                 relative_path VARCHAR(512) NOT NULL UNIQUE,
                 file_size BIGINT NOT NULL DEFAULT 0,
                 mime_type VARCHAR(128) NULL,
+                file_data LONGBLOB NULL,
                 uploaded_by INT NULL,
                 uploaded_by_username VARCHAR(100) NULL,
                 uploaded_by_role VARCHAR(50) NULL,
@@ -980,6 +981,11 @@ const autoPatchDb = async () => {
                 INDEX idx_ufh_created (created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         `);
+        const [ufCols] = await db.query("SHOW COLUMNS FROM uploaded_files_history LIKE 'file_data'");
+        if (ufCols.length === 0) {
+            await db.query("ALTER TABLE uploaded_files_history ADD COLUMN file_data LONGBLOB NULL AFTER mime_type");
+            console.log("Migration: Added file_data LONGBLOB to uploaded_files_history.");
+        }
         console.log('uploaded_files_history table verified / initialized.');
     } catch (e) {
         console.error('Error creating uploaded_files_history table:', e.message);
