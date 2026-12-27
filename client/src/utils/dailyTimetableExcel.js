@@ -218,19 +218,21 @@ export const exportDailyTimetableExcel = ({
                 return;
             }
 
-            const entry = timetable.find(t => t.section_id === cls.id && t.slot_order === slot.slot_order);
-            if (!entry) {
+            const slotEntries = timetable.filter(t => t.section_id === cls.id && t.slot_order === slot.slot_order);
+            if (slotEntries.length === 0) {
                 rowArr.push('-');
                 rowKinds[colIdx] = 'empty';
                 return;
             }
 
+            const entry = slotEntries[0];
             const kind = getCellKind(entry);
             rowKinds[colIdx] = kind;
-            rowArr.push(formatSlotCellText(entry, cls));
+            rowArr.push(slotEntries.map(e => formatSlotCellText(e, cls)).join('\n---\n'));
 
             // Merge consecutive slots sharing the same lab_group_id + same engagement status
-            if (entry.lab_group_id) {
+            const labItem = slotEntries.find(e => e.lab_group_id);
+            if (labItem && slotEntries.length === 1) {
                 let endSIdx = sIdx;
                 for (let nextIdx = sIdx + 1; nextIdx < schema.slots.length; nextIdx++) {
                     const nextSlot = schema.slots[nextIdx];
@@ -238,8 +240,8 @@ export const exportDailyTimetableExcel = ({
                     const nextEntry = timetable.find(t => t.section_id === cls.id && t.slot_order === nextSlot.slot_order);
                     if (
                         nextEntry &&
-                        nextEntry.lab_group_id === entry.lab_group_id &&
-                        (nextEntry.replacement_teacher_name || '') === (entry.replacement_teacher_name || '')
+                        nextEntry.lab_group_id === labItem.lab_group_id &&
+                        (nextEntry.replacement_teacher_name || '') === (labItem.replacement_teacher_name || '')
                     ) {
                         skipSlotIndexes.add(nextIdx);
                         rowKinds[nextIdx + 1] = kind;

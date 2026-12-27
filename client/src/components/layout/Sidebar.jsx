@@ -93,6 +93,7 @@ const menuItems = {
                 { to: '/department/library-allotments', icon: 'bi-book-half', label: 'Library Schedule' },
                 { to: '/department/holidays', icon: 'bi-calendar-event-fill', label: 'Holidays' },
                 { to: '/department/users', icon: 'bi-shield-lock-fill', label: 'Manage Users' },
+                { to: '/department/settings', icon: 'bi-tools', label: 'Maintenance & AI' },
                 { to: '/department/messages', icon: 'bi-chat-dots-fill', label: 'Messages' },
             ]
         },
@@ -162,6 +163,9 @@ const Sidebar = ({ isOpen, setIsOpen, isCollapsed, setIsCollapsed }) => {
         }
         if (user.permissions.includes('manage_internal_tests')) {
             extraOperations.push({ to: '/faculty/internal-tests', icon: 'bi-journal-check', label: 'Internal Tests' });
+        }
+        if (user.permissions.includes('manage_settings')) {
+            extraOperations.push({ to: '/faculty/settings', icon: 'bi-tools', label: 'Maintenance & AI' });
         }
         
         if (extraMasterData.length > 0) {

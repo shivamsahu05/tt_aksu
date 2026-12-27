@@ -17,6 +17,7 @@ export const getAllocations = async (req, res, next) => {
                    s.full_name as subject_name, s.short_code as subject_code, s.subject_type, s.total_credits, s.l_credit, s.t_credit, s.p_credit, s.is_nptel, s.nptel_mode, s.department_id as subject_department_id,
                    t.full_name as teacher_name, t.employee_code, t.photo,
                    sec.section_name,
+                   (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
                    c.program_name, c.semester, c.term_type,
                    sess.name as session_name
             FROM section_subjects ss
@@ -148,6 +149,7 @@ export const getAllocationMatrix = async (req, res, next) => {
         // 1. Fetch classes and sections for this department
         const [sectionsData] = await db.query(`
             SELECT c.id as class_id, c.program_name, c.semester, c.term_type, sec.id as section_id, sec.section_name,
+                   sec.merge_group_id, sec.student_strength,
                    c.class_teacher_id, t.full_name as class_teacher_name
             FROM classes c
             LEFT JOIN teachers t ON c.class_teacher_id = t.id
@@ -231,6 +233,8 @@ export const getAllocationMatrix = async (req, res, next) => {
             const sectionObj = {
                 section_id: row.section_id,
                 section_name: row.section_name,
+                merge_group_id: row.merge_group_id || null,
+                student_strength: row.student_strength || 0,
                 subjects: classSubjects.map(sub => {
                     // Find allocations for this specific subject and section
                     const subAllocations = allocationsData.filter(a => a.section_id === row.section_id && a.subject_id === sub.id);

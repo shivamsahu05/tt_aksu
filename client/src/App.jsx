@@ -68,6 +68,7 @@ const DeptTimetableAnalysis = lazyWithRetry(() => import('./pages/department/Tim
 const DeptLeaveApprovals = lazyWithRetry(() => import('./pages/department/LeaveApprovals'));
 const DeptReplacementManager = lazyWithRetry(() => import('./pages/department/ReplacementManager'));
 const DeptTimeSlots = lazyWithRetry(() => import('./pages/department/TimeSlots'));
+const DeptSettings = lazyWithRetry(() => import('./pages/department/Settings'));
 
 // --- Faculty Pages ---
 const FacultyDashboard = lazyWithRetry(() => import('./pages/faculty/FacultyDashboard'));
@@ -160,6 +161,7 @@ function App() {
                 <Route path="/department/library-allotments" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><LibraryAllotments /></ProtectedRoute>} />
                 <Route path="/department/holidays" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><Holidays /></ProtectedRoute>} />
                 <Route path="/department/users" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><UserManagement /></ProtectedRoute>} />
+                <Route path="/department/settings" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><DeptSettings /></ProtectedRoute>} />
                 <Route path="/department/messages" element={<ProtectedRoute allowedRoles={['DEPARTMENT_ADMIN']}><Messages /></ProtectedRoute>} />
                 
                 {/* FACULTY Only */}
@@ -181,6 +183,7 @@ function App() {
                   <Route path="/faculty/timetable/reports" element={<ProtectedRoute allowedPermissions={['manage_reports']}><DeptTimetableReports /></ProtectedRoute>} />
                   <Route path="/faculty/timetable/analysis" element={<ProtectedRoute allowedPermissions={['manage_reports']}><DeptTimetableAnalysis /></ProtectedRoute>} />
                   <Route path="/faculty/timetable/daily" element={<ProtectedRoute allowedPermissions={['manage_daily_timetable']}><DeptDailyTimetable /></ProtectedRoute>} />
+                  <Route path="/faculty/settings" element={<ProtectedRoute allowedPermissions={['manage_settings']}><DeptSettings /></ProtectedRoute>} />
                 </Route>
 
               </Route>

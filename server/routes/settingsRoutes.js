@@ -2,9 +2,10 @@ import express from 'express';
 import { 
     getSettings, updateSettings, cleanupDuplicates, analyzeDuplicates, testSmtp, 
     getResetSessionPreview, resetSessionAssignments, triggerDailyNotifications,
-    getSmsAnalytics, getSmsLogs, retrySmsLog, triggerPreClassAlerts, regenerateNs2ApiKey
+    getSmsAnalytics, getSmsLogs, retrySmsLog, triggerPreClassAlerts, regenerateNs2ApiKey,
+    runClassMergeAnalysis, runMicroOptimizationAnalysis, runRoomReallocationAnalysis, getAiAnalysisTrends
 } from '../controllers/settingsController.js';
-import { protect, requireRole, departmentScope } from '../middlewares/authMiddleware.js';
+import { protect, requireRole, departmentScope, hasPermission } from '../middlewares/authMiddleware.js';
 
 const router = express.Router();
 
@@ -17,8 +18,12 @@ router.post('/regenerate-ns2-key', requireRole('SUPER_ADMIN'), regenerateNs2ApiK
 router.post('/test-smtp', requireRole('SUPER_ADMIN'), testSmtp);
 router.get('/reset-session-preview', requireRole('SUPER_ADMIN'), getResetSessionPreview);
 router.post('/reset-session-assignments', requireRole('SUPER_ADMIN'), resetSessionAssignments);
-router.get('/analyze-duplicates', requireRole('SUPER_ADMIN'), analyzeDuplicates);
-router.delete('/cleanup-duplicates', requireRole('SUPER_ADMIN'), cleanupDuplicates);
+router.get('/analyze-duplicates', hasPermission('manage_settings'), analyzeDuplicates);
+router.delete('/cleanup-duplicates', hasPermission('manage_settings'), cleanupDuplicates);
+router.get('/ai/class-merge-analysis', hasPermission('manage_settings'), runClassMergeAnalysis);
+router.get('/ai/micro-optimizations', hasPermission('manage_settings'), runMicroOptimizationAnalysis);
+router.get('/ai/room-reallocation', hasPermission('manage_settings'), runRoomReallocationAnalysis);
+router.get('/ai/trends', hasPermission('manage_settings'), getAiAnalysisTrends);
 router.post('/trigger-daily-notifications', requireRole('SUPER_ADMIN'), triggerDailyNotifications);
 
 // SMS Alert System & Analytics Routes

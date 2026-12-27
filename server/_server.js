@@ -61,6 +61,8 @@ import { errorHandler, notFound } from './middlewares/errorHandler.js';
 import { fileURLToPath } from 'url';
 import db from './config/db.js';
 import NotificationService from './services/NotificationService.js';
+import { ensureGloballyUniqueTeacherShortNames } from './utils/shortNameUtils.js';
+import { ensureParallelElectivesSchema } from './utils/electiveHelper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -989,6 +991,76 @@ const autoPatchDb = async () => {
         console.log('uploaded_files_history table verified / initialized.');
     } catch (e) {
         console.error('Error creating uploaded_files_history table:', e.message);
+    }
+
+    // Patch 8: Extend teacher_preferences.preference_type ENUM for separate Theory & Lab (2-slot & 1-slot) preferences
+    try {
+        const [tpCols] = await db.query("SHOW COLUMNS FROM teacher_preferences LIKE 'preference_type'");
+        if (tpCols.length > 0) {
+            const colType = String(tpCols[0].Type || '').toLowerCase();
+            if (!colType.includes('preferred_theory') || !colType.includes('preferred_lab') || !colType.includes('preferred_lab_1slot')) {
+                await db.query(
+                    "ALTER TABLE teacher_preferences MODIFY COLUMN preference_type ENUM('preferred', 'preferred_theory', 'preferred_lab', 'preferred_lab_1slot', 'avoid', 'unavailable') NOT NULL DEFAULT 'preferred'"
+                );
+                console.log('Migration: Extended teacher_preferences.preference_type ENUM with preferred_theory, preferred_lab & preferred_lab_1slot.');
+            }
+        }
+    } catch (e) {
+        console.error('Error patching teacher_preferences.preference_type enum:', e.message);
+    }
+
+    // Patch 9: Subject & Section scoping on teacher_preferences (for per-subject slot preferences)
+    try {
+        const [tpAllCols] = await db.query("SHOW COLUMNS FROM teacher_preferences");
+        const tpFields = new Set(tpAllCols.map(c => c.Field));
+        if (!tpFields.has('subject_id')) {
+            await db.query("ALTER TABLE teacher_preferences ADD COLUMN subject_id INT(10) UNSIGNED NULL DEFAULT NULL AFTER time_slot_id, ADD INDEX idx_pref_subject (subject_id)");
+            console.log('Migration: Added subject_id column to teacher_preferences.');
+        }
+        if (!tpFields.has('section_id')) {
+            await db.query("ALTER TABLE teacher_preferences ADD COLUMN section_id INT(10) UNSIGNED NULL DEFAULT NULL AFTER subject_id, ADD INDEX idx_pref_section (section_id)");
+            console.log('Migration: Added section_id column to teacher_preferences.');
+        }
+    } catch (e) {
+        console.error('Error patching teacher_preferences subject/section columns:', e.message);
+    }
+
+    // Patch 10: AI Optimization Analysis & Trend History table
+    try {
+        await db.query(`
+            CREATE TABLE IF NOT EXISTS ai_analysis_runs (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                analysis_type ENUM('class_merge', 'micro_optimization', 'room_reallocation') NOT NULL,
+                department_id INT(10) UNSIGNED NULL DEFAULT NULL,
+                session_id INT(10) UNSIGNED NULL DEFAULT NULL,
+                user_id INT(10) UNSIGNED NULL DEFAULT NULL,
+                score_metric DECIMAL(6,2) NOT NULL DEFAULT 0,
+                issue_count INT NOT NULL DEFAULT 0,
+                total_scanned INT NOT NULL DEFAULT 0,
+                summary_json JSON NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_aar_type_dept (analysis_type, department_id, created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+        `);
+    } catch (e) {
+        console.error('Error creating ai_analysis_runs table:', e.message);
+    }
+
+    // Patch 11: Ensure all teacher short names are globally unique & letter-only (preserving clean CSE codes)
+    try {
+        const res = await ensureGloballyUniqueTeacherShortNames(db);
+        if (res.updated > 0) {
+            console.log(`Migration: Normalized ${res.updated}/${res.total} teacher short names for global uniqueness.`);
+        }
+    } catch (e) {
+        console.error('Error normalizing teacher short names:', e.message);
+    }
+
+    // Patch 12: Parallel Electives split configuration + concurrent timetable slot support
+    try {
+        await ensureParallelElectivesSchema(db);
+    } catch (e) {
+        console.error('Error patching parallel electives schema:', e.message);
     }
 };
 autoPatchDb();

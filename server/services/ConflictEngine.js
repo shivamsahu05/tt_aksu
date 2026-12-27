@@ -1,3 +1,6 @@
+import { doesPrefTargetMatch } from '../utils/preferenceHelper.js';
+import { resolveElectiveForSection } from '../utils/electiveHelper.js';
+
 class ConflictEngine {
     constructor(context) {
         // Context contains all loaded data for the session being generated/edited
@@ -8,7 +11,9 @@ class ConflictEngine {
         this.rooms = context.rooms || new Map(); // Map of room_id -> Room object
         this.sections = context.sections || new Map(); // Map of section_id -> Section object
         this.subjects = context.subjects || new Map(); // Map of subject_id -> Subject object
+        this.classElectives = context.classElectives || new Map(); // `${class_id}_${subject_id}` -> elective split metadata
         this.allocations = context.allocations || new Map(); // Map of section_id_subject_id -> allocation details
+        this.allocationsByKey = context.allocationsByKey || new Map(); // Map of section_id_subject_id -> [allocation rows]
         this.timeSlots = context.timeSlots || []; // Array of time slots
         this.settings = context.settings || {}; // Global settings
         this.teacherPreferences = context.teacherPreferences || new Map(); // Map of teacher_id -> [preferences]
@@ -102,14 +107,19 @@ class ConflictEngine {
             }
         }
 
-        // 3. Section Conflict
-        const sectionClash = activeEntries.find(t => 
+        // 3. Section Conflict (allow parallel electives belonging to the SAME non-standalone elective_group)
+        const sectionClashes = activeEntries.filter(t => 
             t.section_id === section_id && 
             t.day_id === day_id && 
             t.time_slot_id === time_slot_id
         );
-        if (sectionClash) {
-            return { valid: false, reason: `This section already has a class scheduled at this time.` };
+        for (const sectionClash of sectionClashes) {
+            if (sectionClash.subject_id === subject_id) {
+                return { valid: false, reason: `This section already has this subject scheduled at this time.` };
+            }
+            if (!this.areParallelElectives(section_id, subject_id, sectionClash.subject_id)) {
+                return { valid: false, reason: `This section already has a class scheduled at this time.` };
+            }
         }
 
         // 4. Room Capacity & Type
@@ -117,8 +127,27 @@ class ConflictEngine {
         const section = this.sections.get(section_id);
         const subject = this.subjects.get(subject_id);
 
-        if (proposal.strictCapacity && room && section && room.capacity < section.student_strength) {
-            return { valid: false, reason: `Room ${room.room_number} capacity (${room.capacity}) is less than section strength (${section.student_strength}).` };
+        let effectiveStrength = section ? section.student_strength : 0;
+        if (section && subject && subject.is_elective) {
+            const ce = this.classElectives.get(`${section.class_id}_${subject_id}`);
+            if (ce) {
+                const grp = String(ce.elective_group || 'G1').trim().toUpperCase();
+                let groupSize = 1;
+                if (grp !== 'STANDALONE') {
+                    groupSize = 0;
+                    for (const entry of this.classElectives.values()) {
+                        if (entry.class_id === section.class_id && String(entry.elective_group || 'G1').trim().toUpperCase() === grp) {
+                            groupSize++;
+                        }
+                    }
+                }
+                const resolved = resolveElectiveForSection(ce, section, Math.max(1, groupSize));
+                if (resolved) effectiveStrength = resolved.student_count;
+            }
+        }
+
+        if (proposal.strictCapacity && room && section && room.capacity < effectiveStrength) {
+            return { valid: false, reason: `Room ${room.room_number} capacity (${room.capacity}) is less than batch strength (${effectiveStrength}).` };
         }
 
         if (room && subject) {
@@ -137,19 +166,32 @@ class ConflictEngine {
 
         const allocKey = `${section_id}_${subject_id}`;
         if (this.allocations.size > 0 && !isSpecialSubject) { // If allocation checking is strictly enforced (manual edits usually enforce this)
-            const alloc = this.allocations.get(allocKey);
-            if (!alloc) {
+            const inferredType = (lab_group_id || proposal.allocation_type === 'lab' || (room && room.room_type === 'lab' && subject?.subject_type !== 'theory'))
+                ? 'lab'
+                : 'theory';
+            const allocList = this.allocationsByKey.get(allocKey) || [];
+            const typedAlloc = this.allocations.get(`${allocKey}_${inferredType}`)
+                || allocList.find(a => (a.allocation_type || 'theory') === inferredType)
+                || allocList.find(a => a.teacher_id === teacher_id)
+                || this.allocations.get(allocKey);
+
+            if (!typedAlloc) {
                 return { valid: false, reason: `Subject is not allocated to this section.` };
             }
-            if (alloc.teacher_id !== teacher_id) {
+            if (typedAlloc.teacher_id !== teacher_id) {
                 return { valid: false, reason: `Teacher mismatch. Allocated teacher differs from requested teacher.` };
             }
         }
 
-        // 6. Teacher Availability (Constraints / Preferences)
+        // 6. Teacher Availability (Constraints / Preferences — general or matching subject/section)
         if (teacher_id && !proposal.ignoreTeacherConflict && this.teacherPreferences) {
             const prefs = this.teacherPreferences.get(teacher_id) || [];
-            const isUnavailable = prefs.some(p => p.day_id === day_id && p.time_slot_id === time_slot_id && p.preference_type === 'unavailable');
+            const isUnavailable = prefs.some(
+                p => p.day_id === day_id &&
+                     p.time_slot_id === time_slot_id &&
+                     p.preference_type === 'unavailable' &&
+                     doesPrefTargetMatch(p, subject_id, section_id) !== 'other'
+            );
             if (isUnavailable) {
                 const t = this.teachers.get(teacher_id);
                 return { valid: false, reason: `Teacher ${t ? t.short_name : teacher_id} has marked this slot as Unavailable in constraints.` };
@@ -236,6 +278,27 @@ class ConflictEngine {
         // 9. Lab requirements (needs consecutive slots)
 
         return { valid: true, reason: null };
+    }
+
+    /**
+     * Checks whether two distinct subjects are configured as parallel electives
+     * in the same non-STANDALONE elective_group for the section's class.
+     */
+    areParallelElectives(sectionId, subjectIdA, subjectIdB) {
+        if (!sectionId || !subjectIdA || !subjectIdB || Number(subjectIdA) === Number(subjectIdB)) return false;
+        const sec = this.sections.get(sectionId);
+        const subjA = this.subjects.get(subjectIdA);
+        const subjB = this.subjects.get(subjectIdB);
+        if (!sec || !subjA || !subjB) return false;
+        if (!subjA.is_elective || !subjB.is_elective) return false;
+
+        const metaA = this.classElectives.get(`${sec.class_id}_${subjectIdA}`);
+        const metaB = this.classElectives.get(`${sec.class_id}_${subjectIdB}`);
+        if (!metaA || !metaB) return false;
+
+        const grpA = String(metaA.elective_group || 'G1').trim().toUpperCase();
+        const grpB = String(metaB.elective_group || 'G1').trim().toUpperCase();
+        return grpA !== 'STANDALONE' && grpA === grpB;
     }
 
     /**

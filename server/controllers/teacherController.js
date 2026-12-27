@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import * as xlsx from 'xlsx';
 import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+import { generateUniqueShortName, getUsedShortNamesSet } from '../utils/shortNameUtils.js';
 xlsx.set_fs(fs);
 
 // @route   GET /api/teachers
@@ -19,9 +20,27 @@ export const getTeachers = async (req, res, next) => {
         const offset = (page - 1) * limit;
 
         let query = `
-            SELECT t.*, d.name as department_name, d.short_code as department_code 
+            SELECT t.*, d.name as department_name, d.short_code as department_code,
+                   COALESCE(NULLIF(TRIM(t.email), ''), u_tid.user_email, u_mob.user_email, '') AS resolved_email,
+                   COALESCE(NULLIF(TRIM(t.mobile), ''), u_tid.user_mobile, '') AS resolved_mobile
             FROM teachers t
             LEFT JOIN departments d ON t.department_id = d.id
+            LEFT JOIN (
+                SELECT teacher_id,
+                       MAX(NULLIF(TRIM(email), '')) AS user_email,
+                       MAX(NULLIF(TRIM(mobile), '')) AS user_mobile
+                FROM users
+                WHERE teacher_id IS NOT NULL
+                GROUP BY teacher_id
+            ) u_tid ON u_tid.teacher_id = t.id
+            LEFT JOIN (
+                SELECT REPLACE(TRIM(mobile), ' ', '') AS clean_mobile,
+                       MAX(NULLIF(TRIM(email), '')) AS user_email
+                FROM users
+                WHERE mobile IS NOT NULL AND TRIM(mobile) != '' AND role = 'FACULTY'
+                GROUP BY REPLACE(TRIM(mobile), ' ', '')
+                HAVING COUNT(DISTINCT NULLIF(TRIM(email), '')) = 1
+            ) u_mob ON u_tid.user_email IS NULL AND NULLIF(TRIM(t.mobile), '') IS NOT NULL AND u_mob.clean_mobile = REPLACE(TRIM(t.mobile), ' ', '')
         `;
         let countQuery = 'SELECT COUNT(*) as total FROM teachers t';
         const params = [];
@@ -63,9 +82,15 @@ export const getTeachers = async (req, res, next) => {
         params.push(limit.toString(), offset.toString()); 
         const [rows] = await db.query(query, params.map(p => isNaN(p) ? p : Number(p)));
 
+        const enrichedRows = rows.map(({ resolved_email, resolved_mobile, ...rest }) => ({
+            ...rest,
+            email: resolved_email || rest.email || '',
+            mobile: resolved_mobile || rest.mobile || ''
+        }));
+
         res.json({
             success: true,
-            data: rows,
+            data: enrichedRows,
             pagination: {
                 page,
                 limit,
@@ -168,10 +193,35 @@ export const createTeacher = async (req, res, next) => {
             return res.status(409).json({ success: false, message: 'Employee code already exists' });
         }
 
-        const [existingShort] = await db.query('SELECT id FROM teachers WHERE department_id = ? AND short_name = ?', [final_department_id, short_name]);
-        if (existingShort.length > 0) {
-            if (req.file) fs.unlinkSync(req.file.path);
-            return res.status(409).json({ success: false, message: 'Short name already exists in this department' });
+        const usedShortNames = await getUsedShortNamesSet(db);
+        const rawShort = String(short_name || '').trim().toUpperCase().replace(/\s+/g, '');
+        let finalShortName = rawShort;
+        if (!finalShortName) {
+            finalShortName = generateUniqueShortName(full_name, usedShortNames, null);
+        } else {
+            if (/\d/.test(finalShortName)) {
+                if (req.file) fs.unlinkSync(req.file.path);
+                const suggested = generateUniqueShortName(full_name, new Set(usedShortNames), null);
+                return res.status(400).json({
+                    success: false,
+                    message: `Short name '${finalShortName}' must contain letters only (no numbers). Suggested: ${suggested}`
+                });
+            }
+            if (usedShortNames.has(finalShortName)) {
+                if (req.file) fs.unlinkSync(req.file.path);
+                const [existingShort] = await db.query(
+                    'SELECT t.full_name, d.short_code FROM teachers t LEFT JOIN departments d ON t.department_id = d.id WHERE UPPER(TRIM(t.short_name)) = ? LIMIT 1',
+                    [finalShortName]
+                );
+                const owner = existingShort[0]
+                    ? `${existingShort[0].full_name}${existingShort[0].short_code ? ` (${existingShort[0].short_code})` : ''}`
+                    : 'another teacher';
+                const suggested = generateUniqueShortName(full_name, new Set(usedShortNames), null);
+                return res.status(409).json({
+                    success: false,
+                    message: `Short name '${finalShortName}' is already assigned to ${owner}. Try '${suggested}'.`
+                });
+            }
         }
 
         // Insert
@@ -186,7 +236,7 @@ export const createTeacher = async (req, res, next) => {
             [
                 final_department_id,
                 full_name,
-                short_name,
+                finalShortName,
                 designation || null,
                 expertise || null,
                 email || null,
@@ -243,10 +293,35 @@ export const updateTeacher = async (req, res, next) => {
             return res.status(409).json({ success: false, message: 'Employee code already exists' });
         }
 
-        const [existingShort] = await db.query('SELECT id FROM teachers WHERE department_id = ? AND short_name = ? AND id != ?', [final_department_id, short_name, id]);
-        if (existingShort.length > 0) {
-            if (req.file) fs.unlinkSync(req.file.path);
-            return res.status(409).json({ success: false, message: 'Short name already exists in this department' });
+        const usedShortNames = await getUsedShortNamesSet(db, id);
+        const rawShort = String(short_name || '').trim().toUpperCase().replace(/\s+/g, '');
+        let finalShortName = rawShort;
+        if (!finalShortName) {
+            finalShortName = generateUniqueShortName(full_name, usedShortNames, null);
+        } else {
+            if (/\d/.test(finalShortName)) {
+                if (req.file) fs.unlinkSync(req.file.path);
+                const suggested = generateUniqueShortName(full_name, new Set(usedShortNames), null);
+                return res.status(400).json({
+                    success: false,
+                    message: `Short name '${finalShortName}' must contain letters only (no numbers). Suggested: ${suggested}`
+                });
+            }
+            if (usedShortNames.has(finalShortName)) {
+                if (req.file) fs.unlinkSync(req.file.path);
+                const [existingShort] = await db.query(
+                    'SELECT t.full_name, d.short_code FROM teachers t LEFT JOIN departments d ON t.department_id = d.id WHERE UPPER(TRIM(t.short_name)) = ? AND t.id != ? LIMIT 1',
+                    [finalShortName, id]
+                );
+                const owner = existingShort[0]
+                    ? `${existingShort[0].full_name}${existingShort[0].short_code ? ` (${existingShort[0].short_code})` : ''}`
+                    : 'another teacher';
+                const suggested = generateUniqueShortName(full_name, new Set(usedShortNames), null);
+                return res.status(409).json({
+                    success: false,
+                    message: `Short name '${finalShortName}' is already assigned to ${owner}. Try '${suggested}'.`
+                });
+            }
         }
 
         const secondaryDeptsJson = secondary_departments ? (typeof secondary_departments === 'string' ? secondary_departments : JSON.stringify(secondary_departments)) : null;
@@ -259,7 +334,7 @@ export const updateTeacher = async (req, res, next) => {
             [
                 final_department_id,
                 full_name,
-                short_name,
+                finalShortName,
                 designation || null,
                 expertise || null,
                 email || null,
@@ -402,8 +477,8 @@ export const bulkUploadTeachers = async (req, res, next) => {
         }
         
         let successCount = 0;
-        // Track short names used in this batch to avoid intra-batch duplicates
-        const usedShortNames = new Set(); 
+        // Track short names globally across all departments + this upload batch
+        const usedShortNames = await getUsedShortNamesSet(db);
 
         const getCol = (row, ...keys) => {
             for (const k of keys) {
@@ -503,38 +578,8 @@ export const bulkUploadTeachers = async (req, res, next) => {
                     }
                 }
 
-                // Resolve short name — auto-suffix if collision
-                let finalShortName = shortNameRaw;
-                if (!finalShortName) {
-                    // Auto-generate from initials
-                    finalShortName = name.split(' ').map(n => n.charAt(0).toUpperCase()).join('').substring(0, 20);
-                }
-
-                // Ensure uniqueness in DB + in this batch
-                let candidate = finalShortName.substring(0, 18);
-                let counter = 1;
-                while (true) {
-                    const key = `${department_id}_${candidate}`;
-                    if (usedShortNames.has(key)) {
-                        candidate = `${finalShortName.substring(0, 17)}${counter}`;
-                        counter++;
-                        continue;
-                    }
-                    const [existingShort] = await db.query('SELECT id FROM teachers WHERE department_id = ? AND short_name = ?', [department_id, candidate]);
-                    if (existingShort.length === 0) {
-                        finalShortName = candidate;
-                        usedShortNames.add(key);
-                        break;
-                    }
-                    candidate = `${finalShortName.substring(0, 17)}${counter}`;
-                    counter++;
-                    if (counter > 99) {
-                        errors.push(`Row ${rowIndex}: Could not generate a unique short name for '${name}'`);
-                        finalShortName = null;
-                        break;
-                    }
-                }
-                if (!finalShortName) continue;
+                // Resolve globally unique alphabetic short name from teacher name (no numbers)
+                const finalShortName = generateUniqueShortName(name, usedShortNames, shortNameRaw);
 
                 await db.query(
                     `INSERT INTO teachers (

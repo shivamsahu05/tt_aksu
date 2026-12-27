@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import db from '../config/db.js';
 import { resolveTeacherIdForUser } from '../middlewares/authMiddleware.js';
+import { parseSectionConfigs, resolveElectiveForSection } from '../utils/electiveHelper.js';
 
 const safeEqualStr = (a, b) => {
     const bufA = Buffer.from(String(a || ''), 'utf8');
@@ -231,10 +232,12 @@ export const getNs2Timetable = async (req, res, next) => {
             ? effectiveBatchCodeRaw.split(',').map(c => c.trim()).filter(Boolean)
             : [];
 
-        // If queried by Batch Code (e.g. GET /api/ns2/timetable/BB2600556), resolve matching batch records first
+        // If queried by Batch Code (e.g. GET /api/ns2/timetable/BB2600556), resolve matching batch records (including elective batch codes!)
         let matchedBatchRecords = [];
+        let matchedElectiveSubjectIds = new Set();
+        let matchedOnlyViaElective = false;
         if (batchCodes.length > 0) {
-            const bParams = [...batchCodes];
+            const bParams = [...batchCodes, ...batchCodes];
             let bQuery = `
                 SELECT sec.id as section_id, sec.class_id, sec.section_name, sec.student_strength, sec.mode,
                        sec.batch_code, sec.batch_name, sec.batch_session,
@@ -252,7 +255,14 @@ export const getNs2Timetable = async (req, res, next) => {
                 JOIN classes c ON sec.class_id = c.id
                 JOIN departments d ON c.department_id = d.id
                 JOIN academic_sessions s ON c.session_id = s.id
-                WHERE LOWER(TRIM(sec.batch_code)) IN (${batchCodes.map(() => 'LOWER(?)').join(',')})
+                WHERE (
+                    LOWER(TRIM(sec.batch_code)) IN (${batchCodes.map(() => 'LOWER(?)').join(',')})
+                    OR EXISTS (
+                        SELECT 1 FROM class_electives ce
+                        WHERE ce.class_id = c.id
+                          AND LOWER(TRIM(ce.batch_code)) IN (${batchCodes.map(() => 'LOWER(?)').join(',')})
+                    )
+                )
             `;
             if (session_id) {
                 bQuery += ' AND c.session_id = ?';
@@ -275,6 +285,30 @@ export const getNs2Timetable = async (req, res, next) => {
                 });
             }
             matchedBatchRecords = foundBatches;
+            // Detect if any batchCode directly matched class_electives.batch_code rather than sec.batch_code
+            const lowerWanted = new Set(batchCodes.map(c => c.toLowerCase()));
+            const matchedSectionDirectly = foundBatches.some(b => b.batch_code && lowerWanted.has(String(b.batch_code).trim().toLowerCase()));
+            if (!matchedSectionDirectly) {
+                const classIds = [...new Set(foundBatches.map(b => b.class_id))];
+                const [ceMatches] = await db.query(
+                    `SELECT subject_id, batch_code, section_configs FROM class_electives WHERE class_id IN (?)`,
+                    [classIds]
+                );
+                ceMatches.forEach((ce) => {
+                    if (ce.batch_code && lowerWanted.has(String(ce.batch_code).trim().toLowerCase())) {
+                        matchedElectiveSubjectIds.add(ce.subject_id);
+                    }
+                    const sc = parseSectionConfigs(ce.section_configs);
+                    Object.values(sc).forEach((v) => {
+                        if (v?.batch_code && lowerWanted.has(String(v.batch_code).trim().toLowerCase())) {
+                            matchedElectiveSubjectIds.add(ce.subject_id);
+                        }
+                    });
+                });
+                if (matchedElectiveSubjectIds.size > 0) {
+                    matchedOnlyViaElective = true;
+                }
+            }
             if (!session_id) {
                 session_id = foundBatches[0].session_id;
             }
@@ -312,7 +346,8 @@ export const getNs2Timetable = async (req, res, next) => {
                    DATE_FORMAT(sec.add_date, '%Y-%m-%d') as add_date,
                    sec.course_name, sec.branch_name,
                    sub.subject_code as official_subject_code, sub.short_code as subject_short_code, sub.full_name as subject_name,
-                   sub.subject_type, sub.l_credit, sub.t_credit, sub.p_credit,
+                   sub.subject_type, sub.l_credit, sub.t_credit, sub.p_credit, sub.is_elective,
+                   ce.elective_group, ce.student_percent as elective_student_percent, ce.student_count as elective_student_count, ce.batch_code as elective_batch_code, ce.section_configs as elective_section_configs,
                    teach.employee_code, teach.full_name as teacher_name, teach.short_name as teacher_short_name,
                    day_join.name as day_name, day_join.day_order,
                    ts.start_time, ts.end_time, ts.slot_order,
@@ -336,6 +371,7 @@ export const getNs2Timetable = async (req, res, next) => {
             JOIN classes c ON sec.class_id = c.id
             JOIN departments d ON c.department_id = d.id
             JOIN subjects sub ON t.subject_id = sub.id
+            LEFT JOIN class_electives ce ON ce.class_id = c.id AND ce.subject_id = t.subject_id
             LEFT JOIN teachers teach ON t.teacher_id = teach.id
             JOIN days day_join ON t.day_id = day_join.id
             JOIN time_slots ts ON t.time_slot_id = ts.id
@@ -356,6 +392,11 @@ export const getNs2Timetable = async (req, res, next) => {
             const matchedSecIds = matchedBatchRecords.map(b => b.section_id);
             query += ` AND t.section_id IN (${matchedSecIds.map(() => '?').join(',')})`;
             params.push(...matchedSecIds);
+            if (matchedOnlyViaElective && matchedElectiveSubjectIds.size > 0) {
+                const subIds = [...matchedElectiveSubjectIds];
+                query += ` AND t.subject_id IN (${subIds.map(() => '?').join(',')})`;
+                params.push(...subIds);
+            }
         }
 
         if (day) {
@@ -390,9 +431,38 @@ export const getNs2Timetable = async (req, res, next) => {
             return `${sem}${r.program_name || ''}${secSuffix}`.trim();
         };
 
-        const getEffectiveStrength = (r) => (
-            Number(r.student_strength || 0) > 0 ? Number(r.student_strength) : Number(r.batch_capacity || 0)
-        );
+        const getEffectiveElectiveInfo = (r) => {
+            if (Number(r.is_elective) !== 1 || !r.elective_group) return null;
+            const sameGrpCount = rows.filter(
+                x => x.class_id === r.class_id && x.elective_group === r.elective_group
+            ).reduce((acc, x) => acc.add(x.subject_id), new Set()).size;
+            return resolveElectiveForSection(
+                {
+                    elective_group: r.elective_group,
+                    student_percent: r.elective_student_percent,
+                    student_count: r.elective_student_count,
+                    batch_code: r.elective_batch_code,
+                    section_configs: r.elective_section_configs
+                },
+                {
+                    id: r.section_id,
+                    student_strength: Number(r.student_strength || 0) > 0 ? Number(r.student_strength) : Number(r.batch_capacity || 0),
+                    batch_code: r.batch_code
+                },
+                Math.max(1, sameGrpCount)
+            );
+        };
+
+        const getEffectiveStrength = (r) => {
+            const elecInfo = getEffectiveElectiveInfo(r);
+            if (elecInfo && elecInfo.has_explicit_split) return elecInfo.student_count;
+            return Number(r.student_strength || 0) > 0 ? Number(r.student_strength) : Number(r.batch_capacity || 0);
+        };
+
+        const getEffectiveBatchCode = (r) => {
+            const elecInfo = getEffectiveElectiveInfo(r);
+            return elecInfo?.batch_code || r.batch_code || '';
+        };
 
         // Step 1: Merge consecutive 2-slot lab entries sharing lab_group_id + section_id + day_id
         const labGroupsMerged = new Map();
@@ -417,23 +487,25 @@ export const getNs2Timetable = async (req, res, next) => {
         const finalRows = [];
         if (batchCodes.length === 1) {
             for (const r of combinedAfterLabs) {
+                const bCode = getEffectiveBatchCode(r);
                 finalRows.push({
                     ...r,
                     _batches: [getBatchLabel(r)],
-                    _batchCodes: r.batch_code ? [r.batch_code] : [],
+                    _batchCodes: bCode ? [bCode] : [],
                     _totalStrength: getEffectiveStrength(r)
                 });
             }
         } else {
             const mergeTracker = new Map();
             for (const r of combinedAfterLabs) {
+                const bCode = getEffectiveBatchCode(r);
                 if (r.merge_group_id) {
                     const mKey = `${r.merge_group_id}_${r.day_id}_${r._startTime}_${r._endTime}_${r.subject_id}_${r.teacher_id || 'none'}_${r.room_id || 'none'}`;
                     if (!mergeTracker.has(mKey)) {
                         const item = {
                             ...r,
                             _batches: [getBatchLabel(r)],
-                            _batchCodes: r.batch_code ? [r.batch_code] : [],
+                            _batchCodes: bCode ? [bCode] : [],
                             _sectionIds: new Set([r.section_id]),
                             _totalStrength: getEffectiveStrength(r)
                         };
@@ -444,7 +516,7 @@ export const getNs2Timetable = async (req, res, next) => {
                         if (!item._sectionIds.has(r.section_id)) {
                             item._sectionIds.add(r.section_id);
                             item._batches.push(getBatchLabel(r));
-                            if (r.batch_code) item._batchCodes.push(r.batch_code);
+                            if (bCode) item._batchCodes.push(bCode);
                             item._totalStrength += getEffectiveStrength(r);
                         }
                     }
@@ -452,7 +524,7 @@ export const getNs2Timetable = async (req, res, next) => {
                     finalRows.push({
                         ...r,
                         _batches: [getBatchLabel(r)],
-                        _batchCodes: r.batch_code ? [r.batch_code] : [],
+                        _batchCodes: bCode ? [bCode] : [],
                         _totalStrength: getEffectiveStrength(r)
                     });
                 }

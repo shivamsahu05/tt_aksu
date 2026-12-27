@@ -3,6 +3,7 @@ import { validationResult } from 'express-validator';
 import fs from 'fs';
 import * as xlsx from 'xlsx';
 import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+import { formatAutoBatchName } from '../utils/electiveHelper.js';
 xlsx.set_fs(fs);
 
 const parseFlexDateVal = (val) => {
@@ -79,15 +80,7 @@ export const getClasses = async (req, res, next) => {
                    (SELECT GROUP_CONCAT(CONCAT_WS('|~|',
                        section_name,
                        COALESCE(batch_code, ''),
-                       COALESCE(batch_name, ''),
-                       COALESCE(batch_session, ''),
-                       COALESCE(DATE_FORMAT(batch_start_date, '%Y-%m-%d'), ''),
-                       COALESCE(DATE_FORMAT(batch_end_date, '%Y-%m-%d'), ''),
-                       COALESCE(CAST(batch_capacity AS CHAR), ''),
-                       COALESCE(group_code, ''),
-                       COALESCE(DATE_FORMAT(add_date, '%Y-%m-%d'), ''),
-                       COALESCE(course_name, ''),
-                       COALESCE(branch_name, '')
+                       COALESCE(batch_name, '')
                    ) ORDER BY id ASC SEPARATOR '|||') FROM sections WHERE class_id = c.id) as batch_details
             FROM classes c
             JOIN departments d ON c.department_id = d.id
@@ -270,7 +263,19 @@ export const getClassById = async (req, res, next) => {
         `, [id]);
 
         const [electives] = await db.query(`
-            SELECT subject_id FROM class_electives WHERE class_id = ?
+            SELECT ce.subject_id,
+                   COALESCE(ce.elective_group, 'STANDALONE') as elective_group,
+                   ce.student_percent,
+                   ce.student_count,
+                   ce.batch_code,
+                   ce.section_configs,
+                   s.full_name,
+                   s.short_code,
+                   s.subject_type
+            FROM class_electives ce
+            LEFT JOIN subjects s ON ce.subject_id = s.id
+            WHERE ce.class_id = ?
+            ORDER BY ce.elective_group ASC, ce.id ASC
         `, [id]);
 
         res.json({
@@ -278,7 +283,18 @@ export const getClassById = async (req, res, next) => {
             data: {
                 ...classRows[0],
                 sections,
-                elective_subject_ids: electives.map(e => e.subject_id)
+                elective_subject_ids: electives.map(e => e.subject_id),
+                elective_configs: electives.map(e => ({
+                    subject_id: e.subject_id,
+                    elective_group: e.elective_group || 'STANDALONE',
+                    student_percent: e.student_percent !== null && e.student_percent !== undefined ? Number(e.student_percent) : '',
+                    student_count: e.student_count !== null && e.student_count !== undefined ? Number(e.student_count) : '',
+                    batch_code: e.batch_code || '',
+                    section_configs: e.section_configs || null,
+                    full_name: e.full_name || '',
+                    short_code: e.short_code || '',
+                    subject_type: e.subject_type || 'theory'
+                }))
             }
         });
     } catch (error) {
@@ -296,7 +312,7 @@ export const createClass = async (req, res, next) => {
         }
         connection = await db.getConnection();
 
-        let { department_id, session_id, program_name, semester, term_type = 'semester', sections, elective_subject_ids = [], is_active = 1, building_id } = req.body;
+        let { department_id, session_id, program_name, semester, term_type = 'semester', sections, elective_subject_ids = [], elective_configs = [], is_active = 1, building_id } = req.body;
         if (req.departmentId) {
             department_id = req.departmentId;
         }
@@ -332,16 +348,27 @@ export const createClass = async (req, res, next) => {
 
         // Insert Sections
         const canManageBatch = req.user?.role === 'SUPER_ADMIN' && !req.departmentId;
+        const todayYMD = new Date().toISOString().slice(0, 10);
         if (sections && sections.length > 0) {
-            for (let sec of sections) {
+            for (let idx = 0; idx < sections.length; idx++) {
+                const sec = sections[idx];
+                const autoBatchName = formatAutoBatchName({
+                    semester: finalSemester,
+                    program_name,
+                    section_name: sec.section_name,
+                    sectionIndex: idx,
+                    totalSections: sections.length
+                });
                 const batchCode = canManageBatch ? (sec.batch_code ? String(sec.batch_code).trim() : null) : null;
-                const batchName = canManageBatch ? (sec.batch_name ? String(sec.batch_name).trim() : null) : null;
+                const batchName = (canManageBatch && sec.batch_name && String(sec.batch_name).trim())
+                    ? String(sec.batch_name).trim()
+                    : (autoBatchName || null);
                 const batchSession = canManageBatch ? (sec.batch_session ? String(sec.batch_session).trim() : null) : null;
                 const batchStartDate = canManageBatch ? parseFlexDateVal(sec.batch_start_date) : null;
                 const batchEndDate = canManageBatch ? parseFlexDateVal(sec.batch_end_date) : null;
                 const batchCapacity = canManageBatch ? parseOptionalInt(sec.batch_capacity) : null;
                 const groupCode = canManageBatch ? (sec.group_code ? String(sec.group_code).trim() : null) : null;
-                const addDate = canManageBatch ? parseFlexDateVal(sec.add_date) : null;
+                const addDate = todayYMD;
                 const courseName = canManageBatch ? (sec.course_name ? String(sec.course_name).trim() : null) : null;
                 const branchName = canManageBatch ? (sec.branch_name ? String(sec.branch_name).trim() : null) : null;
                 await connection.query(
@@ -358,19 +385,48 @@ export const createClass = async (req, res, next) => {
                 );
             }
         } else {
-            // Create default section 'A'
+            // Create default section 'A' with auto Batch Name & today's Add Date
+            const autoBatchName = formatAutoBatchName({
+                semester: finalSemester,
+                program_name,
+                section_name: 'A',
+                sectionIndex: 0,
+                totalSections: 1
+            });
             await connection.query(
-                'INSERT INTO sections (class_id, section_name, student_strength, home_room_id, mode) VALUES (?, ?, ?, ?, ?)',
-                [classId, 'A', 0, null, 'Offline']
+                'INSERT INTO sections (class_id, section_name, student_strength, home_room_id, mode, batch_name, add_date) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [classId, 'A', 0, null, 'Offline', autoBatchName || null, todayYMD]
             );
         }
 
-        // Insert Electives
-        if (elective_subject_ids && elective_subject_ids.length > 0) {
-            for (let subId of elective_subject_ids) {
+        // Insert Electives (prefer detailed elective_configs if supplied, fallback to elective_subject_ids)
+        const normalizedElectives = [];
+        const seenElectiveIds = new Set();
+        if (Array.isArray(elective_configs) && elective_configs.length > 0) {
+            for (const cfg of elective_configs) {
+                const subId = parseInt(cfg?.subject_id, 10);
+                if (!subId || seenElectiveIds.has(subId)) continue;
+                seenElectiveIds.add(subId);
+                const pct = (cfg.student_percent !== undefined && cfg.student_percent !== null && cfg.student_percent !== '') ? Number(cfg.student_percent) : null;
+                const cnt = parseOptionalInt(cfg.student_count);
+                const grp = String(cfg.elective_group || 'STANDALONE').trim().toUpperCase().slice(0, 32) || 'STANDALONE';
+                const bCode = cfg.batch_code ? String(cfg.batch_code).trim().slice(0, 100) : null;
+                const secCfg = cfg.section_configs ? (typeof cfg.section_configs === 'string' ? cfg.section_configs : JSON.stringify(cfg.section_configs)) : null;
+                normalizedElectives.push([classId, subId, grp, Number.isFinite(pct) ? pct : null, cnt, bCode, secCfg]);
+            }
+        } else if (Array.isArray(elective_subject_ids) && elective_subject_ids.length > 0) {
+            for (const rawId of elective_subject_ids) {
+                const subId = parseInt(rawId, 10);
+                if (!subId || seenElectiveIds.has(subId)) continue;
+                seenElectiveIds.add(subId);
+                normalizedElectives.push([classId, subId, 'STANDALONE', null, null, null, null]);
+            }
+        }
+        if (normalizedElectives.length > 0) {
+            for (const rowVals of normalizedElectives) {
                 await connection.query(
-                    'INSERT INTO class_electives (class_id, subject_id) VALUES (?, ?)',
-                    [classId, subId]
+                    'INSERT INTO class_electives (class_id, subject_id, elective_group, student_percent, student_count, batch_code, section_configs) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    rowVals
                 );
             }
         }
@@ -396,7 +452,7 @@ export const updateClass = async (req, res, next) => {
         connection = await db.getConnection();
 
         const { id } = req.params;
-        let { department_id, session_id, program_name, semester, term_type = 'semester', sections = [], elective_subject_ids = [], is_active = 1, building_id } = req.body;
+        let { department_id, session_id, program_name, semester, term_type = 'semester', sections = [], elective_subject_ids = [], elective_configs = [], is_active = 1, building_id } = req.body;
         if (req.departmentId) {
             department_id = req.departmentId;
         }
@@ -444,7 +500,7 @@ export const updateClass = async (req, res, next) => {
         // Simple approach: delete existing sections (if not referenced) and re-insert. 
         // But if they have timetable/subject mappings, deleting will fail due to FK constraints.
         // Instead, we sync them. 
-        const [existingSections] = await connection.query('SELECT id, section_name FROM sections WHERE class_id = ?', [id]);
+        const [existingSections] = await connection.query('SELECT id, section_name, batch_name, DATE_FORMAT(add_date, "%Y-%m-%d") as add_date FROM sections WHERE class_id = ?', [id]);
         
         const newSectionNames = sections.map(s => s.section_name);
         
@@ -461,16 +517,27 @@ export const updateClass = async (req, res, next) => {
         }
 
         const canManageBatch = req.user?.role === 'SUPER_ADMIN' && !req.departmentId;
-        for (let sec of sections) {
+        const todayYMD = new Date().toISOString().slice(0, 10);
+        for (let idx = 0; idx < sections.length; idx++) {
+            const sec = sections[idx];
             const existingSec = existingSections.find(e => e.section_name === sec.section_name);
+            const autoBatchName = formatAutoBatchName({
+                semester: finalSemester,
+                program_name,
+                section_name: sec.section_name,
+                sectionIndex: idx,
+                totalSections: sections.length
+            });
             const batchCode = sec.batch_code ? String(sec.batch_code).trim() : null;
-            const batchName = sec.batch_name ? String(sec.batch_name).trim() : null;
+            const batchName = (sec.batch_name && String(sec.batch_name).trim())
+                ? String(sec.batch_name).trim()
+                : ((existingSec?.batch_name && String(existingSec.batch_name).trim()) || autoBatchName || null);
             const batchSession = sec.batch_session ? String(sec.batch_session).trim() : null;
             const batchStartDate = parseFlexDateVal(sec.batch_start_date);
             const batchEndDate = parseFlexDateVal(sec.batch_end_date);
             const batchCapacity = parseOptionalInt(sec.batch_capacity);
             const groupCode = sec.group_code ? String(sec.group_code).trim() : null;
-            const addDate = parseFlexDateVal(sec.add_date);
+            const addDate = existingSec?.add_date || todayYMD;
             const courseName = sec.course_name ? String(sec.course_name).trim() : null;
             const branchName = sec.branch_name ? String(sec.branch_name).trim() : null;
             if (existingSec) {
@@ -491,8 +558,8 @@ export const updateClass = async (req, res, next) => {
                     );
                 } else {
                     await connection.query(
-                        'UPDATE sections SET student_strength = ?, home_room_id = ?, mode = ? WHERE id = ?',
-                        [sec.student_strength || 0, sec.home_room_id || null, sec.mode || 'Offline', existingSec.id]
+                        'UPDATE sections SET student_strength = ?, home_room_id = ?, mode = ?, batch_name = ?, add_date = ? WHERE id = ?',
+                        [sec.student_strength || 0, sec.home_room_id || null, sec.mode || 'Offline', batchName, addDate, existingSec.id]
                     );
                 }
             } else {
@@ -505,13 +572,13 @@ export const updateClass = async (req, res, next) => {
                     [
                         id, sec.section_name, sec.student_strength || 0, sec.home_room_id || null, sec.mode || 'Offline',
                         canManageBatch ? batchCode : null,
-                        canManageBatch ? batchName : null,
+                        batchName,
                         canManageBatch ? batchSession : null,
                         canManageBatch ? batchStartDate : null,
                         canManageBatch ? batchEndDate : null,
                         canManageBatch ? batchCapacity : null,
                         canManageBatch ? groupCode : null,
-                        canManageBatch ? addDate : null,
+                        addDate,
                         canManageBatch ? courseName : null,
                         canManageBatch ? branchName : null
                     ]
@@ -521,11 +588,33 @@ export const updateClass = async (req, res, next) => {
 
         // Update Electives
         await connection.query('DELETE FROM class_electives WHERE class_id = ?', [id]);
-        if (elective_subject_ids && elective_subject_ids.length > 0) {
-            for (let subId of elective_subject_ids) {
+        const normalizedElectives = [];
+        const seenElectiveIds = new Set();
+        if (Array.isArray(elective_configs) && elective_configs.length > 0) {
+            for (const cfg of elective_configs) {
+                const subId = parseInt(cfg?.subject_id, 10);
+                if (!subId || seenElectiveIds.has(subId)) continue;
+                seenElectiveIds.add(subId);
+                const pct = (cfg.student_percent !== undefined && cfg.student_percent !== null && cfg.student_percent !== '') ? Number(cfg.student_percent) : null;
+                const cnt = parseOptionalInt(cfg.student_count);
+                const grp = String(cfg.elective_group || 'STANDALONE').trim().toUpperCase().slice(0, 32) || 'STANDALONE';
+                const bCode = cfg.batch_code ? String(cfg.batch_code).trim().slice(0, 100) : null;
+                const secCfg = cfg.section_configs ? (typeof cfg.section_configs === 'string' ? cfg.section_configs : JSON.stringify(cfg.section_configs)) : null;
+                normalizedElectives.push([id, subId, grp, Number.isFinite(pct) ? pct : null, cnt, bCode, secCfg]);
+            }
+        } else if (Array.isArray(elective_subject_ids) && elective_subject_ids.length > 0) {
+            for (const rawId of elective_subject_ids) {
+                const subId = parseInt(rawId, 10);
+                if (!subId || seenElectiveIds.has(subId)) continue;
+                seenElectiveIds.add(subId);
+                normalizedElectives.push([id, subId, 'STANDALONE', null, null, null, null]);
+            }
+        }
+        if (normalizedElectives.length > 0) {
+            for (const rowVals of normalizedElectives) {
                 await connection.query(
-                    'INSERT INTO class_electives (class_id, subject_id) VALUES (?, ?)',
-                    [id, subId]
+                    'INSERT INTO class_electives (class_id, subject_id, elective_group, student_percent, student_count, batch_code, section_configs) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    rowVals
                 );
             }
         }
@@ -700,6 +789,11 @@ export const bulkUploadClasses = async (req, res, next) => {
                 const sectionRaw  = (row['Section Names'] || '').toString().trim();
                 const strengthRaw = (row['Student Strengths'] || '').toString().trim();
                 const modesRaw    = (row['Modes (Offline/Online)'] || row['Modes'] || '').toString().trim();
+                const batchCodesRaw = (row['Batch Codes'] ?? row['Batch Code'] ?? '').toString().trim();
+                const batchNamesRaw = (row['Batch Names'] ?? row['Batch Name'] ?? '').toString().trim();
+                const batchCapsRaw  = (row['Batch Capacities'] ?? row['Batch Capacity'] ?? '').toString().trim();
+                const groupCodesRaw = (row['Group Codes'] ?? row['Group Code'] ?? '').toString().trim();
+                const erpSessRaw    = (row['ERP Sessions'] ?? row['ERP Session'] ?? row['Session'] ?? '').toString().trim();
 
                 const sectionNames = sectionRaw
                     ? sectionRaw.split(',').map(s => s.trim()).filter(Boolean)
@@ -713,6 +807,11 @@ export const bulkUploadClasses = async (req, res, next) => {
                         return (m === 'online') ? 'Online' : 'Offline';
                     })
                     : [];
+                const batchCodesArr = batchCodesRaw ? batchCodesRaw.split(',').map(s => s.trim()) : [];
+                const batchNamesArr = batchNamesRaw ? batchNamesRaw.split(',').map(s => s.trim()) : [];
+                const batchCapsArr  = batchCapsRaw ? batchCapsRaw.split(',').map(s => parseOptionalInt(s)) : [];
+                const groupCodesArr = groupCodesRaw ? groupCodesRaw.split(',').map(s => s.trim()) : [];
+                const erpSessArr    = erpSessRaw ? erpSessRaw.split(',').map(s => s.trim()) : [];
 
                 if (!programName && !dept && !sessionName && !semesterStr && !sectionRaw && !strengthRaw && !modesRaw) {
                     // Silently skip completely empty rows
@@ -851,25 +950,50 @@ export const bulkUploadClasses = async (req, res, next) => {
                         await connection.query('UPDATE classes SET building_id = ? WHERE id = ?', [buildingId, classId]);
                     }
                     
-                    // Only update sections if the user actually provided section or strength data
-                    if (sectionRaw || strengthRaw) {
-                        const [existingSections] = await connection.query('SELECT id, section_name FROM sections WHERE class_id = ?', [classId]);
-                        
+                    // Update sections when section/strength/batch fields are provided
+                    if (sectionRaw || strengthRaw || batchCodesRaw || batchNamesRaw) {
+                        const [existingSections] = await connection.query('SELECT id, section_name, batch_code, batch_name, DATE_FORMAT(add_date, "%Y-%m-%d") as add_date FROM sections WHERE class_id = ?', [classId]);
+                        const todayYMD = new Date().toISOString().slice(0, 10);
+
                         for (let sIdx = 0; sIdx < sectionNames.length; sIdx++) {
                             const secName = sectionNames[sIdx];
                             const strength = studentStrengthsArr[sIdx] ? parseInt(studentStrengthsArr[sIdx]) : 0;
                             const mode = modesArr[sIdx] || 'Offline';
-                            
+                            const autoBn = formatAutoBatchName({
+                                semester,
+                                program_name: programName,
+                                section_name: secName,
+                                sectionIndex: sIdx,
+                                totalSections: sectionNames.length
+                            });
+                            const rowBc = batchCodesArr[sIdx] || null;
+                            const rowBn = batchNamesArr[sIdx] || null;
+                            const rowCap = batchCapsArr[sIdx] ?? null;
+                            const rowGc = groupCodesArr[sIdx] || null;
+                            const rowEs = erpSessArr[sIdx] || null;
+
                             const exSec = existingSections.find(s => s.section_name === secName);
                             if (exSec) {
+                                const nextBn = rowBn || exSec.batch_name || autoBn || null;
+                                const nextBc = rowBc || exSec.batch_code || null;
+                                const nextAd = exSec.add_date || todayYMD;
                                 await connection.query(
-                                    'UPDATE sections SET student_strength = ?, mode = ? WHERE id = ?',
-                                    [isNaN(strength) ? 0 : strength, mode, exSec.id]
+                                    `UPDATE sections SET
+                                        student_strength = ?, mode = ?, batch_code = ?, batch_name = ?,
+                                        batch_capacity = COALESCE(?, batch_capacity),
+                                        group_code = COALESCE(?, group_code),
+                                        batch_session = COALESCE(?, batch_session),
+                                        add_date = ?
+                                     WHERE id = ?`,
+                                    [isNaN(strength) ? 0 : strength, mode, nextBc, nextBn, rowCap, rowGc, rowEs, nextAd, exSec.id]
                                 );
                             } else {
                                 await connection.query(
-                                    'INSERT INTO sections (class_id, section_name, student_strength, home_room_id, mode) VALUES (?, ?, ?, ?, ?)',
-                                    [classId, secName, isNaN(strength) ? 0 : strength, null, mode]
+                                    `INSERT INTO sections (
+                                        class_id, section_name, student_strength, home_room_id, mode,
+                                        batch_code, batch_name, batch_capacity, group_code, batch_session, add_date
+                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                    [classId, secName, isNaN(strength) ? 0 : strength, null, mode, rowBc, rowBn || autoBn || null, rowCap, rowGc, rowEs, todayYMD]
                                 );
                             }
                         }
@@ -882,13 +1006,30 @@ export const bulkUploadClasses = async (req, res, next) => {
                         [departmentId, sessionId, programName, semester, termType, buildingId]
                     );
                     const classId = result.insertId;
+                    const todayYMD = new Date().toISOString().slice(0, 10);
 
                     for (let sIdx = 0; sIdx < sectionNames.length; sIdx++) {
+                        const secName = sectionNames[sIdx];
                         const strength = studentStrengthsArr[sIdx] ? parseInt(studentStrengthsArr[sIdx]) : 0;
                         const mode = modesArr[sIdx] || 'Offline';
+                        const autoBn = formatAutoBatchName({
+                            semester,
+                            program_name: programName,
+                            section_name: secName,
+                            sectionIndex: sIdx,
+                            totalSections: sectionNames.length
+                        });
+                        const rowBc = batchCodesArr[sIdx] || null;
+                        const rowBn = batchNamesArr[sIdx] || autoBn || null;
+                        const rowCap = batchCapsArr[sIdx] ?? null;
+                        const rowGc = groupCodesArr[sIdx] || null;
+                        const rowEs = erpSessArr[sIdx] || null;
                         await connection.query(
-                            'INSERT INTO sections (class_id, section_name, student_strength, home_room_id, mode) VALUES (?, ?, ?, ?, ?)',
-                            [classId, sectionNames[sIdx], isNaN(strength) ? 0 : strength, null, mode]
+                            `INSERT INTO sections (
+                                class_id, section_name, student_strength, home_room_id, mode,
+                                batch_code, batch_name, batch_capacity, group_code, batch_session, add_date
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            [classId, secName, isNaN(strength) ? 0 : strength, null, mode, rowBc, rowBn, rowCap, rowGc, rowEs, todayYMD]
                         );
                     }
                     await connection.commit();
@@ -1328,43 +1469,50 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             secWhere += ' AND COALESCE(c.building_id, d.building_id) = ?';
             secParams.push(building_id);
             
-            // SubWhere: we don't have building_id on subjects. For subjects, we might still want to fetch subjects for departments that have rooms in this building, OR just don't filter subjects by building strictly (if dept is selected, it's filtered above).
-            // Actually, we can fetch subjects of the departments that correspond to these sections.
-            // A simpler way: we just let building_id filter the sections, and for subjects, we leave it alone unless department is selected.
-            
-            roomWhere += ' AND (r.building_id = ? OR r.department_id IS NULL OR r.department_id = 0 OR r.department_id = "")';
+            // Strictly scope rooms to the selected building
+            roomWhere += ' AND r.building_id = ?';
             roomParams.push(building_id);
-        } else if (department_id && department_id !== 'all') {
-            // Find buildings where this department has rooms
-            const [bldgRows] = await db.query(
-                'SELECT DISTINCT r.building_id FROM rooms r LEFT JOIN room_departments rd ON r.id = rd.room_id WHERE r.department_id = ? OR rd.department_id = ?',
-                [department_id, department_id]
-            );
-            const bldgIds = bldgRows.map(r => r.building_id).filter(id => id);
-            
-            // ALSO find buildings that are overridden for this department's classes
-            const [overrideRows] = await db.query('SELECT DISTINCT building_id FROM classes WHERE department_id = ? AND session_id = ? AND is_active = 1 AND building_id IS NOT NULL', [department_id, session_id]);
-            overrideRows.forEach(r => {
-                if (!bldgIds.includes(r.building_id)) {
-                    bldgIds.push(r.building_id);
-                }
-            });
-            
-            if (bldgIds.length > 0) {
-                const placeholders = bldgIds.map(() => '?').join(',');
-                roomWhere += ` AND (r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?) OR r.department_id IS NULL OR r.department_id = 0 OR r.department_id = "" OR r.building_id IN (${placeholders}))`;
-                roomParams.push(department_id, department_id, ...bldgIds);
-            } else {
-                roomWhere += ' AND (r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?) OR r.department_id IS NULL OR r.department_id = 0 OR r.department_id = "")';
+        }
+
+        if (department_id && department_id !== 'all') {
+            // Restrict rooms to this department's own/multi-dept rooms, plus shared rooms (in selected building or dept's buildings)
+            if (building_id && building_id !== 'all') {
+                roomWhere += ' AND (r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?) OR ((r.department_id IS NULL OR r.department_id = 0 OR r.department_id = "") AND NOT EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id)))';
                 roomParams.push(department_id, department_id);
+            } else {
+                const [deptRows] = await db.query('SELECT building_id FROM departments WHERE id = ?', [department_id]);
+                const [bldgRows] = await db.query(
+                    'SELECT DISTINCT r.building_id FROM rooms r LEFT JOIN room_departments rd ON r.id = rd.room_id WHERE r.department_id = ? OR rd.department_id = ?',
+                    [department_id, department_id]
+                );
+                const [overrideRows] = await db.query(
+                    'SELECT DISTINCT building_id FROM classes WHERE department_id = ? AND session_id = ? AND is_active = 1 AND building_id IS NOT NULL',
+                    [department_id, session_id]
+                );
+                const bldgIds = [...new Set([
+                    ...deptRows.map(r => r.building_id),
+                    ...bldgRows.map(r => r.building_id),
+                    ...overrideRows.map(r => r.building_id)
+                ].filter(Boolean))];
+
+                if (bldgIds.length > 0) {
+                    const placeholders = bldgIds.map(() => '?').join(',');
+                    roomWhere += ` AND (r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?) OR ((r.department_id IS NULL OR r.department_id = 0 OR r.department_id = "") AND NOT EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id) AND r.building_id IN (${placeholders})))`;
+                    roomParams.push(department_id, department_id, ...bldgIds);
+                } else {
+                    roomWhere += ' AND (r.department_id = ? OR EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id AND rd.department_id = ?) OR ((r.department_id IS NULL OR r.department_id = 0 OR r.department_id = "") AND NOT EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id)))';
+                    roomParams.push(department_id, department_id);
+                }
             }
         }
 
-        // Fetch sections
+        // Fetch sections (treat inactive assigned home rooms as unassigned so deactivated rooms in /admin/rooms are released)
         const [sections] = await db.query(`
-            SELECT sec.id, sec.class_id, sec.section_name, sec.student_strength, sec.home_room_id, sec.mode, sec.merge_group_id,
+            SELECT sec.id, sec.class_id, sec.section_name, sec.student_strength,
+                   CASE WHEN hr.is_active = 1 THEN sec.home_room_id ELSE NULL END as home_room_id,
+                   sec.mode, sec.merge_group_id,
                    c.program_name, c.semester, c.department_id, c.building_id,
-                   hr.room_number as home_room_number,
+                   CASE WHEN hr.is_active = 1 THEN hr.room_number ELSE NULL END as home_room_number,
                    d.short_code as dept_short_code,
                    d.building_id as dept_building_id,
                    COALESCE(c.building_id, d.building_id) as class_building_id
@@ -1376,33 +1524,80 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             ORDER BY c.department_id ASC, c.semester ASC, c.program_name ASC, sec.section_name ASC
         `, secParams);
 
-        // Fetch rooms (Theory allocator pool: exclude offices & office+lab from theory rooms)
+        // Fetch rooms (Theory allocator pool: active non-office rooms; allocation counts scoped to active classes in this session)
         const [rooms] = await db.query(`
-            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
-                   (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE sec.home_room_id = r.id AND sess.is_active = 1) as theory_allocation_count,
-                   (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE ss.room_id = r.id AND sess.is_active = 1) as lab_allocation_count,
-                   (SELECT GROUP_CONCAT(DISTINCT CONCAT(c.semester, ' ', c.program_name, IF(sec.section_name != '', CONCAT(' ', sec.section_name), '')) SEPARATOR ', ') FROM sections sec JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE sec.home_room_id = r.id AND sess.is_active = 1) as theory_allocated_classes
+            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
+                   (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocation_count,
+                   (SELECT COUNT(DISTINCT CONCAT(IFNULL(sec.merge_group_id, sec.id), '_', ss.subject_id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE ss.room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as lab_allocation_count,
+                   (SELECT GROUP_CONCAT(DISTINCT CONCAT(c.semester, ' ', c.program_name, IF(sec.section_name != '', CONCAT(' ', sec.section_name), '')) SEPARATOR ', ') FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocated_classes
             FROM rooms r
             LEFT JOIN buildings b ON r.building_id = b.id
             LEFT JOIN departments d ON r.department_id = d.id
-            WHERE ${roomWhere} AND r.room_type != 'office'
+            WHERE ${roomWhere} AND r.room_type != 'office' AND r.room_type != 'lab' AND IFNULL(r.is_office, 0) = 0
             ORDER BY r.capacity ASC
-        `, roomParams);
+        `, [session_id, session_id, session_id, ...roomParams]);
+
+        // Fetch other departments' active theory rooms as a last-resort fallback pool (kept separate so Total/Pending Dept Rooms stats stay exact)
+        let fallbackTheoryRooms = [];
+        if (department_id && department_id !== 'all') {
+            const existingIds = new Set(rooms.map(r => r.id));
+            let fbWhere = 'r.is_active = 1 AND r.room_type != "office" AND r.room_type != "lab" AND IFNULL(r.is_office, 0) = 0';
+            const fbParams = [session_id, session_id, session_id];
+            if (building_id && building_id !== 'all') {
+                fbWhere += ' AND r.building_id = ?';
+                fbParams.push(building_id);
+            }
+            const [fbRows] = await db.query(`
+                SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
+                       (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocation_count,
+                       0 as lab_allocation_count,
+                       (SELECT GROUP_CONCAT(DISTINCT CONCAT(c.semester, ' ', c.program_name, IF(sec.section_name != '', CONCAT(' ', sec.section_name), '')) SEPARATOR ', ') FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocated_classes
+                FROM rooms r
+                LEFT JOIN buildings b ON r.building_id = b.id
+                LEFT JOIN departments d ON r.department_id = d.id
+                WHERE ${fbWhere}
+                ORDER BY r.capacity ASC
+            `, fbParams);
+            fallbackTheoryRooms = fbRows.filter(r => !existingIds.has(r.id));
+        }
 
         // Fetch all active campus lab rooms across buildings & departments so cross-building shared & subject-matched labs are always available
         const [labRooms] = await db.query(`
-            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
+            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
                    0 as theory_allocation_count,
-                   (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN academic_sessions sess ON c.session_id = sess.id WHERE ss.room_id = r.id AND sess.is_active = 1) as lab_allocation_count
+                   (SELECT COUNT(DISTINCT CONCAT(IFNULL(sec.merge_group_id, sec.id), '_', ss.subject_id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE ss.room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as lab_allocation_count
             FROM rooms r
             LEFT JOIN buildings b ON r.building_id = b.id
             LEFT JOIN departments d ON r.department_id = d.id
             WHERE r.is_active = 1 AND r.room_type = 'lab'
             ORDER BY r.capacity ASC
-        `);
+        `, [session_id]);
+
+        // Fetch all active campus shared classrooms & laboratories across all buildings:
+        // includes both general shared (no specific dept) and multi-department rooms/labs (2+ assigned departments)
+        const [allSharedRooms] = await db.query(`
+            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active,
+                   r.department_id, d.name as department_name, d.short_code as department_short_code,
+                   b.name as building_name, r.building_id, r.is_smart_room,
+                   (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocation_count,
+                   (SELECT COUNT(DISTINCT CONCAT(IFNULL(sec.merge_group_id, sec.id), '_', ss.subject_id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE ss.room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as lab_allocation_count,
+                   (SELECT GROUP_CONCAT(DISTINCT CONCAT(c.semester, ' ', c.program_name, IF(sec.section_name != '', CONCAT(' ', sec.section_name), '')) SEPARATOR ', ') FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocated_classes,
+                   (SELECT GROUP_CONCAT(DISTINCT CONCAT(c.semester, ' ', c.program_name, IF(sec.section_name != '', CONCAT(' ', sec.section_name), ''), ' (', sub.short_code, ')') SEPARATOR ', ') FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id JOIN subjects sub ON ss.subject_id = sub.id WHERE ss.room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as lab_allocated_classes
+            FROM rooms r
+            LEFT JOIN buildings b ON r.building_id = b.id
+            LEFT JOIN departments d ON r.department_id = d.id
+            WHERE r.is_active = 1
+              AND r.room_type != 'office'
+              AND IFNULL(r.is_office, 0) = 0
+              AND (
+                  ((r.department_id IS NULL OR r.department_id = 0 OR r.department_id = '') AND NOT EXISTS (SELECT 1 FROM room_departments rd WHERE rd.room_id = r.id))
+                  OR (SELECT COUNT(DISTINCT rd.department_id) FROM room_departments rd WHERE rd.room_id = r.id) > 1
+              )
+            ORDER BY b.name ASC, r.room_number ASC
+        `, [session_id, session_id, session_id, session_id]);
 
         // Attach multi-department assignments (department_ids + joined labels)
-        const allRoomIds = [...new Set([...rooms.map(r => r.id), ...labRooms.map(r => r.id)])];
+        const allRoomIds = [...new Set([...rooms.map(r => r.id), ...fallbackTheoryRooms.map(r => r.id), ...labRooms.map(r => r.id), ...allSharedRooms.map(r => r.id)])];
         if (allRoomIds.length > 0) {
             const [rdRows] = await db.query(`
                 SELECT rd.room_id, rd.department_id, d.name, d.short_code
@@ -1426,15 +1621,18 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
                 }
             };
             rooms.forEach(enrich);
+            fallbackTheoryRooms.forEach(enrich);
             labRooms.forEach(enrich);
+            allSharedRooms.forEach(enrich);
         }
 
-        // Fetch lab subjects
+        // Fetch lab subjects (include p_credit so Smart Room Allocator balances by weekly lab sessions; prefer non-null saved_room_id first)
         const [labSubjects] = await db.query(`
-            SELECT s.id, s.full_name, s.short_code, s.program_name, s.semester, s.department_id, ss.section_id, ss.room_id as saved_room_id
+            SELECT s.id, s.full_name, s.short_code, s.program_name, s.semester, s.department_id, s.p_credit, ss.section_id, ss.room_id as saved_room_id
             FROM subjects s
             LEFT JOIN section_subjects ss ON s.id = ss.subject_id
             WHERE ${subWhere}
+            ORDER BY s.id ASC, ss.room_id IS NULL ASC
         `, subParams);
 
         res.json({
@@ -1442,7 +1640,9 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             data: {
                 sections,
                 rooms,
+                fallbackTheoryRooms,
                 labRooms,
+                allSharedRooms,
                 labSubjects
             }
         });
@@ -1543,24 +1743,32 @@ export const mergeSections = async (req, res, next) => {
             return res.status(400).json({ success: false, message: 'Please select at least 2 sections to merge.' });
         }
 
-        if (req.departmentId) {
-            const placeholders = section_ids.map(() => '?').join(',');
-            const [rows] = await db.query(`
-                SELECT DISTINCT c.department_id FROM sections sec
-                JOIN classes c ON sec.class_id = c.id
-                WHERE sec.id IN (${placeholders})
-            `, section_ids);
-            
-            if (rows.length === 0) {
-                return res.status(404).json({ success: false, message: 'Sections not found' });
-            }
-            if (rows.some(r => r.department_id !== req.departmentId)) {
-                return res.status(403).json({ success: false, message: 'Not authorized to merge these sections' });
-            }
+        const placeholders = section_ids.map(() => '?').join(',');
+        const [secRows] = await db.query(`
+            SELECT sec.id, c.department_id, c.session_id, c.term_type
+            FROM sections sec
+            JOIN classes c ON sec.class_id = c.id
+            WHERE sec.id IN (${placeholders})
+        `, section_ids);
+
+        if (secRows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Sections not found' });
+        }
+
+        if (req.departmentId && secRows.some(r => Number(r.department_id) !== Number(req.departmentId))) {
+            return res.status(403).json({ success: false, message: 'Not authorized to merge these sections' });
+        }
+
+        const uniqueSessions = new Set(secRows.map(r => r.session_id));
+        const allYearly = secRows.every(r => r.term_type === 'yearly');
+        if (uniqueSessions.size > 1 && !allYearly) {
+            return res.status(400).json({
+                success: false,
+                message: 'Cannot merge sections from different academic sessions. Please select sections from the same session.'
+            });
         }
 
         const mergeGroupId = Math.floor(100000 + Math.random() * 900000).toString();
-        const placeholders = section_ids.map(() => '?').join(',');
         await db.query(`UPDATE sections SET merge_group_id = ? WHERE id IN (${placeholders})`, [mergeGroupId, ...section_ids]);
 
         res.json({ success: true, message: 'Sections merged successfully.' });

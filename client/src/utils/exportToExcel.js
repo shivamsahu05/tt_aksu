@@ -23,33 +23,58 @@
  *   });
  */
 
-import * as XLSX from 'xlsx';
+import XLSX from 'xlsx-js-style';
 
 // ─── Color Palette ─────────────────────────────────────────────────────────────
 const COLORS = {
-    headerBg:   '4F46E5',   // Indigo header background
-    headerFg:   'FFFFFF',   // White header text
-    evenRowBg:  'F0F0FF',   // Very light indigo for even rows
-    oddRowBg:   'FFFFFF',   // White for odd rows
-    borderColor:'D1D5DB',   // Light grey border
-    notesBg:    'FEF9C3',   // Soft yellow for notes
-    notesFg:    '713F12',   // Dark amber text for notes
-    titleBg:    '1E1B4B',   // Deep indigo for title row
-    titleFg:    'FFFFFF',
+    headerBg:      '3730A3',   // Rich Indigo-800 header background
+    headerFg:      'FFFFFF',   // White header text
+    headerBorder:  '1E1B4B',   // Deep Indigo border for header
+    evenRowBg:     'FFFFFF',   // Clean white for even rows
+    oddRowBg:      'F8FAFC',   // Soft slate tint for odd rows
+    borderColor:   'CBD5E1',   // Crisp slate-300 border
+    notesBg:       'EEF2FF',   // Soft indigo tint for notes/info rows
+    notesFg:       '312E81',   // Deep indigo text for notes
+    notesAltBg:    'F8FAFC',   // Subtle slate tint for secondary note rows
+    titleBg:       '1E1B4B',   // Deep indigo for title banner
+    titleFg:       'FFFFFF',
+    activeBg:      'DCFCE7',   // Soft green badge bg
+    activeFg:      '166534',   // Dark green badge text
+    inactiveBg:    'FEE2E2',   // Soft red badge bg
+    inactiveFg:    '991B1B',   // Dark red badge text
+    textDark:      '0F172A',   // Slate-900 primary text
 };
 
 // ─── Helper: cell style builder ────────────────────────────────────────────────
-const makeStyle = ({ bgColor = 'FFFFFF', fontColor = '000000', bold = false, italic = false, size = 10, wrapText = false, halign = 'left' } = {}) => ({
-    font: { name: 'Calibri', sz: size, bold, italic, color: { rgb: fontColor } },
-    fill: { fgColor: { rgb: bgColor }, patternType: 'solid' },
-    border: {
-        top:    { style: 'thin', color: { rgb: COLORS.borderColor } },
-        bottom: { style: 'thin', color: { rgb: COLORS.borderColor } },
-        left:   { style: 'thin', color: { rgb: COLORS.borderColor } },
-        right:  { style: 'thin', color: { rgb: COLORS.borderColor } },
-    },
-    alignment: { horizontal: halign, vertical: 'center', wrapText },
-});
+const makeStyle = ({
+    bgColor = 'FFFFFF',
+    fontColor = COLORS.textDark,
+    bold = false,
+    italic = false,
+    size = 10,
+    wrapText = true,
+    halign = 'left',
+    borderColor = COLORS.borderColor,
+    numFmt = null,
+} = {}) => {
+    const style = {
+        font: { name: 'Calibri', sz: size, bold, italic, color: { rgb: fontColor } },
+        fill: { fgColor: { rgb: bgColor }, patternType: 'solid' },
+        border: {
+            top:    { style: 'thin', color: { rgb: borderColor } },
+            bottom: { style: 'thin', color: { rgb: borderColor } },
+            left:   { style: 'thin', color: { rgb: borderColor } },
+            right:  { style: 'thin', color: { rgb: borderColor } },
+        },
+        alignment: { horizontal: halign, vertical: 'center', wrapText },
+    };
+    if (numFmt) style.numFmt = numFmt;
+    return style;
+};
+
+const CENTER_HEADER_RE = /^(s\.?no\.?|sn|short name|employee code|semester|capacity|batch capacity|credits?|l-t-p|l credit|t credit|p credit|nptel\/swayam|mobile|status|class status|is active)$/i;
+const STATUS_HEADER_RE = /^(status|class status)$/i;
+const BOLD_ACCENT_RE = /^(s\.?no\.?|sn|employee code|short name|full name|subject code)$/i;
 
 // ─── Main Export Function ───────────────────────────────────────────────────────
 export const exportToExcel = async ({ filename, sheetName = 'Data', columns, data, notes = [], excludeTitleAndNotes = false }) => {
@@ -108,31 +133,83 @@ export const exportToExcel = async ({ filename, sheetName = 'Data', columns, dat
     const wsName = sheetName.substring(0, 31); // Excel sheet name limit
     const totalCols = columns.length;
 
-    // Row 1: Title / Export info
-    let dataStartRow = 0;
-    
-    if (!excludeTitleAndNotes) {
-        const titleCellRef = XLSX.utils.encode_cell({ r: 0, c: 0 });
-        ws[titleCellRef] = {
-            v: `${filename} — Exported on ${new Date().toLocaleString('en-IN', { dateStyle: 'long', timeStyle: 'short' })}`,
-            t: 's',
-            s: makeStyle({ bgColor: COLORS.titleBg, fontColor: COLORS.titleFg, bold: true, size: 11, halign: 'left' }),
-        };
-        if (!ws['!merges']) ws['!merges'] = [];
-        ws['!merges'].push({ s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } });
+    const getCellValue = (col, row, ri) => {
+        const raw = typeof col.key === 'function' ? col.key(row, ri) : (row[col.key] ?? '');
+        return raw === null || raw === undefined ? '' : raw;
+    };
 
-        if (notes.length > 0) {
-            const noteCellRef = XLSX.utils.encode_cell({ r: 1, c: 0 });
-            ws[noteCellRef] = {
-                v: notes.join('  |  '),
-                t: 's',
-                s: makeStyle({ bgColor: COLORS.notesBg, fontColor: COLORS.notesFg, italic: true, size: 9, wrapText: false, halign: 'left' }),
-            };
-            ws['!merges'].push({ s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } });
-            dataStartRow = 2;
-        } else {
-            dataStartRow = 1;
+    // Estimate column widths upfront so wrapped row heights can be calculated accurately
+    const colWidths = columns.map((col) => {
+        const headerStr = String(col.header || '');
+        const isSerialCol = /^(s\.?no\.?|sn)$/i.test(headerStr);
+        const maxDataLen = data.reduce((max, row, ri) => {
+            const valStr = String(getCellValue(col, row, ri));
+            const longestLine = valStr.split('\n').reduce((m, line) => Math.max(m, line.length), 0);
+            return Math.max(max, longestLine);
+        }, 0);
+        const minW = isSerialCol ? 7 : 12;
+        const maxW = isSerialCol ? 10 : 42;
+        return { wch: Math.min(Math.max(headerStr.length + 3, maxDataLen + 4, minW), maxW) };
+    });
+    const totalTableChars = Math.max(colWidths.reduce((s, c) => s + c.wch, 0), 80);
+
+    const setMergedBannerRow = (rowIdx, text, style) => {
+        if (!ws['!merges']) ws['!merges'] = [];
+        for (let c = 0; c < totalCols; c++) {
+            const ref = XLSX.utils.encode_cell({ r: rowIdx, c });
+            ws[ref] = { v: c === 0 ? text : '', t: 's', s: style };
         }
+        if (totalCols > 1) {
+            ws['!merges'].push({ s: { r: rowIdx, c: 0 }, e: { r: rowIdx, c: totalCols - 1 } });
+        }
+    };
+
+    // Top title & stacked metadata rows
+    let dataStartRow = 0;
+    const baseRowHeights = [];
+
+    if (!excludeTitleAndNotes) {
+        const displayTitle = filename.replace(/_/g, ' ');
+        const exportedAt = new Date().toLocaleString('en-IN', { dateStyle: 'long', timeStyle: 'short' });
+        const titleText = `${displayTitle}   |   Exported on ${exportedAt}   |   Records: ${data.length}`;
+        setMergedBannerRow(
+            0,
+            titleText,
+            makeStyle({
+                bgColor: COLORS.titleBg,
+                fontColor: COLORS.titleFg,
+                bold: true,
+                size: 12,
+                wrapText: true,
+                halign: 'left',
+                borderColor: COLORS.titleBg,
+            })
+        );
+        const titleLines = Math.max(1, Math.ceil(titleText.length / Math.max(totalTableChars - 6, 60)));
+        baseRowHeights.push({ hpt: Math.max(28, titleLines * 18 + 10) });
+
+        let nextRow = 1;
+        notes.forEach((note, ni) => {
+            const noteText = String(note || '').trim();
+            if (!noteText) return;
+            setMergedBannerRow(
+                nextRow,
+                noteText,
+                makeStyle({
+                    bgColor: ni % 2 === 0 ? COLORS.notesBg : COLORS.notesAltBg,
+                    fontColor: COLORS.notesFg,
+                    italic: false,
+                    size: 9.5,
+                    wrapText: true,
+                    halign: 'left',
+                })
+            );
+            const estLines = Math.max(1, Math.ceil(noteText.length / Math.max(totalTableChars - 8, 70)));
+            baseRowHeights.push({ hpt: Math.max(20, estLines * 14 + 8) });
+            nextRow += 1;
+        });
+
+        dataStartRow = nextRow;
     }
 
     // Headers row
@@ -142,58 +219,84 @@ export const exportToExcel = async ({ filename, sheetName = 'Data', columns, dat
         ws[ref] = {
             v: col.header,
             t: 's',
-            s: makeStyle({ bgColor: COLORS.headerBg, fontColor: COLORS.headerFg, bold: true, size: 10, halign: 'center' }),
+            s: makeStyle({
+                bgColor: COLORS.headerBg,
+                fontColor: COLORS.headerFg,
+                bold: true,
+                size: 10.5,
+                wrapText: true,
+                halign: 'center',
+                borderColor: COLORS.headerBorder,
+            }),
         };
     });
+    baseRowHeights.push({ hpt: 26 });
 
-    // Data rows
+    // Data rows + dynamic heights
+    const dataRowHeights = [];
     data.forEach((row, ri) => {
         const rowIndex = headerRow + 1 + ri;
-        const isEven = ri % 2 === 0;
-        const bg = isEven ? COLORS.evenRowBg : COLORS.oddRowBg;
+        const baseBg = ri % 2 === 0 ? COLORS.evenRowBg : COLORS.oddRowBg;
+        let maxLines = 1;
 
         columns.forEach((col, ci) => {
             const ref = XLSX.utils.encode_cell({ r: rowIndex, c: ci });
-            let value = typeof col.key === 'function' ? col.key(row) : (row[col.key] ?? '');
-            if (value === null || value === undefined) value = '';
-            // Coerce numbers
+            const headerStr = String(col.header || '');
+            let value = getCellValue(col, row, ri);
+
             const isNum = col.type === 'number' || (typeof value === 'number');
+            const isStatusCol = STATUS_HEADER_RE.test(headerStr);
+            const isCenter = col.align === 'center' || CENTER_HEADER_RE.test(headerStr);
+            const isBold = BOLD_ACCENT_RE.test(headerStr);
+
+            let cellBg = baseBg;
+            let cellFg = COLORS.textDark;
+            let cellBold = isBold;
+
+            if (isStatusCol) {
+                const lowerVal = String(value).trim().toLowerCase();
+                if (lowerVal === 'active' || lowerVal === 'yes' || lowerVal === 'present') {
+                    cellBg = COLORS.activeBg;
+                    cellFg = COLORS.activeFg;
+                    cellBold = true;
+                } else if (lowerVal === 'inactive' || lowerVal === 'deactive' || lowerVal === 'no') {
+                    cellBg = COLORS.inactiveBg;
+                    cellFg = COLORS.inactiveFg;
+                    cellBold = true;
+                }
+            }
+
+            const strVal = String(value);
+            const colCharWidth = Math.max(colWidths[ci]?.wch - 3 || 10, 8);
+            const linesInCell = strVal.split('\n').reduce((acc, part) => (
+                acc + Math.max(1, Math.ceil(part.length / colCharWidth))
+            ), 0);
+            if (linesInCell > maxLines) maxLines = linesInCell;
+
+            const isMobileCol = /^mobile$/i.test(headerStr);
             ws[ref] = {
-                v: value,
-                t: isNum ? 'n' : 's',
-                s: makeStyle({ bgColor: bg, size: 10, wrapText: false }),
+                v: isMobileCol ? strVal : value,
+                t: (!isMobileCol && isNum) ? 'n' : 's',
+                s: makeStyle({
+                    bgColor: cellBg,
+                    fontColor: cellFg,
+                    bold: cellBold,
+                    size: 10,
+                    wrapText: true,
+                    halign: col.align || (isCenter ? 'center' : 'left'),
+                    numFmt: isMobileCol ? '@' : null,
+                }),
             };
         });
+
+        dataRowHeights.push({ hpt: Math.min(Math.max(22, maxLines * 14 + 8), 96) });
     });
 
-    // Set sheet range
+    // Set sheet range & column/row sizing
     const lastRow = headerRow + data.length;
     ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow, c: totalCols - 1 } });
-
-    // Auto column widths (estimate from max content length)
-    const colWidths = columns.map((col, ci) => {
-        const headerLen = col.header.length;
-        const maxDataLen = data.reduce((max, row) => {
-            const val = typeof col.key === 'function' ? col.key(row) : (row[col.key] ?? '');
-            return Math.max(max, String(val).length);
-        }, 0);
-        return { wch: Math.min(Math.max(headerLen, maxDataLen, 10) + 4, 50) };
-    });
     ws['!cols'] = colWidths;
-
-    // Row heights
-    const baseRowHeights = excludeTitleAndNotes 
-        ? [{ hpt: 20 }] // Only headers
-        : [
-            { hpt: 22 },  // Title row
-            ...(notes.length > 0 ? [{ hpt: 16 }] : []),  // Notes row
-            { hpt: 20 },  // Header row
-        ];
-
-    ws['!rows'] = [
-        ...baseRowHeights,
-        ...data.map(() => ({ hpt: 18 })),  // Data rows
-    ];
+    ws['!rows'] = [...baseRowHeights, ...dataRowHeights];
 
     // ── Build workbook and trigger download ──────────────────────────────────
     const wb = XLSX.utils.book_new();

@@ -20,7 +20,8 @@ const MODULE_PERMISSIONS = [
     { id: 'manage_leaves', label: 'Leaves Management' },
     { id: 'manage_subjects', label: 'Subjects Management' },
     { id: 'manage_classes', label: 'Classes & Sections' },
-    { id: 'manage_rooms', label: 'Rooms & Labs' }
+    { id: 'manage_rooms', label: 'Rooms & Labs' },
+    { id: 'manage_settings', label: 'Maintenance & AI Optimization Settings' }
 ];
 
 const UserManagement = () => {

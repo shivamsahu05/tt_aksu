@@ -4,7 +4,20 @@ import { toast } from 'react-toastify';
 import Swal from 'sweetalert2';
 import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
-import { rankLabRoomsForSubject } from '../../utils/labSuggestionUtils';
+import {
+    buildBalancedLabSuggestionsMap,
+    buildBalancedTheorySuggestionsMap,
+    computeBaseTheoryRoomUsage,
+    filterExternalDbConflicts,
+    getFilteredTheoryRoomPools,
+    getRoomDeptIds,
+    getSelectableTheoryRooms,
+    getTheoryRoomTier,
+    isTheoryRoom,
+    isSharedRoom,
+    isRoomAssignedToDept,
+    MAX_WEEKLY_LAB_BLOCKS
+} from '../../utils/labSuggestionUtils';
 
 const formatClassName = (sec, sectionCounts = {}) => {
     const mapSection = (secName, total) => {
@@ -47,10 +60,14 @@ const SmartRoomAllocator = () => {
     const [selectedBuilding, setSelectedBuilding] = useState('all');
     const [selectedDepartment, setSelectedDepartment] = useState(isDeptAdmin ? user.department_id : 'all');
     const [selectedSession, setSelectedSession] = useState('');
+    const [selectedSemester, setSelectedSemester] = useState('all');
+    const [searchTerm, setSearchTerm] = useState('');
 
     const [sections, setSections] = useState([]);
     const [rooms, setRooms] = useState([]);
+    const [fallbackTheoryRooms, setFallbackTheoryRooms] = useState([]);
     const [labRooms, setLabRooms] = useState([]);
+    const [allSharedRooms, setAllSharedRooms] = useState([]);
     const [labSubjects, setLabSubjects] = useState([]);
     const [loading, setLoading] = useState(false);
 
@@ -82,19 +99,9 @@ const SmartRoomAllocator = () => {
     const sectionSuggestions = React.useMemo(() => {
         if (!sections.length) return [];
 
-        // Tracks how many times a room is assigned. Key: roomId, Value: count
-        const usedTheoryRooms = new Map();
-
-        // Initialize with database counts to respect global limits
-        rooms.forEach(r => {
-            usedTheoryRooms.set(r.id, r.theory_allocation_count || 0);
-        });
-
-        // Subtract the current sections that are already assigned to avoid double counting them when generating suggestions
-        sections.forEach(sec => {
-            if (sec.home_room_id && usedTheoryRooms.has(sec.home_room_id)) {
-                usedTheoryRooms.set(sec.home_room_id, Math.max(0, usedTheoryRooms.get(sec.home_room_id) - 1));
-            }
+        const computedBaseUsage = computeBaseTheoryRoomUsage({
+            rooms: [...rooms, ...fallbackTheoryRooms],
+            sections
         });
 
         // 1. Group sections by merge_group_id and count sections per program
@@ -148,8 +155,25 @@ const SmartRoomAllocator = () => {
         // Sort by strength descending so largest classes get first pick of rooms
         combinedList.sort((a, b) => (b.student_strength || 0) - (a.student_strength || 0));
 
-        // 2. Compute suggestions for all items in combinedList
-        let floatingSuggestionsCount = 0;
+        // Pre-compute globally balanced theory & lab suggestions across all classes in combinedList
+        const balancedTheoryMap = buildBalancedTheorySuggestionsMap({
+            items: combinedList,
+            rooms,
+            fallbackTheoryRooms,
+            baseRoomUsage: computedBaseUsage,
+            selectedBuilding
+        });
+
+        const balancedLabsMap = buildBalancedLabSuggestionsMap({
+            items: combinedList,
+            labRooms,
+            rooms,
+            labSubjects,
+            departments,
+            normalizeSubjectName
+        });
+
+        // 2. Attach suggestions to each item
         return combinedList.map(item => {
             if (item.mode === 'Online') {
                 return { ...item, theorySugg: null, isOnline: true, noStrength: false, labSubjectSuggs: [] };
@@ -160,145 +184,69 @@ const SmartRoomAllocator = () => {
                 return { ...item, theorySugg: null, isOnline: false, noStrength: true, labSubjectSuggs: [] };
             }
 
-            const theoryRoomsAll = rooms.filter(r => {
-                if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
-                if (item.building_id) {
-                    return r.building_id === item.building_id;
-                }
-                // If the room belongs to the class's department, allow it
-                if (r.department_id === item.department_id) return true;
-                // If it's a shared room, only allow it if it's in the same building as the class's department
-                if (!r.department_id || r.department_id == 0) {
-                    return r.building_id === item.dept_building_id;
-                }
-                return false;
-            });
-            // Only consider rooms that have been assigned less than 2 times
-            const availableRooms = theoryRoomsAll.filter(r => (usedTheoryRooms.get(r.id) || 0) < 2);
-
-            let theorySugg = null;
-            let bufferRatio = 0.85; // 15% capacity buffer for early semesters
-            const semNum = parseInt(item.semester, 10);
-            if (!isNaN(semNum) && semNum >= 6) {
-                bufferRatio = 0.70; // 30% capacity buffer for last year (sem 6+)
-            }
-            const adjustedStrength = strength * bufferRatio;
-
-            if (availableRooms.length > 0) {
-                const validRooms = availableRooms.filter(r => r.capacity >= adjustedStrength);
-
-                if (!isNaN(semNum) && semNum >= 5 && strength <= 35 && floatingSuggestionsCount < 2) {
-                    theorySugg = { room: { id: 'none', room_number: 'No Permanent Room (Floating)' }, exactFit: true };
-                    floatingSuggestionsCount++;
-                } else if (validRooms.length > 0) {
-                    validRooms.sort((a, b) => a.capacity - b.capacity);
-                    theorySugg = { room: validRooms[0], exactFit: true };
-                } else {
-                    // Fall back to largest available room, preferring unused rooms on a tie
-                    availableRooms.sort((a, b) => b.capacity - a.capacity || (usedTheoryRooms.get(a.id) || 0) - (usedTheoryRooms.get(b.id) || 0));
-                    theorySugg = { room: availableRooms[0], exactFit: false };
-                }
-
-                if (theorySugg && theorySugg.room.id !== 'none') {
-                    usedTheoryRooms.set(theorySugg.room.id, (usedTheoryRooms.get(theorySugg.room.id) || 0) + 1);
-                }
-            } else if (!isNaN(semNum) && semNum >= 5 && strength <= 35 && floatingSuggestionsCount < 2) {
-                 theorySugg = { room: { id: 'none', room_number: 'No Permanent Room (Floating)' }, exactFit: true };
-                 floatingSuggestionsCount++;
-            }
-
-            // Calculate lab suggestions per subject
-            let itemLabSubjects = [];
-            if (!item.isMergedGroup) {
-                const raw = labSubjects.filter(sub =>
-                    sub.program_name === item.program_name &&
-                    sub.semester === item.semester &&
-                    (!sub.department_id || Number(sub.department_id) === Number(item.department_id)) &&
-                    (sub.section_id === null || sub.section_id === item.id)
-                );
-                const seen = new Set();
-                for (const sub of raw) {
-                    if (!seen.has(sub.id)) {
-                        seen.add(sub.id);
-                        itemLabSubjects.push({ subject: sub, strength: strength, originalIds: [sub.id] });
-                    }
-                }
-            } else {
-                const labMap = {};
-                item.originalSections.forEach(sec => {
-                    const raw = labSubjects.filter(sub =>
-                        sub.program_name === sec.program_name &&
-                        sub.semester === sec.semester &&
-                        (!sub.department_id || Number(sub.department_id) === Number(sec.department_id)) &&
-                        (sub.section_id === null || sub.section_id === sec.id)
-                    );
-                    const seen = new Set();
-                    for (const sub of raw) {
-                        if (!seen.has(sub.id)) {
-                            seen.add(sub.id);
-                            const norm = normalizeSubjectName(sub.full_name);
-                            if (!labMap[norm]) {
-                                labMap[norm] = { subject: sub, totalStrength: 0, sectionsCount: 0, originalIds: new Set() };
-                            }
-                            labMap[norm].totalStrength += (sec.student_strength || 0);
-                            labMap[norm].sectionsCount += 1;
-                            labMap[norm].originalIds.add(sub.id);
-                        }
-                    }
-                });
-                Object.values(labMap).forEach(labObj => {
-                    itemLabSubjects.push({
-                        subject: labObj.subject,
-                        strength: labObj.totalStrength,
-                        sectionsCount: labObj.sectionsCount,
-                        originalIds: Array.from(labObj.originalIds),
-                        sectionForLab: null // Since they are grouped, it applies to the whole merged group
-                    });
-                });
-            }
-
-            const sectionUsedLabRooms = new Set();
-            const candidateLabRooms = labRooms.length > 0 ? labRooms : rooms.filter(r => r.room_type === 'lab');
-            const labSubjectSuggs = itemLabSubjects.map(labObj => {
-                const sub = labObj.subject;
-                let bufferRatio = 0.85;
-                const semNum = parseInt(item.semester, 10);
-                if (!isNaN(semNum) && semNum > 5) {
-                    bufferRatio = 0.75;
-                }
-                const adjLabStrength = labObj.strength * bufferRatio;
-                const suggs = rankLabRoomsForSubject({
-                    subject: sub,
-                    item,
-                    allLabRooms: candidateLabRooms,
-                    departments,
-                    sectionUsedLabRooms,
-                    adjLabStrength
-                });
-                return {
-                    subject: sub,
-                    suggestions: suggs,
-                    isFit: suggs.length > 0 && suggs[0].capacity >= adjLabStrength,
-                    labStrength: labObj.strength,
-                    isSharedInGroup: item.isMergedGroup && labObj.sectionsCount > 1,
-                    originalIds: labObj.originalIds
-                };
-            });
+            const theorySugg = balancedTheoryMap.get(item.id) || null;
+            const labSubjectSuggs = balancedLabsMap.get(item.id) || [];
 
             return { ...item, theorySugg, noStrength: false, labSubjectSuggs };
+        }).sort((a, b) => {
+            const termA = a.term_type === 'yearly' ? 1 : 0;
+            const termB = b.term_type === 'yearly' ? 1 : 0;
+            if (termA !== termB) return termA - termB;
+            const semA = (a.semester !== null && a.semester !== undefined && a.semester !== '') ? Number(a.semester) : 999;
+            const semB = (b.semester !== null && b.semester !== undefined && b.semester !== '') ? Number(b.semester) : 999;
+            if (semA !== semB) return semA - semB;
+            return String(a.display_name || a.program_name || '').localeCompare(String(b.display_name || b.program_name || ''));
         });
-    }, [sections, rooms, labRooms, labSubjects, departments]);
+    }, [sections, rooms, fallbackTheoryRooms, labRooms, labSubjects, departments, selectedBuilding]);
+
+    const semesterOptions = React.useMemo(() => {
+        const map = new Map();
+        sectionSuggestions.forEach(sec => {
+            const tType = sec.term_type === 'yearly' ? 'yearly' : 'semester';
+            const semVal = (sec.semester !== null && sec.semester !== undefined && sec.semester !== '') ? Number(sec.semester) : null;
+            const key = semVal !== null ? `${tType}_${semVal}` : 'unassigned';
+            if (!map.has(key)) {
+                const label = semVal !== null
+                    ? (tType === 'yearly' ? `Year ${semVal}` : `Semester ${semVal}`)
+                    : 'Sem Not Set';
+                map.set(key, { value: key, label, termOrder: tType === 'yearly' ? 1 : 0, semOrder: semVal ?? 999 });
+            }
+        });
+        return Array.from(map.values()).sort((a, b) => a.termOrder - b.termOrder || a.semOrder - b.semOrder);
+    }, [sectionSuggestions]);
+
+    const displayedSuggestions = React.useMemo(() => {
+        const needle = searchTerm.trim().toLowerCase();
+        return sectionSuggestions.filter(sec => {
+            if (selectedSemester !== 'all') {
+                const tType = sec.term_type === 'yearly' ? 'yearly' : 'semester';
+                const semVal = (sec.semester !== null && sec.semester !== undefined && sec.semester !== '') ? Number(sec.semester) : null;
+                const key = semVal !== null ? `${tType}_${semVal}` : 'unassigned';
+                if (key !== selectedSemester) return false;
+            }
+            if (needle) {
+                const haystack = `${sec.display_name || ''} ${sec.program_name || ''} ${sec.home_room_number || ''}`.toLowerCase();
+                if (!haystack.includes(needle)) return false;
+            }
+            return true;
+        });
+    }, [sectionSuggestions, selectedSemester, searchTerm]);
 
     // Stats Modal State
     const [statsModal, setStatsModal] = useState({ show: false, title: '', type: '', data: [] });
+    const [modalBuildingFilter, setModalBuildingFilter] = useState('all');
+    const [modalTypeFilter, setModalTypeFilter] = useState('all');
+    const [modalSearch, setModalSearch] = useState('');
 
     const openStatsModal = (type, title) => {
         let data = [];
-        const roomUsage = {};
-        sectionSuggestions.forEach(sec => {
-            if (!sec.isOnline && !sec.noStrength && sec.home_room_id) {
-                roomUsage[sec.home_room_id] = (roomUsage[sec.home_room_id] || 0) + 1;
-            }
+        const roomPools = getFilteredTheoryRoomPools({
+            rooms,
+            allSharedRooms,
+            selectedBuilding,
+            selectedDepartment,
+            baseRoomUsage,
+            currentRoomAllocations
         });
 
         if (type === 'total') {
@@ -306,66 +254,18 @@ const SmartRoomAllocator = () => {
         } else if (type === 'allocated') {
             data = sectionSuggestions.filter(sec => !sec.isOnline && !sec.noStrength && sec.home_room_id);
         } else if (type === 'totalRooms') {
-            data = rooms.filter(r => {
-                if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
-                if (selectedDepartment && selectedDepartment !== 'all') {
-                    return r.department_id == selectedDepartment || (Array.isArray(r.department_ids) && r.department_ids.includes(Number(selectedDepartment))) || !r.department_id || r.department_id == 0;
-                }
-                return true;
-            });
+            data = roomPools.totalRooms;
         } else if (type === 'roomsUsed') {
-            data = rooms.filter(r => {
-                if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
-                const base = baseRoomUsage[r.id] || 0;
-                const current = currentRoomAllocations[r.id] || 0;
-                if ((base + current) === 0) return false;
-                
-                const uiConflicts = sectionSuggestions.filter(s => {
-                    const sSelectedId = selectedTheoryRooms[s.id] || s.home_room_id || (s.theorySugg?.room?.id);
-                    return sSelectedId == r.id;
-                });
-                const dbConflicts = r.theory_allocated_classes ? r.theory_allocated_classes.split(', ') : [];
-                if (uiConflicts.length === 0 && dbConflicts.length === 0) return false;
-
-                if (selectedDepartment && selectedDepartment !== 'all') {
-                    return r.department_id == selectedDepartment || (Array.isArray(r.department_ids) && r.department_ids.includes(Number(selectedDepartment))) || !r.department_id || r.department_id == 0;
-                }
-                return true;
-            });
+            data = roomPools.usedRooms;
         } else if (type === 'shared') {
-            data = rooms.filter(r => !r.department_id || r.department_id == 0);
+            data = roomPools.sharedRooms;
         } else if (type === 'available') {
-            data = rooms.filter(r => {
-                if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
-                const uiConflicts = sectionSuggestions.filter(s => {
-                    const sSelectedId = selectedTheoryRooms[s.id] || s.home_room_id || (s.theorySugg?.room?.id);
-                    return sSelectedId == r.id;
-                });
-                
-                const dbConflicts = r.theory_allocated_classes ? r.theory_allocated_classes.split(', ') : [];
-                const uiConflictNames = uiConflicts.map(s => s.display_name);
-                
-                const filteredDbConflicts = dbConflicts.filter(dbStr => {
-                    const cleanDbStr = dbStr.replace(/ [A-Z0-9]+$/, '');
-                    return !uiConflictNames.some(uiStr => dbStr.includes(uiStr) || uiStr.includes(cleanDbStr));
-                });
-                
-                const totalAllocations = uiConflictNames.length + filteredDbConflicts.length;
-                
-                const isShared = !r.department_id || r.department_id == 0;
-                if (isShared) {
-                    if (totalAllocations >= 3) return false;
-                } else {
-                    if (totalAllocations > 0) return false;
-                }
-
-                if (selectedDepartment && selectedDepartment !== 'all') {
-                    return r.department_id == selectedDepartment || !r.department_id || r.department_id == 0;
-                }
-                return true;
-            });
+            data = roomPools.availableRooms;
         }
 
+        setModalBuildingFilter('all');
+        setModalTypeFilter('all');
+        setModalSearch('');
         setStatsModal({ show: true, title, type, data });
     };
 
@@ -415,7 +315,9 @@ const SmartRoomAllocator = () => {
             if (res.data.success) {
                 setSections(res.data.data.sections);
                 setRooms(res.data.data.rooms);
+                setFallbackTheoryRooms(res.data.data.fallbackTheoryRooms || []);
                 setLabRooms(res.data.data.labRooms || []);
+                setAllSharedRooms(res.data.data.allSharedRooms || []);
                 setLabSubjects(res.data.data.labSubjects || []);
             }
         } catch (error) {
@@ -473,7 +375,7 @@ const SmartRoomAllocator = () => {
         return conflicts;
     };
 
-    const handleSaveAllocations = async () => {
+    const saveAllocationsToServer = async (theoryOverrides = selectedTheoryRooms, labOverrides = selectedLabRooms, successMsg = 'Room allocations saved successfully!') => {
         try {
             setIsSaving(true);
             const theoryAllocations = [];
@@ -481,7 +383,7 @@ const SmartRoomAllocator = () => {
 
             sectionSuggestions.forEach(item => {
                 if (!item.noStrength && !item.isOnline) {
-                    let theoryRoomId = selectedTheoryRooms[item.id] !== undefined ? selectedTheoryRooms[item.id] : (item.home_room_id || (item.theorySugg?.room?.id) || null);
+                    let theoryRoomId = theoryOverrides[item.id] !== undefined ? theoryOverrides[item.id] : (item.home_room_id || (item.theorySugg?.room?.id) || null);
                     if (theoryRoomId === 'none') theoryRoomId = null;
 
                     if (item.isMergedGroup) {
@@ -489,7 +391,7 @@ const SmartRoomAllocator = () => {
                             theoryAllocations.push({ section_id: origSec.id, room_id: theoryRoomId });
                             if (item.labSubjectSuggs) {
                                 item.labSubjectSuggs.forEach(subObj => {
-                                    const labRoomId = selectedLabRooms[`${item.id}_${subObj.subject.id}_all`] || subObj.subject.saved_room_id || (subObj.suggestions[0]?.id) || null;
+                                    const labRoomId = labOverrides[`${item.id}_${subObj.subject.id}_all`] || subObj.subject.saved_room_id || (subObj.suggestions[0]?.id) || null;
                                     subObj.originalIds.forEach(origSubId => {
                                         const origSecHasSubject = labSubjects.some(sub =>
                                             sub.id === origSubId &&
@@ -512,7 +414,7 @@ const SmartRoomAllocator = () => {
                         theoryAllocations.push({ section_id: item.id, room_id: theoryRoomId });
                         if (item.labSubjectSuggs) {
                             item.labSubjectSuggs.forEach(subObj => {
-                                const labRoomId = selectedLabRooms[`${item.id}_${subObj.subject.id}_all`] || subObj.subject.saved_room_id || (subObj.suggestions[0]?.id) || null;
+                                const labRoomId = labOverrides[`${item.id}_${subObj.subject.id}_all`] || subObj.subject.saved_room_id || (subObj.suggestions[0]?.id) || null;
                                 labAllocations.push({
                                     section_id: item.id,
                                     subject_id: subObj.subject.id,
@@ -526,7 +428,9 @@ const SmartRoomAllocator = () => {
 
             const res = await api.post('/classes/save-room-allocations', { theoryAllocations, labAllocations });
             if (res.data.success) {
-                toast.success('Room allocations saved successfully!');
+                toast.success(successMsg);
+                setSelectedTheoryRooms({});
+                setSelectedLabRooms({});
                 fetchSuggestions(); // Refresh data
             }
         } catch (error) {
@@ -535,6 +439,8 @@ const SmartRoomAllocator = () => {
             setIsSaving(false);
         }
     };
+
+    const handleSaveAllocations = () => saveAllocationsToServer(selectedTheoryRooms, selectedLabRooms);
 
     const handleUpdateStrength = async (sectionId) => {
         try {
@@ -636,76 +542,189 @@ const SmartRoomAllocator = () => {
         fetchSuggestions();
     };
 
-    const baseRoomUsage = React.useMemo(() => {
-        const usage = {};
-        rooms.forEach(r => {
-            usage[r.id] = r.theory_allocation_count || 0;
-        });
-        sections.forEach(sec => {
-            if (sec.home_room_id && usage[sec.home_room_id] !== undefined) {
-                usage[sec.home_room_id] = Math.max(0, usage[sec.home_room_id] - 1);
+    const handleApplySmartSuggestions = (autoSave = false) => {
+        if (!sectionSuggestions.length) return;
+        const nextTheory = {};
+        const nextLabs = { ...selectedLabRooms };
+        sectionSuggestions.forEach(sec => {
+            if (sec.isOnline || sec.noStrength) return;
+            if (sec.theorySugg?.room?.id) {
+                nextTheory[sec.id] = sec.theorySugg.room.id;
             }
+            (sec.labSubjectSuggs || []).forEach(subObj => {
+                const bestLabId = subObj.suggestions?.[0]?.id;
+                if (bestLabId) {
+                    nextLabs[`${sec.id}_${subObj.subject.id}_all`] = bestLabId;
+                }
+            });
         });
-        return usage;
-    }, [rooms, sections]);
+        setSelectedTheoryRooms(nextTheory);
+        setSelectedLabRooms(nextLabs);
+        if (autoSave) {
+            saveAllocationsToServer(nextTheory, nextLabs, 'All unused department rooms balanced & saved successfully!');
+        } else {
+            toast.info('Smart suggestions applied! Click "Save All Allocations" to save to database.');
+        }
+    };
+
+    const baseRoomUsage = React.useMemo(() => {
+        return computeBaseTheoryRoomUsage({
+            rooms: [...rooms, ...fallbackTheoryRooms],
+            sections
+        });
+    }, [rooms, fallbackTheoryRooms, sections]);
 
     const currentRoomAllocations = React.useMemo(() => {
         const counts = {};
         sectionSuggestions.forEach(sec => {
             if (sec.isOnline || sec.noStrength) return;
-            const roomId = selectedTheoryRooms[sec.id] || (sec.theorySugg ? sec.theorySugg.room.id : sec.home_room_id);
-            if (roomId) counts[roomId] = (counts[roomId] || 0) + 1;
+            const roomId = selectedTheoryRooms[sec.id] !== undefined
+                ? selectedTheoryRooms[sec.id]
+                : (sec.home_room_id || (sec.theorySugg ? sec.theorySugg.room.id : null));
+            if (roomId && roomId !== 'none') counts[roomId] = (counts[roomId] || 0) + 1;
         });
         return counts;
     }, [sectionSuggestions, selectedTheoryRooms]);
 
-    const overviewStats = React.useMemo(() => {
-        const stats = {
-            totalClasses: 0,
-            allocatedClasses: 0,
-            totalRooms: 0,
-            roomsUsed: 0,
-            availableRooms: 0,
-            sharedRoomsCount: 0
-        };
+    const currentLabLoadMap = React.useMemo(() => {
+        const allLabPool = labRooms.length > 0 ? labRooms : rooms.filter(r => r.room_type === 'lab');
+        const map = {};
+        allLabPool.forEach(r => {
+            map[String(r.id)] = Number(r.lab_allocation_count) || 0;
+        });
 
-        const roomUsage = {};
-
+        const subtracted = new Set();
         sectionSuggestions.forEach(sec => {
-            stats.totalClasses++;
-            if (!sec.isOnline) {
-                const theoryRoomId = sec.home_room_id;
-                if (theoryRoomId) {
-                    stats.allocatedClasses++;
-                    roomUsage[theoryRoomId] = (roomUsage[theoryRoomId] || 0) + 1;
-                }
+            if (!sec.isMergedGroup) {
+                (sec.labSubjectSuggs || []).forEach(subObj => {
+                    const savedId = subObj.subject?.saved_room_id;
+                    const k = `${sec.id}_${subObj.subject?.id}_${savedId}`;
+                    if (savedId && map[String(savedId)] !== undefined && !subtracted.has(k)) {
+                        subtracted.add(k);
+                        map[String(savedId)] = Math.max(0, map[String(savedId)] - 1);
+                    }
+                });
+            } else {
+                (sec.originalSections || []).forEach(origSec => {
+                    const raw = labSubjects.filter(sub =>
+                        sub.program_name === origSec.program_name &&
+                        sub.semester === origSec.semester &&
+                        (!sub.department_id || Number(sub.department_id) === Number(origSec.department_id)) &&
+                        (sub.section_id === null || sub.section_id === origSec.id)
+                    );
+                    raw.forEach(sub => {
+                        const k = `${sec.merge_group_id}_${sub.id}_${sub.saved_room_id}`;
+                        if (sub.saved_room_id && map[String(sub.saved_room_id)] !== undefined && !subtracted.has(k)) {
+                            subtracted.add(k);
+                            map[String(sub.saved_room_id)] = Math.max(0, map[String(sub.saved_room_id)] - 1);
+                        }
+                    });
+                });
             }
         });
 
-        stats.sharedRoomsCount = rooms.filter(r => !r.department_id || r.department_id == 0).length;
-        stats.totalRooms = rooms.filter(r => {
-            if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
-            if (selectedDepartment && selectedDepartment !== 'all') {
-                return r.department_id == selectedDepartment || (Array.isArray(r.department_ids) && r.department_ids.includes(Number(selectedDepartment))) || !r.department_id || r.department_id == 0;
+        sectionSuggestions.forEach(sec => {
+            if (sec.isOnline || sec.noStrength || !sec.labSubjectSuggs) return;
+            sec.labSubjectSuggs.forEach(subObj => {
+                const key = `${sec.id}_${subObj.subject.id}_all`;
+                const curId = selectedLabRooms[key] || subObj.subject.saved_room_id || subObj.suggestions[0]?.id;
+                if (curId) {
+                    const idKey = String(curId);
+                    map[idKey] = (map[idKey] || 0) + (subObj.weeklyBlocks || 1);
+                }
+            });
+        });
+
+        return map;
+    }, [sectionSuggestions, labRooms, rooms, labSubjects, selectedLabRooms]);
+
+    const overviewStats = React.useMemo(() => {
+        let totalClasses = 0;
+        let allocatedClasses = 0;
+
+        sectionSuggestions.forEach(sec => {
+            totalClasses++;
+            if (!sec.isOnline && sec.home_room_id) {
+                allocatedClasses++;
             }
-            return true;
-        }).length;
+        });
 
-        stats.roomsUsed = rooms.filter(r => {
-            if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
-            const base = baseRoomUsage[r.id] || 0;
-            const current = currentRoomAllocations[r.id] || 0;
-            if ((base + current) === 0) return false;
-            if (selectedDepartment && selectedDepartment !== 'all') {
-                return r.department_id == selectedDepartment || !r.department_id || r.department_id == 0;
+        const roomPools = getFilteredTheoryRoomPools({
+            rooms,
+            allSharedRooms,
+            selectedBuilding,
+            selectedDepartment,
+            baseRoomUsage,
+            currentRoomAllocations
+        });
+
+        const activeDeptIds = [...new Set(
+            sectionSuggestions
+                .filter(sec => !sec.isOnline && !sec.noStrength && sec.department_id)
+                .map(sec => String(sec.department_id))
+        )];
+        let imbalancedPendingCount = 0;
+        let imbalancedMultiCount = 0;
+        activeDeptIds.forEach(dId => {
+            const deptPool = getFilteredTheoryRoomPools({
+                rooms,
+                allSharedRooms,
+                selectedBuilding,
+                selectedDepartment: dId,
+                baseRoomUsage,
+                currentRoomAllocations
+            });
+            const multiCnt = deptPool.usedRooms.filter(
+                r => ((baseRoomUsage[r.id] || 0) + (currentRoomAllocations[r.id] || 0)) >= 2
+            ).length;
+            if (deptPool.availableRooms.length > 0 && multiCnt > 0) {
+                imbalancedPendingCount += deptPool.availableRooms.length;
+                imbalancedMultiCount += multiCnt;
             }
-            return true;
-        }).length;
+        });
 
-        stats.availableRooms = stats.totalRooms - stats.roomsUsed;
+        const allLabPool = labRooms.length > 0 ? labRooms : rooms.filter(r => r.room_type === 'lab');
+        let labMismatchCount = 0;
+        let labOverloadCount = 0;
+        const overloadedLabNamesMap = new Map();
+        sectionSuggestions.forEach(sec => {
+            if (sec.isOnline || sec.noStrength || !sec.labSubjectSuggs) return;
+            sec.labSubjectSuggs.forEach(subObj => {
+                const key = `${sec.id}_${subObj.subject.id}_all`;
+                const curId = selectedLabRooms[key] || subObj.subject.saved_room_id || subObj.suggestions[0]?.id;
+                if (!curId) return;
+                const curLab = allLabPool.find(r => String(r.id) === String(curId));
+                const bestLab = subObj.suggestions?.[0];
+                const minMargin = subObj.labStrength > 60 ? 0.85 : 0.90;
+                if (curLab && bestLab && Number(curLab.capacity) > 0 && Number(curLab.capacity) < subObj.labStrength * minMargin && Number(bestLab.capacity) > Number(curLab.capacity)) {
+                    labMismatchCount++;
+                }
+                const curLoad = currentLabLoadMap[String(curId)] || 0;
+                if (curLab && bestLab && curLoad > MAX_WEEKLY_LAB_BLOCKS && String(bestLab.id) !== String(curId)) {
+                    labOverloadCount++;
+                    overloadedLabNamesMap.set(curLab.room_number, curLoad);
+                }
+            });
+        });
 
-        return stats;
-    }, [sectionSuggestions, selectedTheoryRooms, rooms, currentRoomAllocations, baseRoomUsage, selectedDepartment]);
+        const overloadedLabSummary = Array.from(overloadedLabNamesMap.entries())
+            .map(([name, cnt]) => `${name} (${cnt}/${MAX_WEEKLY_LAB_BLOCKS})`)
+            .join(', ');
+
+        return {
+            totalClasses,
+            allocatedClasses,
+            totalRooms: roomPools.totalRooms.length,
+            roomsUsed: roomPools.usedRooms.length,
+            availableRooms: roomPools.availableRooms.length,
+            sharedRoomsCount: roomPools.sharedRooms.length,
+            multiAllocatedRoomsCount: imbalancedMultiCount,
+            imbalancedPendingCount,
+            labMismatchCount,
+            labOverloadCount,
+            overloadedLabSummary
+        };
+    }, [sectionSuggestions, rooms, labRooms, allSharedRooms, currentRoomAllocations, selectedLabRooms, currentLabLoadMap, baseRoomUsage, selectedBuilding, selectedDepartment]);
 
     return (
         <div className="page-content">
@@ -713,6 +732,24 @@ const SmartRoomAllocator = () => {
                 title="Smart Room Allocator"
                 subtitle="Intelligently suggest optimal rooms and labs based on class student strength and room capacity"
                 icon="bi-lightbulb-fill"
+                rightContent={
+                    <div className="d-flex align-items-center gap-2">
+                        <span className="text-muted small fw-semibold text-uppercase d-none d-sm-inline">Academic Session</span>
+                        <select
+                            className="form-select form-select-sm bg-white rounded-pill border px-3 shadow-sm w-auto fw-semibold"
+                            style={{ minWidth: '175px', color: 'var(--text-primary)' }}
+                            value={selectedSession}
+                            onChange={(e) => {
+                                setSelectedSession(e.target.value);
+                                setSelectedSemester('all');
+                            }}
+                        >
+                            {sessions.map(s => (
+                                <option key={s.id} value={s.id}>{s.name} {s.is_active ? '(Active)' : ''}</option>
+                            ))}
+                        </select>
+                    </div>
+                }
             />
 
             {sectionSuggestions.length > 0 && !loading && (
@@ -763,11 +800,11 @@ const SmartRoomAllocator = () => {
                         </div>
                     </div>
                     <div className="col-md-2 col-6">
-                        <div className="card bg-danger bg-opacity-10 border-danger border-opacity-25 h-100 shadow-sm cursor-pointer" onClick={() => openStatsModal('shared', 'Shared Rooms')} style={{ cursor: 'pointer' }}>
+                        <div className="card bg-danger bg-opacity-10 border-danger border-opacity-25 h-100 shadow-sm cursor-pointer" onClick={() => openStatsModal('shared', 'Shared Rooms (Classrooms & Labs)')} style={{ cursor: 'pointer' }}>
                             <div className="card-body py-3 text-center">
                                 <h6 className="text-danger opacity-75 mb-1">Shared Rooms</h6>
                                 <h3 className="text-danger mb-0 fw-bold">{overviewStats.sharedRoomsCount}</h3>
-                                <div className="text-danger opacity-75 mt-1" style={{ fontSize: '0.65rem', lineHeight: '1.2' }}>No specific dept</div>
+                                <div className="text-danger opacity-75 mt-1" style={{ fontSize: '0.65rem', lineHeight: '1.2' }}>General &amp; Multi-Dept</div>
                             </div>
                         </div>
                     </div>
@@ -777,14 +814,15 @@ const SmartRoomAllocator = () => {
             <div className="card mb-4">
                 <div className="card-body">
                     <div className="row g-3">
-                        <div className="col-md-4 col-sm-6">
+                        <div className={isDeptAdmin ? 'col-md-4 col-sm-6' : 'col-md-3 col-sm-6'}>
                             <label className="form-label text-muted small fw-semibold text-uppercase mb-2">Building</label>
                             <select
                                 className="form-select border-0 bg-light fw-medium"
                                 value={selectedBuilding}
                                 onChange={(e) => {
                                     setSelectedBuilding(e.target.value);
-                                    setSelectedDepartment('all'); // Reset dept when building changes
+                                    if (!isDeptAdmin) setSelectedDepartment('all'); // Reset dept when building changes
+                                    setSelectedSemester('all');
                                 }}
                             >
                                 <option value="all">All Buildings</option>
@@ -794,12 +832,15 @@ const SmartRoomAllocator = () => {
                             </select>
                         </div>
                         {!isDeptAdmin && (
-                            <div className="col-md-4 col-sm-6">
+                            <div className="col-md-3 col-sm-6">
                                 <label className="form-label text-muted small fw-semibold text-uppercase mb-2">Department</label>
                                 <select
                                     className="form-select border-0 bg-light fw-medium"
                                     value={selectedDepartment}
-                                    onChange={(e) => setSelectedDepartment(e.target.value)}
+                                    onChange={(e) => {
+                                        setSelectedDepartment(e.target.value);
+                                        setSelectedSemester('all');
+                                    }}
                                 >
                                     <option value="all">All Departments</option>
                                     {(selectedBuilding === 'all'
@@ -814,25 +855,81 @@ const SmartRoomAllocator = () => {
                                 </select>
                             </div>
                         )}
-                        <div className="col-md-4 col-sm-12">
-                            <label className="form-label text-muted small fw-semibold text-uppercase mb-2">Academic Session</label>
+                        <div className={isDeptAdmin ? 'col-md-4 col-sm-6' : 'col-md-3 col-sm-6'}>
+                            <label className="form-label text-muted small fw-semibold text-uppercase mb-2">Semester / Year</label>
                             <select
-                                className="form-select"
-                                value={selectedSession}
-                                onChange={(e) => setSelectedSession(e.target.value)}
+                                className="form-select border-0 bg-light fw-medium"
+                                value={selectedSemester}
+                                onChange={(e) => setSelectedSemester(e.target.value)}
                             >
-                                {sessions.map(s => (
-                                    <option key={s.id} value={s.id}>{s.name} {s.is_active ? '(Active)' : ''}</option>
+                                <option value="all">All Semesters ({sectionSuggestions.length})</option>
+                                {semesterOptions.map(opt => (
+                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
                                 ))}
                             </select>
+                        </div>
+                        <div className={isDeptAdmin ? 'col-md-4 col-sm-12' : 'col-md-3 col-sm-6'}>
+                            <label className="form-label text-muted small fw-semibold text-uppercase mb-2">Search Class</label>
+                            <input
+                                type="text"
+                                className="form-control border-0 bg-light"
+                                placeholder="e.g., MCA, BTech..."
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                            />
                         </div>
                     </div>
                 </div>
             </div>
 
+            {sectionSuggestions.length > 0 && !loading && ((overviewStats.imbalancedPendingCount > 0 && overviewStats.multiAllocatedRoomsCount > 0) || overviewStats.labMismatchCount > 0 || overviewStats.labOverloadCount > 0) && (
+                <div className="alert alert-warning border-warning shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+                    <div className="d-flex align-items-start gap-2">
+                        <i className="bi bi-exclamation-triangle-fill fs-5 text-warning-emphasis mt-1"></i>
+                        <div>
+                            <div className="fw-bold text-dark">
+                                {overviewStats.imbalancedPendingCount > 0 && overviewStats.multiAllocatedRoomsCount > 0
+                                    ? `${overviewStats.imbalancedPendingCount} Department Classroom(s) Are Pending/Free While ${overviewStats.multiAllocatedRoomsCount} Room(s) Have 2+ Saved Classes`
+                                    : overviewStats.labOverloadCount > 0
+                                        ? `Lab Weekly Slot Overload: ${overviewStats.overloadedLabSummary} Exceeds ${MAX_WEEKLY_LAB_BLOCKS} Slots/Week (${overviewStats.labOverloadCount} lab(s) need rebalancing)`
+                                        : `${overviewStats.labMismatchCount} Lab Allocation(s) Are Assigned to Labs Smaller Than Class Strength Margin`}
+                            </div>
+                            <div className="small text-muted">
+                                Click <strong>Auto-Balance &amp; Save Rooms</strong> to distribute theory &amp; lab allocations evenly across all capacity-matched rooms (max {MAX_WEEKLY_LAB_BLOCKS} lab blocks/week per lab).
+                            </div>
+                        </div>
+                    </div>
+                    <div className="d-flex gap-2">
+                        <button
+                            className="btn btn-sm btn-outline-dark fw-semibold"
+                            onClick={() => handleApplySmartSuggestions(false)}
+                            disabled={isSaving}
+                        >
+                            Preview Suggestions
+                        </button>
+                        <button
+                            className="btn btn-sm btn-warning fw-bold text-dark shadow-sm"
+                            onClick={() => handleApplySmartSuggestions(true)}
+                            disabled={isSaving}
+                        >
+                            <i className="bi bi-magic me-1"></i>
+                            {isSaving ? 'Balancing...' : 'Auto-Balance & Save Rooms'}
+                        </button>
+                    </div>
+                </div>
+            )}
+
             <div className="card shadow-sm border-0 rounded-3">
-                <div className="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
-                    <h5 className="mb-0 fw-bold"><i className="bi bi-magic text-warning me-2"></i> Room Suggestions</h5>
+                <div className="card-header bg-white border-bottom py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h5 className="mb-0 fw-bold d-flex align-items-center gap-2">
+                        <i className="bi bi-magic text-warning"></i>
+                        <span>Room Suggestions</span>
+                        {sectionSuggestions.length > 0 && !loading && (
+                            <span className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 rounded-pill fs-6 fw-semibold px-3 py-1">
+                                {displayedSuggestions.length} / {sectionSuggestions.length}
+                            </span>
+                        )}
+                    </h5>
                     {sectionSuggestions.length > 0 && !loading && (
                         <div className="d-flex gap-2">
                             <button
@@ -843,6 +940,15 @@ const SmartRoomAllocator = () => {
                             >
                                 <i className="bi bi-eraser me-md-2"></i>
                                 <span className="d-none d-md-inline">Clear All</span>
+                            </button>
+                            <button
+                                className="btn btn-sm btn-outline-primary d-inline-flex align-items-center justify-content-center"
+                                onClick={() => handleApplySmartSuggestions(false)}
+                                disabled={isSaving}
+                                title="Auto-assign unused own-department rooms first across all classes"
+                            >
+                                <i className="bi bi-magic me-md-2"></i>
+                                <span className="d-none d-md-inline">Apply Suggestions</span>
                             </button>
                             <button
                                 className="btn btn-sm btn-light border d-inline-flex align-items-center justify-content-center"
@@ -871,17 +977,18 @@ const SmartRoomAllocator = () => {
                             <div className="spinner-border text-primary mb-3" role="status"></div>
                             <p>Analyzing optimal room fits...</p>
                         </div>
-                    ) : sectionSuggestions.length === 0 ? (
+                    ) : displayedSuggestions.length === 0 ? (
                         <div className="text-center py-5 text-muted">
                             <i className="bi bi-box-seam fs-1 mb-3 d-block text-secondary opacity-50"></i>
-                            <p className="mb-0">No classes found for the selected department and session.</p>
+                            <p className="mb-0">No classes found for the selected filters.</p>
                         </div>
                     ) : (
                         <div className="table-responsive">
                             <table className="table table-hover align-middle mb-0">
                                 <thead className="table-light">
                                     <tr>
-                                        <th className="px-4 py-3">Class & Section</th>
+                                        <th className="ps-4 py-3 text-muted" style={{ width: '56px' }}>#</th>
+                                        <th className="px-4 py-3">Class &amp; Section</th>
                                         <th className="py-3 text-center">Strength</th>
                                         <th className="py-3">Home Room</th>
                                         <th className="py-3 text-primary">Suggested Theory Room</th>
@@ -889,12 +996,13 @@ const SmartRoomAllocator = () => {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {sectionSuggestions.map(sec => {
+                                    {displayedSuggestions.map((sec, rowIdx) => {
                                         return (
                                             <tr
                                                 key={sec.id}
                                                 className={`align-middle ${sec.isMergedGroup ? 'table-primary bg-opacity-25' : ''}`}
                                             >
+                                                <td className="ps-4 fw-semibold text-muted">{rowIdx + 1}</td>
                                                 <td className="px-4">
                                                     <div className="fw-bold text-dark">{sec.display_name}</div>
                                                 </td>
@@ -974,33 +1082,23 @@ const SmartRoomAllocator = () => {
                                                                 }}
                                                             >
                                                                 <option value="none" style={{ backgroundColor: '#fff', color: '#dc3545', fontWeight: 'bold' }}>N/A (No Permanent Room)</option>
-                                                                {rooms.filter(r => {
-                                                                    if (r.room_type === 'lab' || r.room_type === 'office' || Number(r.is_office) === 1) return false;
-                                                                    if (sec.building_id) {
-                                                                        return r.building_id === sec.building_id;
-                                                                    }
-                                                                    // Do NOT filter out by usage so users can still see all rooms, but they get a warning.
-                                                                    if (selectedDepartment && selectedDepartment !== 'all') {
-                                                                        return r.department_id == selectedDepartment || (Array.isArray(r.department_ids) && r.department_ids.includes(Number(selectedDepartment))) || !r.department_id || r.department_id == 0;
-                                                                    }
-                                                                    return true;
-                                                                }).sort((a, b) => {
-                                                                    const isSharedA = !a.department_id || a.department_id == 0;
-                                                                    const isSharedB = !b.department_id || b.department_id == 0;
-                                                                    if (isSharedA && !isSharedB) return 1;
-                                                                    if (!isSharedA && isSharedB) return -1;
-                                                                    const deptA = a.department_name || '';
-                                                                    const deptB = b.department_name || '';
-                                                                    if (deptA < deptB) return -1;
-                                                                    if (deptA > deptB) return 1;
-                                                                    return a.capacity - b.capacity;
+                                                                {getSelectableTheoryRooms({
+                                                                    rooms,
+                                                                    fallbackTheoryRooms,
+                                                                    item: sec,
+                                                                    selectedBuilding,
+                                                                    selectedDepartment
                                                                 }).map(r => {
-                                                                    const isShared = !r.department_id || r.department_id == 0;
+                                                                    const isShared = r._tier === 2;
+                                                                    const isOtherDept = r._tier === 3;
+                                                                    const isMultiDept = r._tier === 1;
                                                                     let buildingText = (!selectedBuilding || selectedBuilding === 'all') && r.building_name ? ` (${r.building_name})` : '';
                                                                     let deptText = '';
                                                                     if (isShared) {
                                                                         deptText = ' [Shared]';
-                                                                    } else if (!selectedDepartment || selectedDepartment === 'all') {
+                                                                    } else if (isOtherDept) {
+                                                                        deptText = ` [Other Dept: ${r.department_short_code || r.department_name || 'Other'}]`;
+                                                                    } else if (isMultiDept || !selectedDepartment || selectedDepartment === 'all') {
                                                                         deptText = ` [${r.department_short_code || 'Own Dept'}]`;
                                                                     }
 
@@ -1009,8 +1107,8 @@ const SmartRoomAllocator = () => {
                                                                             key={r.id}
                                                                             value={r.id}
                                                                             style={{
-                                                                                backgroundColor: isShared ? '#fffbeb' : '#f0fdf4',
-                                                                                color: isShared ? '#b45309' : '#15803d',
+                                                                                backgroundColor: isOtherDept ? '#fef2f2' : (isShared ? '#fffbeb' : (isMultiDept ? '#eff6ff' : '#f0fdf4')),
+                                                                                color: isOtherDept ? '#b91c1c' : (isShared ? '#b45309' : (isMultiDept ? '#1d4ed8' : '#15803d')),
                                                                                 fontWeight: 'bold'
                                                                             }}
                                                                         >
@@ -1032,14 +1130,17 @@ const SmartRoomAllocator = () => {
                                                                         </div>
                                                                     );
                                                                 }
-                                                                const roomObj = rooms.find(r => r.id == currentRoomId);
-                                                                const isSharedRoom = roomObj && (!roomObj.department_id || roomObj.department_id == 0);
+                                                                const roomObj = [...rooms, ...fallbackTheoryRooms].find(r => r.id == currentRoomId);
+                                                                const roomTier = roomObj ? getTheoryRoomTier(roomObj, (selectedDepartment && selectedDepartment !== 'all') ? selectedDepartment : sec.department_id) : 2;
+                                                                const isSharedRoomObj = roomTier === 2;
+                                                                const isOtherDeptObj = roomTier === 3;
+                                                                const isMultiDeptObj = roomTier === 1;
                                                                 const conflicts = getTheoryConflicts(currentRoomId, sec.id);
 
                                                                 let bufferRatio = 0.85;
                                                                 const semNum = parseInt(sec.semester, 10);
-                                                                if (!isNaN(semNum) && semNum > 5) {
-                                                                    bufferRatio = 0.75;
+                                                                if (!isNaN(semNum) && semNum >= 6) {
+                                                                    bufferRatio = 0.70;
                                                                 }
                                                                 const adjustedStrength = (sec.student_strength || 0) * bufferRatio;
 
@@ -1047,8 +1148,12 @@ const SmartRoomAllocator = () => {
                                                                     <>
                                                                         {roomObj && (
                                                                             <div className="mb-1 d-flex gap-1 flex-wrap">
-                                                                                {isSharedRoom ? (
+                                                                                {isSharedRoomObj ? (
                                                                                     <span className="badge bg-warning text-dark border border-warning small"><i className="bi bi-diagram-3-fill me-1"></i>Shared Room</span>
+                                                                                ) : isOtherDeptObj ? (
+                                                                                    <span className="badge bg-danger bg-opacity-10 text-danger border border-danger small"><i className="bi bi-building-exclamation me-1"></i>Other Dept: {roomObj.department_short_code || roomObj.department_name || 'Other'}</span>
+                                                                                ) : isMultiDeptObj ? (
+                                                                                    <span className="badge bg-info bg-opacity-10 text-info-emphasis border border-info small"><i className="bi bi-building-gear me-1"></i>{roomObj.department_short_code || roomObj.department_name || 'Multi-Dept'}</span>
                                                                                 ) : (
                                                                                     <span className="badge bg-success text-white border border-success small"><i className="bi bi-building-check me-1"></i>{roomObj.department_short_code || roomObj.department_name || 'Own Dept'}</span>
                                                                                 )}
@@ -1062,11 +1167,7 @@ const SmartRoomAllocator = () => {
                                                                         )}
                                                                         {(() => {
                                                                             const uiConflicts = getTheoryConflicts(currentRoomId, sec.id);
-                                                                            const dbConflicts = roomObj && roomObj.theory_allocated_classes ? roomObj.theory_allocated_classes.split(', ') : [];
-                                                                            const filteredDbConflicts = dbConflicts.filter(dbStr => {
-                                                                                const cleanDbStr = dbStr.replace(/ [A-Z0-9]+$/, '');
-                                                                                return !uiConflicts.some(uiStr => dbStr.includes(uiStr) || uiStr.includes(cleanDbStr));
-                                                                            });
+                                                                            const filteredDbConflicts = filterExternalDbConflicts(roomObj, sections, uiConflicts);
                                                                             const allConflicts = [...uiConflicts, ...filteredDbConflicts];
                                                                             if (allConflicts.length === 0) return null;
 
@@ -1125,28 +1226,98 @@ const SmartRoomAllocator = () => {
             </div>
 
             {/* Stats Details Modal */}
-            {statsModal.show && (
+            {statsModal.show && (() => {
+                const isSectionTable = ['total', 'allocated', 'pending', 'online'].includes(statsModal.type);
+                const modalBuildings = !isSectionTable
+                    ? [...new Set(statsModal.data.map(r => r.building_name).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+                    : [];
+                const hasAnyLabs = !isSectionTable && statsModal.data.some(r => r.room_type === 'lab');
+                const needle = modalSearch.trim().toLowerCase();
+                const filteredModalData = isSectionTable
+                    ? statsModal.data
+                    : statsModal.data.filter(item => {
+                        if (modalBuildingFilter !== 'all' && item.building_name !== modalBuildingFilter) return false;
+                        if (modalTypeFilter === 'theory' && item.room_type === 'lab') return false;
+                        if (modalTypeFilter === 'lab' && item.room_type !== 'lab') return false;
+                        if (needle) {
+                            const hay = `${item.room_number || ''} ${item.building_name || ''} ${item.department_short_code || ''} ${item.department_name || ''} ${item.lab_type || ''}`.toLowerCase();
+                            if (!hay.includes(needle)) return false;
+                        }
+                        return true;
+                    });
+
+                return (
                 <div className="modal fade show" style={{ display: 'block', backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }} tabIndex="-1">
-                    <div className="modal-dialog modal-lg modal-dialog-scrollable modal-dialog-centered">
+                    <div className="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
                         <div className="modal-content border-0 shadow-lg">
                             <div className="modal-header bg-light d-flex justify-content-between align-items-center">
                                 <h5 className="modal-title fw-bold m-0 text-dark">
                                     <i className="bi bi-info-circle text-primary me-2"></i> {statsModal.title}
+                                    <span className="badge bg-primary bg-opacity-10 text-primary ms-2 fs-6">{filteredModalData.length}</span>
                                 </h5>
                                 <button type="button" className="btn-close" onClick={() => setStatsModal({ ...statsModal, show: false })}></button>
                             </div>
+                            {!isSectionTable && statsModal.data.length > 0 && (
+                                <div className="px-4 py-2 bg-white border-bottom d-flex flex-wrap align-items-center gap-2">
+                                    {modalBuildings.length > 1 && (
+                                        <select
+                                            className="form-select form-select-sm w-auto bg-light fw-medium"
+                                            value={modalBuildingFilter}
+                                            onChange={(e) => setModalBuildingFilter(e.target.value)}
+                                        >
+                                            <option value="all">All Buildings ({statsModal.data.length})</option>
+                                            {modalBuildings.map(b => (
+                                                <option key={b} value={b}>{b}</option>
+                                            ))}
+                                        </select>
+                                    )}
+                                    {(statsModal.type === 'shared' || hasAnyLabs) && (
+                                        <div className="btn-group btn-group-sm" role="group">
+                                            <button
+                                                type="button"
+                                                className={`btn ${modalTypeFilter === 'all' ? 'btn-primary' : 'btn-outline-secondary'}`}
+                                                onClick={() => setModalTypeFilter('all')}
+                                            >
+                                                All
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className={`btn ${modalTypeFilter === 'theory' ? 'btn-primary' : 'btn-outline-secondary'}`}
+                                                onClick={() => setModalTypeFilter('theory')}
+                                            >
+                                                Classrooms
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className={`btn ${modalTypeFilter === 'lab' ? 'btn-primary' : 'btn-outline-secondary'}`}
+                                                onClick={() => setModalTypeFilter('lab')}
+                                            >
+                                                Laboratories
+                                            </button>
+                                        </div>
+                                    )}
+                                    <input
+                                        type="text"
+                                        className="form-control form-control-sm bg-light ms-auto"
+                                        style={{ maxWidth: '240px' }}
+                                        placeholder="Filter room, lab type, block..."
+                                        value={modalSearch}
+                                        onChange={(e) => setModalSearch(e.target.value)}
+                                    />
+                                </div>
+                            )}
                             <div className="modal-body p-0">
-                                {statsModal.data.length === 0 ? (
+                                {filteredModalData.length === 0 ? (
                                     <div className="text-center py-5 text-muted">No details available.</div>
                                 ) : (
                                     <div className="table-responsive">
                                         <table className="table table-hover align-middle mb-0">
                                             <thead className="table-light">
                                                 <tr>
-                                                    {['total', 'allocated', 'pending', 'online'].includes(statsModal.type) ? (
+                                                    {isSectionTable ? (
                                                         <>
                                                             <th className="px-4 py-3" style={{ width: '60px' }}>S.No.</th>
-                                                            <th className="py-3">Class & Section</th>
+                                                            <th className="py-3">Class &amp; Section</th>
                                                             <th className="py-3">Strength</th>
                                                             <th className="py-3">Current Status</th>
                                                             <th className="py-3">Room</th>
@@ -1155,6 +1326,7 @@ const SmartRoomAllocator = () => {
                                                         <>
                                                             <th className="px-4 py-3" style={{ width: '60px' }}>S.No.</th>
                                                             <th className="py-3">Room Number</th>
+                                                            <th className="py-3">Type</th>
                                                             <th className="py-3">Capacity</th>
                                                             <th className="py-3">Department</th>
                                                             <th className="py-3">Building</th>
@@ -1164,26 +1336,21 @@ const SmartRoomAllocator = () => {
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                {statsModal.data.map((item, idx) => {
+                                                {filteredModalData.map((item, idx) => {
                                                     let rowClass = "";
                                                     let allConflicts = [];
                                                     let totalAllocations = 0;
-                                                    const isSectionTable = ['total', 'allocated', 'pending', 'online'].includes(statsModal.type);
                                                     const roomId = isSectionTable ? item.home_room_id : item.id;
                                                     
                                                     if (roomId) {
-                                                        const room = rooms.find(r => r.id === roomId);
+                                                        const room = [...rooms, ...fallbackTheoryRooms, ...allSharedRooms].find(r => r.id === roomId);
                                                         if (room) {
                                                             const uiConflicts = sectionSuggestions.filter(s => {
-                                                                const sSelectedId = selectedTheoryRooms[s.id] || s.home_room_id || (s.theorySugg?.room?.id);
+                                                                const sSelectedId = selectedTheoryRooms[s.id] !== undefined ? selectedTheoryRooms[s.id] : (s.home_room_id || (s.theorySugg?.room?.id));
                                                                 return sSelectedId == room.id;
                                                             });
-                                                            const dbConflicts = room.theory_allocated_classes ? room.theory_allocated_classes.split(', ') : [];
                                                             const uiConflictNames = uiConflicts.map(s => s.display_name);
-                                                            const filteredDbConflicts = dbConflicts.filter(dbStr => {
-                                                                const cleanDbStr = dbStr.replace(/ [A-Z0-9]+$/, '');
-                                                                return !uiConflictNames.some(uiStr => dbStr.includes(uiStr) || uiStr.includes(cleanDbStr));
-                                                            });
+                                                            const filteredDbConflicts = filterExternalDbConflicts(room, sections, uiConflictNames);
                                                             
                                                             allConflicts = [...uiConflictNames, ...filteredDbConflicts];
                                                             totalAllocations = allConflicts.length;
@@ -1240,15 +1407,33 @@ const SmartRoomAllocator = () => {
                                                             <>
                                                                 <td className="px-4 py-3 text-muted">{idx + 1}</td>
                                                                 <td className="py-3 fw-medium">
-                                                                    <i className="bi bi-door-open text-primary me-2"></i>{item.room_number}
+                                                                    <i className={`bi ${item.room_type === 'lab' ? 'bi-pc-display text-info' : 'bi-door-open text-primary'} me-2`}></i>
+                                                                    {item.room_number}
+                                                                </td>
+                                                                <td className="py-3">
+                                                                    {item.room_type === 'lab' ? (
+                                                                        <span className="badge bg-info bg-opacity-10 text-info-emphasis border border-info-subtle">
+                                                                            Laboratory{item.lab_type ? ` (${item.lab_type})` : ''}
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle">
+                                                                            Classroom
+                                                                        </span>
+                                                                    )}
                                                                 </td>
                                                                 <td className="py-3 text-muted">{item.capacity}</td>
                                                                 <td className="py-3">
-                                                                    {(!item.department_id || item.department_id == 0) ? (
-                                                                        <span className="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25">Shared Room</span>
-                                                                    ) : (
-                                                                        <span className="text-muted fw-medium">{item.department_short_code || departments?.find(d => d.id == item.department_id)?.short_code || item.department_name || 'Unknown'}</span>
-                                                                    )}
+                                                                    {(() => {
+                                                                        const dIds = getRoomDeptIds(item);
+                                                                        if (dIds.length === 0) {
+                                                                            return <span className="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25">Shared (All)</span>;
+                                                                        }
+                                                                        const label = item.department_short_code || departments?.find(d => d.id == item.department_id)?.short_code || item.department_name || 'Unknown';
+                                                                        if (dIds.length > 1) {
+                                                                            return <span className="badge bg-info bg-opacity-10 text-info-emphasis border border-info-subtle"><i className="bi bi-diagram-3-fill me-1"></i>{label}</span>;
+                                                                        }
+                                                                        return <span className="text-muted fw-medium">{label}</span>;
+                                                                    })()}
                                                                 </td>
                                                                 <td className="py-3">
                                                                     <span className="badge bg-light text-dark border">{item.building_name || 'N/A'}</span>
@@ -1256,15 +1441,14 @@ const SmartRoomAllocator = () => {
                                                                 <td className="py-3">
                                                                     <div className="d-flex flex-wrap gap-1">
                                                                         {(() => {
-                                                                            const uiConflicts = getTheoryConflicts(item.id, null);
-                                                                            const dbConflicts = item.theory_allocated_classes ? item.theory_allocated_classes.split(', ') : [];
-                                                                            const filteredDbConflicts = dbConflicts.filter(dbStr => {
-                                                                                const cleanDbStr = dbStr.replace(/ [A-Z0-9]+$/, '');
-                                                                                return !uiConflicts.some(uiStr => dbStr.includes(uiStr) || uiStr.includes(cleanDbStr));
-                                                                            });
-                                                                            const allConflicts = [...uiConflicts, ...filteredDbConflicts];
-                                                                            if (allConflicts.length === 0) return <span className="text-muted fst-italic">None</span>;
-                                                                            return allConflicts.map((c, i) => (
+                                                                            const uiConflicts = item.room_type === 'lab' ? [] : getTheoryConflicts(item.id, null);
+                                                                            const filteredDbConflicts = item.room_type === 'lab' ? [] : filterExternalDbConflicts(item, sections, uiConflicts);
+                                                                            const labAllocs = item.lab_allocated_classes
+                                                                                ? String(item.lab_allocated_classes).split(', ').map(s => s.trim()).filter(Boolean)
+                                                                                : [];
+                                                                            const allModalConflicts = [...new Set([...uiConflicts, ...filteredDbConflicts, ...labAllocs])];
+                                                                            if (allModalConflicts.length === 0) return <span className="text-muted fst-italic">None</span>;
+                                                                            return allModalConflicts.map((c, i) => (
                                                                                 <span key={i} className="badge bg-info bg-opacity-10 text-info-emphasis border border-info-subtle">{c}</span>
                                                                             ));
                                                                         })()}
@@ -1283,7 +1467,8 @@ const SmartRoomAllocator = () => {
                         </div>
                     </div>
                 </div>
-            )}
+                );
+            })()}
 
             {/* Lab Suggestions Modal */}
             {showLabModal && activeSection && (
@@ -1302,16 +1487,32 @@ const SmartRoomAllocator = () => {
                                     <div className="accordion" id="labSubjectsAccordion">
                                         {activeSection.labSubjectSuggs.map((labSubj, subjIdx) => {
                                             const isExpanded = expandedLabSubject === null ? subjIdx === 0 : expandedLabSubject === labSubj.subject.id + '_all';
+                                            const keyForLabHeader = `${activeSection.id}_${labSubj.subject.id}_all`;
+                                            const curLabId = selectedLabRooms[keyForLabHeader] || labSubj.subject.saved_room_id || labSubj.suggestions[0]?.id;
+                                            const allLabPoolModal = labRooms.length > 0 ? labRooms : rooms.filter(r => r.room_type === 'lab');
+                                            const curLabObj = curLabId ? allLabPoolModal.find(r => String(r.id) === String(curLabId)) : null;
+                                            const subjMargin = labSubj.labStrength > 60 ? 0.85 : 0.90;
+                                            const isCurLabTooSmall = Boolean(curLabObj && Number(curLabObj.capacity) > 0 && Number(curLabObj.capacity) < labSubj.labStrength * subjMargin);
+                                            const curLabLoad = curLabId ? (currentLabLoadMap[String(curLabId)] || 0) : 0;
+                                            const isCurLabOverloaded = curLabLoad > MAX_WEEKLY_LAB_BLOCKS;
                                             return (
                                                 <div className="accordion-item mb-3 border-0 shadow-sm rounded overflow-hidden" key={labSubj.subject.id + '_all'}>
                                                     <h2 className="accordion-header">
                                                         <button
-                                                            className={`accordion-button ${!isExpanded ? 'collapsed' : ''} bg-light fw-bold`}
+                                                            className={`accordion-button ${!isExpanded ? 'collapsed' : ''} bg-light fw-bold d-flex align-items-center gap-2`}
                                                             type="button"
                                                             onClick={() => setExpandedLabSubject(isExpanded ? 'none' : labSubj.subject.id + '_all')}
                                                         >
-                                                            <i className="bi bi-journal-code text-primary me-2 fs-5"></i>
-                                                            {labSubj.subject.full_name} ({labSubj.subject.short_code})
+                                                            <i className="bi bi-journal-code text-primary fs-5"></i>
+                                                            <span>{labSubj.subject.full_name} ({labSubj.subject.short_code})</span>
+                                                            <span className="badge bg-secondary bg-opacity-10 text-dark border ms-2" style={{ fontSize: '0.72rem' }}>
+                                                                {labSubj.labStrength} students{activeSection.isMergedGroup ? (labSubj.isSharedInGroup ? ' · Shared' : ' · Single Section') : ''}
+                                                            </span>
+                                                            {curLabObj && (
+                                                                <span className={`badge ${(isCurLabTooSmall || isCurLabOverloaded) ? 'bg-danger text-white' : 'bg-success bg-opacity-10 text-success border border-success-subtle'} ms-auto me-2`} style={{ fontSize: '0.72rem' }}>
+                                                                    {curLabObj.room_number} (Cap: {curLabObj.capacity}){isCurLabTooSmall ? ' · Too Small' : isCurLabOverloaded ? ` · Overloaded ${curLabLoad}/${MAX_WEEKLY_LAB_BLOCKS}` : ''}
+                                                                </span>
+                                                            )}
                                                         </button>
                                                     </h2>
                                                     <div className={`accordion-collapse collapse ${isExpanded ? 'show' : ''}`}>
@@ -1369,8 +1570,14 @@ const SmartRoomAllocator = () => {
                                                                                                         </div>
                                                                                                     </div>
                                                                                                     <div className="text-muted small ms-4">
-                                                                                                        Capacity: <strong>{lab.capacity}</strong> | Total Usage: <strong>{lab.lab_allocation_count || 0}</strong>{lab.lab_type ? <> | Type: <strong className="text-primary">{lab.lab_type}</strong></> : null}
+                                                                                                        Capacity: <strong>{lab.capacity}</strong> | Planned: <strong>{conflicts.length + (isSelected ? 1 : 0)}</strong> | DB Usage: <strong>{lab.lab_allocation_count || 0}</strong>{lab.lab_type ? <> | Type: <strong className="text-primary">{lab.lab_type}</strong></> : null}
                                                                                                     </div>
+                                                                                                    {Number(lab.capacity) > 0 && Number(lab.capacity) < labSubj.labStrength * (labSubj.labStrength > 60 ? 0.85 : 0.90) && (
+                                                                                                        <div className="text-danger small fw-semibold mt-1 ms-4">
+                                                                                                            <i className="bi bi-exclamation-triangle-fill me-1"></i>
+                                                                                                            Capacity ({lab.capacity}) is smaller than {labSubj.labStrength} students (&gt;{labSubj.labStrength > 60 ? '15%' : '10%'} short)
+                                                                                                        </div>
+                                                                                                    )}
                                                                                                     {isSelected && conflicts.length > 0 && (
                                                                                                         <div className="text-danger small fw-semibold mt-2 ms-4">
                                                                                                             <div className="mb-1"><i className="bi bi-exclamation-circle-fill me-1"></i>Also allocated to:</div>
@@ -1403,14 +1610,32 @@ const SmartRoomAllocator = () => {
                                     </div>
                                 )}
                             </div>
-                            <div className="modal-footer border-top-0 bg-light rounded-bottom">
-                                <button type="button" className="btn btn-secondary" onClick={() => setShowLabModal(false)}>Close</button>
-                                <button type="button" className="btn btn-primary" onClick={() => {
-                                    setShowLabModal(false);
-                                    toast.success('Lab selections saved temporarily. Click "Save All Allocations" to confirm.', { autoClose: 3000 });
-                                }}>
-                                    <i className="bi bi-check-circle me-1"></i> Save
+                            <div className="modal-footer border-top-0 bg-light rounded-bottom d-flex justify-content-between flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    className="btn btn-outline-primary btn-sm"
+                                    onClick={() => {
+                                        const updates = { ...selectedLabRooms };
+                                        (activeSection.labSubjectSuggs || []).forEach(subObj => {
+                                            if (subObj.suggestions?.[0]?.id) {
+                                                updates[`${activeSection.id}_${subObj.subject.id}_all`] = subObj.suggestions[0].id;
+                                            }
+                                        });
+                                        setSelectedLabRooms(updates);
+                                        toast.info('Balanced Best Match labs selected for this class.');
+                                    }}
+                                >
+                                    <i className="bi bi-magic me-1"></i> Pick Balanced Labs
                                 </button>
+                                <div className="d-flex gap-2 ms-auto">
+                                    <button type="button" className="btn btn-secondary" onClick={() => setShowLabModal(false)}>Close</button>
+                                    <button type="button" className="btn btn-primary" onClick={() => {
+                                        setShowLabModal(false);
+                                        toast.success('Lab selections saved temporarily. Click "Save All Allocations" to confirm.', { autoClose: 3000 });
+                                    }}>
+                                        <i className="bi bi-check-circle me-1"></i> Save
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>

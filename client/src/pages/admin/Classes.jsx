@@ -12,6 +12,7 @@ import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../../context/AuthContext';
 import { exportToExcel } from '../../utils/exportToExcel';
+import ElectiveSplitConfigurator from '../../components/classes/ElectiveSplitConfigurator';
 
 const Classes = () => {
     const { user } = useAuth();
@@ -73,6 +74,7 @@ const Classes = () => {
 
     const [availableElectives, setAvailableElectives] = useState([]);
     const [selectedElectives, setSelectedElectives] = useState([]);
+    const [electiveConfigs, setElectiveConfigs] = useState([]);
 
     const { register, control, handleSubmit, reset, setValue, watch, formState: { errors, isSubmitting } } = useForm({
         defaultValues: {
@@ -164,6 +166,8 @@ const Classes = () => {
     const watchProgram = watch('program_name');
     const watchSemester = watch('semester');
     const watchTermType = watch('term_type') || 'semester';
+    const watchSections = watch('sections') || [];
+    const totalClassStrength = watchSections.reduce((sum, s) => sum + (parseInt(s?.student_strength, 10) || 0), 0);
 
     useEffect(() => {
         const fetchElectives = async () => {
@@ -184,14 +188,22 @@ const Classes = () => {
     }, [watchDept, watchProgram, watchSemester]);
 
     const toggleElective = (id) => {
-        setSelectedElectives(prev =>
-            prev.includes(id) ? prev.filter(e => e !== id) : [...prev, id]
-        );
+        setSelectedElectives(prev => {
+            const exists = prev.includes(id);
+            const nextIds = exists ? prev.filter(e => e !== id) : [...prev, id];
+            setElectiveConfigs(prevCfg => {
+                if (exists) return prevCfg.filter(c => Number(c.subject_id) !== Number(id));
+                if (prevCfg.some(c => Number(c.subject_id) === Number(id))) return prevCfg;
+                return [...prevCfg, { subject_id: id, elective_group: 'STANDALONE', student_percent: '', student_count: '', batch_code: '' }];
+            });
+            return nextIds;
+        });
     };
 
     const openAddModal = () => {
         setEditItem(null);
         setSelectedElectives([]);
+        setElectiveConfigs([]);
         reset({
             department_id: deptFilter || (isDeptAdmin ? user.department_id : ''),
             session_id: sessionFilter || '',
@@ -217,7 +229,12 @@ const Classes = () => {
             if (res.data.success) {
                 const fullClass = res.data.data;
                 setEditItem(fullClass);
-                setSelectedElectives(fullClass.elective_subject_ids || []);
+                const eIds = fullClass.elective_subject_ids || [];
+                setSelectedElectives(eIds);
+                const cfgs = Array.isArray(fullClass.elective_configs) && fullClass.elective_configs.length > 0
+                    ? fullClass.elective_configs
+                    : eIds.map(sid => ({ subject_id: sid, elective_group: 'STANDALONE', student_percent: '', student_count: '', batch_code: '' }));
+                setElectiveConfigs(cfgs);
                 reset({
                     department_id: fullClass.department_id,
                     session_id: fullClass.session_id,
@@ -285,6 +302,10 @@ const Classes = () => {
                     } : {})
                 })),
                 elective_subject_ids: selectedElectives,
+                elective_configs: selectedElectives.map(sid => {
+                    const found = electiveConfigs.find(c => Number(c.subject_id) === Number(sid));
+                    return found || { subject_id: sid, elective_group: 'STANDALONE', student_percent: '', student_count: '', batch_code: '' };
+                }),
                 is_active: data.is_active ? 1 : 0
             };
 
@@ -503,7 +524,6 @@ const Classes = () => {
         { label: 'Semester / Year' },
         { label: 'Sections' },
         ...(!isDeptAdmin ? [{ label: 'Batch Code / Name' }] : []),
-        { label: 'Academic Session' },
         { label: 'Actions', className: 'text-end pe-4' }
     ];
 
@@ -1118,53 +1138,31 @@ const Classes = () => {
                                         const entries = (cls.batch_details || '')
                                             .split('|||')
                                             .map(raw => {
-                                                const [secName, bCode, bName, bSession, bStart, bEnd, bCap, gCode, aDate, cName, brName] = raw.split('|~|');
+                                                const [secName, bCode, bName] = raw.split('|~|');
                                                 return {
-                                                    secName,
+                                                    secName: (secName || '').trim(),
                                                     bCode: (bCode || '').trim(),
                                                     bName: (bName || '').trim(),
-                                                    bSession: (bSession || '').trim(),
-                                                    bStart: (bStart || '').trim(),
-                                                    bEnd: (bEnd || '').trim(),
-                                                    bCap: (bCap || '').trim(),
-                                                    gCode: (gCode || '').trim(),
-                                                    aDate: (aDate || '').trim(),
-                                                    cName: (cName || '').trim(),
-                                                    brName: (brName || '').trim(),
                                                 };
                                             })
-                                            .filter(e => e.bCode || e.bName || e.bSession || e.gCode || e.bCap || e.cName || e.brName);
+                                            .filter(e => e.bCode || e.bName);
                                         if (entries.length === 0) {
                                             return <span className="text-muted small fst-italic">Not set</span>;
                                         }
                                         return (
                                             <div className="d-flex flex-column gap-1">
                                                 {entries.map((entry, idx) => (
-                                                    <div key={idx} className="d-flex flex-column gap-0 small border-start border-2 border-primary ps-2 py-0">
-                                                        <div className="d-flex align-items-center flex-wrap gap-1">
-                                                            {entry.bCode && (
-                                                                <span className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 font-monospace">
-                                                                    {entry.bCode}
-                                                                </span>
-                                                            )}
-                                                            {entry.bName && (
+                                                    <div key={idx} className="small text-nowrap">
+                                                        {entry.bCode && entry.bName ? (
+                                                            <>
+                                                                <span className="fw-semibold text-primary font-monospace">{entry.bCode}</span>
+                                                                <span className="text-muted mx-1">/</span>
                                                                 <span className="text-dark fw-medium">{entry.bName}</span>
-                                                            )}
-                                                            {entry.bSession && (
-                                                                <span className="badge bg-secondary bg-opacity-10 text-secondary border">{entry.bSession}</span>
-                                                            )}
-                                                            {entry.bCap && (
-                                                                <span className="badge bg-light text-dark border">Cap: {entry.bCap}</span>
-                                                            )}
-                                                        </div>
-                                                        {(entry.gCode || entry.bStart || entry.bEnd || entry.cName || entry.brName) && (
-                                                            <div className="text-muted" style={{ fontSize: '0.72rem' }}>
-                                                                {[
-                                                                    entry.gCode ? `Grp: ${entry.gCode}` : '',
-                                                                    (entry.cName || entry.brName) ? `${entry.cName} ${entry.brName}`.trim() : '',
-                                                                    (entry.bStart || entry.bEnd) ? `${formatDisplayDate(entry.bStart) || '?'} → ${formatDisplayDate(entry.bEnd) || '?'}` : ''
-                                                                ].filter(Boolean).join(' · ')}
-                                                            </div>
+                                                            </>
+                                                        ) : entry.bCode ? (
+                                                            <span className="fw-semibold text-primary font-monospace">{entry.bCode}</span>
+                                                        ) : (
+                                                            <span className="text-dark fw-medium">{entry.bName}</span>
                                                         )}
                                                     </div>
                                                 ))}
@@ -1173,10 +1171,6 @@ const Classes = () => {
                                     })()}
                                 </td>
                             )}
-                            <td>
-                                <div className="small">{cls.session_name}</div>
-                                {cls.session_active === 1 && <span className="badge bg-success bg-opacity-10 text-success rounded-pill px-2 mt-1">Current</span>}
-                            </td>
                             <td className="pe-4">
                                 <ActionButtons
                                     onEdit={() => openEditModal(cls)}
@@ -1314,25 +1308,15 @@ const Classes = () => {
                     </div>
                 </div>
 
-                {/* Electives */}
-                {availableElectives.length > 0 && (
-                    <div className="mb-4">
-                        <h6 className="fw-bold text-warning mb-2"><i className="bi bi-star me-2"></i>Available Elective Subjects</h6>
-                        <div className="d-flex flex-wrap gap-2">
-                            {availableElectives.map(subject => (
-                                <button
-                                    key={subject.id}
-                                    type="button"
-                                    onClick={() => toggleElective(subject.id)}
-                                    className={`btn btn-sm rounded-pill border ${selectedElectives.includes(subject.id) ? 'btn-success text-white border-success' : 'btn-light text-muted'}`}
-                                >
-                                    {selectedElectives.includes(subject.id) && <i className="bi bi-check2 me-1"></i>}
-                                    {subject.full_name} ({subject.short_code}) - <small className="opacity-75">{subject.type || (subject.subject_type === 'lab' ? 'Lab' : 'Theory')}</small>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                )}
+                {/* Electives & Parallel Split Configuration */}
+                <ElectiveSplitConfigurator
+                    availableElectives={availableElectives}
+                    selectedElectives={selectedElectives}
+                    electiveConfigs={electiveConfigs}
+                    onToggleElective={toggleElective}
+                    onChangeConfigs={setElectiveConfigs}
+                    totalClassStrength={totalClassStrength}
+                />
 
                 {/* Sections */}
                 <div className="d-flex justify-content-between align-items-center mb-3 border-top pt-4">
@@ -1478,16 +1462,20 @@ const Classes = () => {
                                         />
                                     </div>
                                     <div className="col-md-4">
-                                        <label className="form-label fw-semibold small mb-1 text-primary">Batch Name</label>
+                                        <label className="form-label fw-semibold small mb-1 text-primary">Batch Name <span className="text-muted fw-normal">(auto if blank)</span></label>
                                         <input
                                             type="text"
                                             className="form-control form-control-sm"
-                                            placeholder={`e.g., ${watchSemester || '6'}B.Tech.(CSE)${fields.length > 1 ? `-${index + 1}` : '-1'}`}
+                                            placeholder={(() => {
+                                                const sem = watchSemester ? `${watchSemester} ` : '';
+                                                const prog = watchProgram || 'BTech CSE (AI/ML)';
+                                                return fields.length > 1 ? `Auto: ${sem}${prog} ${index + 1}` : `Auto: ${sem}${prog}`;
+                                            })()}
                                             {...register(`sections.${index}.batch_name`)}
                                         />
                                     </div>
                                 </div>
-                                <div className="row g-2 mt-1">
+                                <div className="row g-2 mt-1 align-items-end">
                                     <div className="col-md-4">
                                         <label className="form-label fw-semibold small mb-1 text-primary">Batch Start Date</label>
                                         <input
@@ -1506,11 +1494,12 @@ const Classes = () => {
                                     </div>
                                     <div className="col-md-4">
                                         <label className="form-label fw-semibold small mb-1 text-primary">Add Date</label>
-                                        <input
-                                            type="date"
-                                            className="form-control form-control-sm"
-                                            {...register(`sections.${index}.add_date`)}
-                                        />
+                                        <div className="form-control form-control-sm bg-light text-muted d-flex align-items-center">
+                                            <i className="bi bi-calendar-check me-1 text-success"></i>
+                                            {watch(`sections.${index}.add_date`)
+                                                ? formatDisplayDate(watch(`sections.${index}.add_date`))
+                                                : 'Auto (Today on Save)'}
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -1915,6 +1904,9 @@ const Classes = () => {
                     fetchClasses(); // Refresh classes to see updated merge_group_ids if needed
                 }}
                 initialDepartmentId={deptFilter}
+                initialSessionId={sessionFilter}
+                sessions={sessions}
+                isDeptScoped={false}
             />
         </div>
     );

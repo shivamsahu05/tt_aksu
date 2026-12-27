@@ -255,26 +255,60 @@ const DailyTimetable = () => {
             return toast.error('Please select an active academic session and date');
         }
 
+        let regenMode = 'minimal';
         const res1 = await Swal.fire({
             title: "Regenerate Today's Timetable?",
-            text: `Are you sure you want to regenerate the timetable only for ${dayName || date}? This will recreate the schedule for only this specific day based on active constraints.`,
+            html: `
+                <p class="small text-muted mb-3">Choose how to update <strong>${dayName || date}</strong>'s timetable:</p>
+                <div class="text-start border rounded p-2 bg-light mb-2">
+                    <label class="d-flex align-items-start gap-2 mb-2" style="cursor:pointer;">
+                        <input type="radio" name="dailyRegenMode" value="minimal" checked class="mt-1" />
+                        <span>
+                            <strong class="text-primary">Minimal Update (Recommended)</strong><br/>
+                            <small class="text-muted">Keeps all unaffected classes unchanged. Updates ONLY unavailable classes/teachers &amp; changed teacher preferences.</small>
+                        </span>
+                    </label>
+                    <label class="d-flex align-items-start gap-2 mb-0" style="cursor:pointer;">
+                        <input type="radio" name="dailyRegenMode" value="full" class="mt-1" />
+                        <span>
+                            <strong class="text-danger">Full Day Rebuild</strong><br/>
+                            <small class="text-muted">Clears &amp; rebuilds every class for ${dayName || date} from scratch.</small>
+                        </span>
+                    </label>
+                </div>
+            `,
             icon: "warning",
             showCancelButton: true,
             confirmButtonColor: "#3085d6",
             cancelButtonColor: "#d33",
-            confirmButtonText: "Yes, continue (1/2)"
+            confirmButtonText: "Continue (1/2)",
+            preConfirm: () => {
+                const picked = document.querySelector('input[name="dailyRegenMode"]:checked')?.value;
+                regenMode = picked || 'minimal';
+                return regenMode;
+            }
         });
 
         if (!res1.isConfirmed) return;
 
         const res2 = await Swal.fire({
             title: "Final Confirmation (2/2)",
-            text: `Regenerating today's timetable (${dayName || date}) will overwrite today's existing classes. Do you want to proceed with regeneration?`,
+            html: `
+                <p class="mb-2">${regenMode === 'minimal' ? 'Minimal update' : 'Full rebuild'} will apply to <strong>${dayName || date}</strong> (${date}).</p>
+                <p class="small text-muted mb-2">Please type <strong class="text-danger">REGENERATE</strong> below to confirm:</p>
+            `,
+            input: 'text',
+            inputPlaceholder: 'Type REGENERATE to confirm...',
             icon: "warning",
             showCancelButton: true,
             confirmButtonColor: "#d33",
             cancelButtonColor: "#6c757d",
-            confirmButtonText: "Yes, Regenerate Now!"
+            confirmButtonText: "Confirm & Regenerate",
+            inputValidator: (value) => {
+                if (String(value || '').trim().toUpperCase() !== 'REGENERATE') {
+                    return 'Please type REGENERATE exactly to confirm!';
+                }
+            }
         });
 
         if (!res2.isConfirmed) return;
@@ -285,11 +319,12 @@ const DailyTimetable = () => {
                 session_id: selectedSession,
                 department_id: selectedDepartment || null,
                 date: date,
+                mode: regenMode,
                 unavailable_classes: unavailableClasses,
                 unavailable_teachers: unavailableTeachers
             });
             if (res.data.success) {
-                toast.success(res.data.message || 'Timetable regenerated successfully for today');
+                toast.success(res.data.message || 'Timetable updated successfully for today');
                 fetchDailyTimetable();
             }
         } catch (error) {
@@ -322,7 +357,7 @@ const DailyTimetable = () => {
 
     const fetchSchema = async () => {
         try {
-            const res = await api.get('/timetable/schema');
+            const res = await api.get(`/timetable/schema${selectedDepartment ? `?department_id=${selectedDepartment}` : ''}`);
             if (res.data.success) setSchema(res.data.data);
         } catch (error) {
             toast.error('Failed to load timetable schema');
@@ -333,6 +368,7 @@ const DailyTimetable = () => {
         if (selectedSession && date) {
             fetchDailyTimetable();
         }
+        fetchSchema();
     }, [selectedSession, date, selectedDepartment]);
 
     useEffect(() => {
@@ -368,7 +404,7 @@ const DailyTimetable = () => {
 
     const fetchDepartments = async () => {
         try {
-            const res = await api.get('/departments');
+            const res = await api.get('/departments?limit=1000');
             setDepartments(res.data.data);
         } catch (error) {
             toast.error('Failed to load departments');
@@ -757,7 +793,28 @@ const DailyTimetable = () => {
         return groupedRows;
     };
 
-    const filteredTeachersForModal = allTeachers;
+    const dailyScheduledTeacherIds = useMemo(() => {
+        const ids = new Set();
+        (timetable || []).forEach(slot => {
+            const isDummy = /class\s*teacher/i.test(slot.teacher_name || '') || /class\s*teacher/i.test(slot.teacher_short_name || '');
+            if (slot.teacher_id && !isDummy) ids.add(Number(slot.teacher_id));
+            if (slot.replacement_teacher_id) ids.add(Number(slot.replacement_teacher_id));
+        });
+        return Array.from(ids);
+    }, [timetable]);
+
+    const filteredTeachersForModal = useMemo(() => {
+        const schedSet = new Set(dailyScheduledTeacherIds);
+        const deptNum = selectedDepartment ? Number(selectedDepartment) : null;
+        return [...allTeachers]
+            .filter(t => schedSet.has(Number(t.id)))
+            .sort((a, b) => {
+                const aPrim = deptNum ? Number(a.department_id) === deptNum : true;
+                const bPrim = deptNum ? Number(b.department_id) === deptNum : true;
+                if (aPrim !== bPrim) return aPrim ? -1 : 1;
+                return String(a.full_name || '').localeCompare(String(b.full_name || ''));
+            });
+    }, [allTeachers, dailyScheduledTeacherIds, selectedDepartment]);
 
     return (
         <div className="page-content">
@@ -901,7 +958,7 @@ const DailyTimetable = () => {
                     ) : (
                         <div className="small text-muted d-none d-lg-block">
                             <i className="bi bi-info-circle me-1"></i>
-                            Click slots to cycle: <strong>Available → Preferred → Unavailable → Available</strong>
+                            <strong>Minimal Update</strong> keeps unaffected classes untouched during today's changes.
                         </div>
                     )}
                 </div>
@@ -1053,91 +1110,111 @@ const DailyTimetable = () => {
 
                                                                             if (!isMerged) {
                                                                                 const cls = primarySec;
-                                                                                const entry = timetable.find(t => t.section_id === cls.id && t.slot_order === slot.slot_order);
-                                                                                if (!entry) return <td key={slot.id} style={{ width: '120px' }}></td>;
+                                                                                const slotEntries = timetable.filter(t => t.section_id === cls.id && t.slot_order === slot.slot_order);
+                                                                                if (slotEntries.length === 0) return <td key={slot.id} style={{ width: '120px' }}></td>;
 
                                                                                 let colSpan = 1;
-                                                                                const isLab = entry.lab_group_id;
-                                                                                if (isLab) {
+                                                                                const labItem = slotEntries.find(e => e.lab_group_id);
+                                                                                if (labItem) {
                                                                                     const nextSlot = schema.slots[index + 1];
                                                                                     if (nextSlot && nextSlot.slot_type !== 'break') {
-                                                                                        const hasNextSlot = timetable.some(t => t.lab_group_id === entry.lab_group_id && t.section_id === cls.id && t.time_slot_id === nextSlot.id);
+                                                                                        const hasNextSlot = timetable.some(t => t.lab_group_id === labItem.lab_group_id && t.section_id === cls.id && t.time_slot_id === nextSlot.id);
                                                                                         if (hasNextSlot) {
                                                                                             colSpan = 2; skipSlotIds.add(nextSlot.id); skipEngagedSlotIds.add(nextSlot.id);
                                                                                         }
                                                                                     }
                                                                                 }
 
-                                                                                const baseName = entry.subject_name || entry.subject_code;
-                                                                                const shortName = getShortSubjectName(baseName);
-                                                                                const isLib = isLibraryEntry(entry);
-                                                                                const isRem = isRemedialEntry(entry);
-                                                                                const isSL = isSelfLearningEntry(entry);
-                                                                                const isEngageSubj = isEngageEntry(entry);
-                                                                                const displayName = isLib ? 'Library'
-                                                                                    : isRem ? 'REMEDIAL'
-                                                                                    : isSL ? 'Self Learning'
-                                                                                    : isEngageSubj ? 'Engage Class'
-                                                                                    : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (entry.subject_code || entry.subject_name || ''));
-                                                                                const isEngaged = !!entry.replacement_teacher_name;
-                                                                                const origTeacher = isRem ? 'Class Teacher' : (isSL || isLib) ? '' : (isLab ? (entry.teacher_name || entry.teacher_short_name || 'N/A') : (entry.teacher_short_name || 'N/A'));
-                                                                                const subTeacher = entry.replacement_teacher_name || entry.replacement_teacher_short_name || 'N/A';
-
-                                                                                const tags = [];
-                                                                                if (!isLib && !isRem && !isSL && !isEngageSubj && Number(entry.is_online) === 1) tags.push('ONLINE');
-                                                                                if (!isLib && !isRem && !isSL && !isEngageSubj && isNptelSubject(entry)) tags.push('MOOC');
-                                                                                const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
-
-                                                                                let cellClass = entry.is_on_leave ? 'table-danger' : (isLib || isRem || isSL || isEngageSubj ? '' : (isLab ? 'table-success bg-opacity-50' : 'table-primary bg-opacity-10'));
-                                                                                const cellStyle = isEngaged ? {} : (isLib || isSL ? { backgroundColor: '#e8f4f8' } : isRem ? { backgroundColor: '#fff3e0' } : isEngageSubj ? { backgroundColor: '#f3e8ff' } : {});
-                                                                                if (isEngaged) cellClass = 'bg-warning';
-
-                                                                                const entryRoomStr = formatRoomName(entry);
-                                                                                const clsHomeRoomStr = formatRoomName(cls);
+                                                                                const primaryEntry = slotEntries[0];
+                                                                                const isMulti = slotEntries.length > 1;
+                                                                                const firstIsEngaged = !isMulti && !!primaryEntry.replacement_teacher_name;
+                                                                                const firstIsLab = !isMulti && !!primaryEntry.lab_group_id;
+                                                                                const firstIsLib = isLibraryEntry(primaryEntry);
+                                                                                const firstIsRem = isRemedialEntry(primaryEntry);
+                                                                                const firstIsSL = isSelfLearningEntry(primaryEntry);
+                                                                                const firstIsEngage = isEngageEntry(primaryEntry);
+                                                                                let cellClass = isMulti ? '' : (primaryEntry.is_on_leave ? 'table-danger' : (firstIsLib || firstIsRem || firstIsSL || firstIsEngage ? '' : (firstIsLab ? 'table-success bg-opacity-50' : 'table-primary bg-opacity-10')));
+                                                                                const cellStyle = isMulti ? { backgroundColor: '#f8fafc' } : (firstIsEngaged ? {} : (firstIsLib || firstIsSL ? { backgroundColor: '#e8f4f8' } : firstIsRem ? { backgroundColor: '#fff3e0' } : firstIsEngage ? { backgroundColor: '#f3e8ff' } : {}));
+                                                                                if (firstIsEngaged) cellClass = 'bg-warning';
 
                                                                                 return (
                                                                                     <td key={slot.id} colSpan={colSpan} className={`p-0 align-middle ${cellClass}`} style={{ width: `${120 * colSpan}px`, height: '100%', ...cellStyle }}>
-                                                                                        <div className="d-flex flex-column justify-content-center align-items-center p-1 w-100 h-100 text-center" style={{ minHeight: '60px' }}>
-                                                                                            <div className="fw-bold text-dark d-flex flex-wrap justify-content-center align-items-center gap-1" style={{ fontSize: '13px', maxWidth: '100%', lineHeight: '1.2' }} title={entry.subject_name}>
-                                                                                                <span>{displayName}</span>
-                                                                                                {!isLib && entryRoomStr && (isLab || entryRoomStr !== clsHomeRoomStr || entryRoomStr.includes(' - ')) && (
-                                                                                                    <span style={{ fontSize: '11px' }}>{renderRoomBadge(entryRoomStr)}</span>
-                                                                                                )}
-                                                                                                {tags.length > 0 && <span className="text-muted fw-normal" style={{ fontSize: '11px' }}>{tagStr}</span>}
-                                                                                            </div>
-                                                                                            {isEngaged ? (
-                                                                                                <>
-                                                                                                    <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '13px' }}>
-                                                                                                        {subTeacher}
+                                                                                        {slotEntries.map((entry, eIdx) => {
+                                                                                            const isLab = entry.lab_group_id;
+                                                                                            const baseName = entry.subject_name || entry.subject_code;
+                                                                                            const shortName = getShortSubjectName(baseName);
+                                                                                            const isLib = isLibraryEntry(entry);
+                                                                                            const isRem = isRemedialEntry(entry);
+                                                                                            const isSL = isSelfLearningEntry(entry);
+                                                                                            const isEngageSubj = isEngageEntry(entry);
+                                                                                            const displayName = isLib ? 'Library'
+                                                                                                : isRem ? 'REMEDIAL'
+                                                                                                : isSL ? 'Self Learning'
+                                                                                                : isEngageSubj ? 'Engage Class'
+                                                                                                : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (entry.subject_code || entry.subject_name || ''));
+                                                                                            const isEngaged = !!entry.replacement_teacher_name;
+                                                                                            const origTeacher = isRem ? 'Class Teacher' : (isSL || isLib) ? '' : (isLab ? (entry.teacher_name || entry.teacher_short_name || 'N/A') : (entry.teacher_short_name || 'N/A'));
+                                                                                            const subTeacher = entry.replacement_teacher_name || entry.replacement_teacher_short_name || 'N/A';
+
+                                                                                            const tags = [];
+                                                                                            if (!isLib && !isRem && !isSL && !isEngageSubj && Number(entry.is_online) === 1) tags.push('ONLINE');
+                                                                                            if (!isLib && !isRem && !isSL && !isEngageSubj && isNptelSubject(entry)) tags.push('MOOC');
+                                                                                            const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
+
+                                                                                            const entryRoomStr = formatRoomName(entry);
+                                                                                            const clsHomeRoomStr = formatRoomName(cls);
+                                                                                            const splitLabel = (entry.elective_student_count && Number(entry.elective_student_count) !== Number(cls.student_strength)) ? `${entry.elective_student_count} stu` : null;
+                                                                                            const itemBg = isMulti ? (isEngaged ? '#fef08a' : entry.is_on_leave ? '#fee2e2' : '#eff6ff') : undefined;
+
+                                                                                            return (
+                                                                                                <div
+                                                                                                    key={entry.id || eIdx}
+                                                                                                    className={`d-flex flex-column justify-content-center align-items-center p-1 w-100 text-center ${isMulti && eIdx < slotEntries.length - 1 ? 'border-bottom' : ''} ${!isMulti ? 'h-100' : ''}`}
+                                                                                                    style={{ minHeight: isMulti ? '44px' : '60px', ...(itemBg ? { backgroundColor: itemBg } : {}) }}
+                                                                                                >
+                                                                                                    <div className="fw-bold text-dark d-flex flex-wrap justify-content-center align-items-center gap-1" style={{ fontSize: isMulti ? '12px' : '13px', maxWidth: '100%', lineHeight: '1.2' }} title={entry.subject_name}>
+                                                                                                        <span>{displayName}</span>
+                                                                                                        {splitLabel && isMulti && <span className="badge bg-info bg-opacity-25 text-dark border" style={{ fontSize: '9.5px' }}>{splitLabel}</span>}
+                                                                                                        {!isLib && entryRoomStr && (isMulti || isLab || entryRoomStr !== clsHomeRoomStr || entryRoomStr.includes(' - ')) && (
+                                                                                                            <span style={{ fontSize: '11px' }}>{renderRoomBadge(entryRoomStr)}</span>
+                                                                                                        )}
+                                                                                                        {tags.length > 0 && <span className="text-muted fw-normal" style={{ fontSize: '11px' }}>{tagStr}</span>}
                                                                                                     </div>
-                                                                                                    <button 
-                                                                                                        className="btn btn-sm btn-outline-danger px-1 py-0 mt-1 d-block w-100 shadow-sm d-print-none" 
-                                                                                                        style={{ fontSize: '11px' }}
-                                                                                                        onClick={() => handleClearEngage(entry)}
-                                                                                                    >
-                                                                                                        Clear
-                                                                                                    </button>
-                                                                                                </>
-                                                                                            ) : (
-                                                                                                <>
-                                                                                                    {origTeacher && (
-                                                                                                        <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '13px' }} title={entry.teacher_name}>{origTeacher}</div>
+                                                                                                    {isEngaged ? (
+                                                                                                        <>
+                                                                                                            <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: isMulti ? '12px' : '13px' }}>
+                                                                                                                {subTeacher}
+                                                                                                            </div>
+                                                                                                            <button 
+                                                                                                                className="btn btn-sm btn-outline-danger px-1 py-0 mt-1 d-block w-100 shadow-sm d-print-none" 
+                                                                                                                style={{ fontSize: '11px' }}
+                                                                                                                onClick={() => handleClearEngage(entry)}
+                                                                                                            >
+                                                                                                                Clear
+                                                                                                            </button>
+                                                                                                        </>
+                                                                                                    ) : (
+                                                                                                        <>
+                                                                                                            {origTeacher && (
+                                                                                                                <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: isMulti ? '12px' : '13px' }} title={entry.teacher_name}>{origTeacher}</div>
+                                                                                                            )}
+                                                                                                            <button
+                                                                                                                className={`btn btn-sm px-2 py-0 mt-1 d-block w-100 shadow-sm d-print-none ${entry.is_on_leave ? 'btn-danger' : 'btn-outline-primary'}`}
+                                                                                                                style={{ fontSize: (isLib || isSL || isMulti) ? '11px' : '13px' }}
+                                                                                                                onClick={() => handleEngageClick(entry)}
+                                                                                                            >
+                                                                                                                Engage
+                                                                                                            </button>
+                                                                                                        </>
                                                                                                     )}
-                                                                                                    <button
-                                                                                                        className={`btn btn-sm px-2 py-0 mt-1 d-block w-100 shadow-sm d-print-none ${entry.is_on_leave ? 'btn-danger' : 'btn-outline-primary'}`}
-                                                                                                        style={{ fontSize: (isLib || isSL) ? '11px' : '13px' }}
-                                                                                                        onClick={() => handleEngageClick(entry)}
-                                                                                                    >
-                                                                                                        Engage
-                                                                                                    </button>
-                                                                                                </>
-                                                                                            )}
-                                                                                        </div>
+                                                                                                </div>
+                                                                                            );
+                                                                                        })}
                                                                                     </td>
                                                                                 );
                                                                             } else {
                                                                                 // MERGED LOGIC
-                                                                                const entries = row.sections.map(s => timetable.find(t => t.section_id === s.id && t.slot_order === slot.slot_order)).filter(e => e);
+                                                                                const entries = row.sections.flatMap(s => timetable.filter(t => t.section_id === s.id && t.slot_order === slot.slot_order));
                                                                                 if (entries.length === 0) return <td key={slot.id} style={{ width: '120px' }}></td>;
 
                                                                                 let colSpan = 1;
@@ -1440,6 +1517,19 @@ const DailyTimetable = () => {
                                                                     <span className="badge bg-light text-dark border" style={{ fontSize: '0.7rem' }}>
                                                                         Load: {sub.current_workload}
                                                                     </span>
+                                                                    {sub.is_preferred && (
+                                                                        <span
+                                                                            className="badge rounded-pill"
+                                                                            style={{
+                                                                                backgroundColor: sub.preference_match === 'preferred_lab' ? '#f3e8ff' : '#e0e7ff',
+                                                                                color: sub.preference_match === 'preferred_lab' ? '#6b21a8' : '#3730a3',
+                                                                                border: sub.preference_match === 'preferred_lab' ? '1px solid #d8b4fe' : '1px solid #c7d2fe',
+                                                                                fontSize: '0.7rem'
+                                                                            }}
+                                                                        >
+                                                                            {sub.preference_match === 'preferred_lab' ? 'Pref: Lab' : sub.preference_match === 'preferred_theory' ? 'Pref: Theory' : 'Preferred'}
+                                                                        </span>
+                                                                    )}
                                                                 </div>
                                                             </div>
                                                         );
@@ -1477,6 +1567,10 @@ const DailyTimetable = () => {
                 show={showConstraintsModal}
                 onHide={() => setShowConstraintsModal(false)}
                 selectedDepartment={selectedDepartment}
+                selectedSession={selectedSession}
+                dailyTeacherIds={dailyScheduledTeacherIds}
+                dailyDayName={dayName}
+                dailyEntries={timetable}
             />
 
             {/* Unavailable Classes & Teachers Modal */}
@@ -1529,31 +1623,49 @@ const DailyTimetable = () => {
                                         </div>
                                     </div>
                                     <div className="col-md-6">
-                                        <label className="form-label fw-bold small text-uppercase">Unavailable Teachers ({filteredTeachersForModal.length})</label>
+                                        <label className="form-label fw-bold small text-uppercase">
+                                            {dayName ? `${dayName}'s Scheduled Teachers` : 'Unavailable Teachers'} ({filteredTeachersForModal.length})
+                                        </label>
                                         <div className="border rounded p-2" style={{ maxHeight: '240px', overflowY: 'auto' }}>
                                             {filteredTeachersForModal.length === 0 ? (
-                                                <div className="text-muted small py-2">No faculty found in this department.</div>
+                                                <div className="text-muted small py-2">No teachers have scheduled classes on {dayName || 'this date'}.</div>
                                             ) : (
-                                                filteredTeachersForModal.map(tch => (
-                                                    <div key={tch.id} className="form-check small mb-1">
-                                                        <input
-                                                            type="checkbox"
-                                                            className="form-check-input"
-                                                            id={`unav-tch-${tch.id}`}
-                                                            checked={unavailableTeachers.includes(tch.id)}
-                                                            onChange={(e) => {
-                                                                if (e.target.checked) {
-                                                                    setUnavailableTeachers([...unavailableTeachers, tch.id]);
-                                                                } else {
-                                                                    setUnavailableTeachers(unavailableTeachers.filter(id => id !== tch.id));
-                                                                }
-                                                            }}
-                                                        />
-                                                        <label className="form-check-label" htmlFor={`unav-tch-${tch.id}`}>
-                                                            {tch.full_name} ({tch.short_name})
-                                                        </label>
-                                                    </div>
-                                                ))
+                                                filteredTeachersForModal.map(tch => {
+                                                    const isPrim = !selectedDepartment || Number(tch.department_id) === Number(selectedDepartment);
+                                                    return (
+                                                        <div key={tch.id} className="form-check small mb-1 d-flex align-items-center justify-content-between gap-2 pe-1">
+                                                            <div>
+                                                                <input
+                                                                    type="checkbox"
+                                                                    className="form-check-input me-2"
+                                                                    id={`unav-tch-${tch.id}`}
+                                                                    checked={unavailableTeachers.includes(tch.id)}
+                                                                    onChange={(e) => {
+                                                                        if (e.target.checked) {
+                                                                            setUnavailableTeachers([...unavailableTeachers, tch.id]);
+                                                                        } else {
+                                                                            setUnavailableTeachers(unavailableTeachers.filter(id => id !== tch.id));
+                                                                        }
+                                                                    }}
+                                                                />
+                                                                <label className="form-check-label" htmlFor={`unav-tch-${tch.id}`} style={{ color: isPrim ? '#065f46' : '#9a3412', fontWeight: 500 }}>
+                                                                    {tch.full_name} {tch.short_name ? `(${tch.short_name})` : ''}
+                                                                </label>
+                                                            </div>
+                                                            <span
+                                                                className="badge rounded-pill"
+                                                                style={{
+                                                                    backgroundColor: isPrim ? '#ecfdf5' : '#fff7ed',
+                                                                    color: isPrim ? '#047857' : '#c2410c',
+                                                                    border: isPrim ? '1px solid #a7f3d0' : '1px solid #fdba74',
+                                                                    fontSize: '0.65rem'
+                                                                }}
+                                                            >
+                                                                {isPrim ? 'Primary' : (tch.department_code || 'Other Dept')}
+                                                            </span>
+                                                        </div>
+                                                    );
+                                                })
                                             )}
                                         </div>
                                     </div>

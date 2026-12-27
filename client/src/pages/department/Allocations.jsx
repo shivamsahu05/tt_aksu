@@ -8,6 +8,8 @@ import FormModal from '../../components/common/FormModal';
 import { useForm } from 'react-hook-form';
 import * as XLSX from 'xlsx';
 import Swal from 'sweetalert2';
+import MergedClassesAnalysisModal from '../../components/allocations/MergedClassesAnalysisModal';
+import { computeMergedClassesAnalysis } from '../../utils/mergedClassesAnalysis';
 
 const Allocations = () => {
     const { user } = useAuth();
@@ -40,6 +42,7 @@ const Allocations = () => {
     
     // Teachers Modal
     const [showWorkloadModal, setShowWorkloadModal] = useState(false);
+    const [showMergedAnalysisModal, setShowMergedAnalysisModal] = useState(false);
     const [workloadSortBy, setWorkloadSortBy] = useState('total_desc');
     const [teachers, setTeachers] = useState([]);
     const [viewTeacherAllocations, setViewTeacherAllocations] = useState(null);
@@ -99,6 +102,12 @@ const Allocations = () => {
         fetchMatrix(true);
     }, [selectedSession, selectedDepartment]);
 
+    const mergedAnalysisSummary = useMemo(() => {
+        const groups = computeMergedClassesAnalysis(matrixData);
+        const mismatches = groups.reduce((s, g) => s + g.mismatchCount, 0);
+        return { count: groups.length, mismatches, groups };
+    }, [matrixData]);
+
     // Calculate Stats
     const stats = useMemo(() => {
         let totalCourses = 0;
@@ -126,7 +135,7 @@ const Allocations = () => {
                     if (sub.subject_type === 'theory' || sub.subject_type === 'both') {
                         classRequired++;
                         if (selectedClassFilter === 'all' || selectedClassFilter === index.toString()) totalRequiredTheory++;
-                        if (sub.allocations?.theory) {
+                        if (sub.allocations?.theory?.teacher_id) {
                             classAssigned++;
                             if (selectedClassFilter === 'all' || selectedClassFilter === index.toString()) totalAssignedTheory++;
                         }
@@ -134,7 +143,7 @@ const Allocations = () => {
                     if (sub.subject_type === 'lab' || sub.subject_type === 'both' || sub.subject_type === 'practical') {
                         classRequired++;
                         if (selectedClassFilter === 'all' || selectedClassFilter === index.toString()) totalRequiredLab++;
-                        if (sub.allocations?.lab) {
+                        if (sub.allocations?.lab?.teacher_id) {
                             classAssigned++;
                             if (selectedClassFilter === 'all' || selectedClassFilter === index.toString()) totalAssignedLab++;
                         }
@@ -510,12 +519,12 @@ const Allocations = () => {
         
         await fetchTeachers();
         
-        const isClassTeacher = classItem.class_teacher_id === allocation.teacher_id;
+        const isClassTeacher = Boolean(allocation.teacher_id && classItem.class_teacher_id === allocation.teacher_id);
         
         setModalMode('edit');
         setEditItem(allocation);
         reset({ 
-            teacher_id: allocation.teacher_id, 
+            teacher_id: allocation.teacher_id || '', 
             is_class_teacher: isClassTeacher, 
             is_online: Number(allocation.is_online) === 1,
             conduct_in_teacher_dept: Number(allocation.conduct_in_teacher_dept) === 1
@@ -718,6 +727,22 @@ const Allocations = () => {
                         </div>
                         <div className="col-12 mt-3 pt-3 border-top">
                             <div className="row g-2 justify-content-sm-end">
+                                <div className="col-12 col-sm-auto">
+                                    <button
+                                        className={`btn btn-sm rounded-pill w-100 d-flex align-items-center justify-content-center gap-1 ${mergedAnalysisSummary.mismatches > 0 ? 'btn-warning text-dark fw-semibold' : 'btn-outline-info'}`}
+                                        onClick={() => setShowMergedAnalysisModal(true)}
+                                        disabled={!selectedDepartment || !selectedSession || loading}
+                                        title="View Merged Classes Teacher Alignment Note & Analysis"
+                                    >
+                                        <i className="bi bi-diagram-3-fill"></i>
+                                        <span>Merged Classes Analysis</span>
+                                        {mergedAnalysisSummary.count > 0 && (
+                                            <span className={`badge rounded-pill ms-1 ${mergedAnalysisSummary.mismatches > 0 ? 'bg-danger text-white' : 'bg-info text-dark'}`}>
+                                                {mergedAnalysisSummary.mismatches > 0 ? `${mergedAnalysisSummary.mismatches} Alert` : mergedAnalysisSummary.count}
+                                            </span>
+                                        )}
+                                    </button>
+                                </div>
                                 <div className="col-4 col-sm-auto">
                                     <button 
                                         className="btn btn-outline-danger btn-sm rounded-pill w-100 d-flex align-items-center justify-content-center gap-1" 
@@ -756,6 +781,22 @@ const Allocations = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Merged Classes Note Banner */}
+            {!loading && mergedAnalysisSummary.count > 0 && (
+                <div className={`alert ${mergedAnalysisSummary.mismatches > 0 ? 'alert-warning' : 'alert-info'} border-0 shadow-sm rounded-4 mb-4 d-flex align-items-start gap-2 py-2 px-3`}>
+                    <i className="bi bi-info-circle-fill mt-1"></i>
+                    <div className="small">
+                        <strong>Merged Classes Note ({mergedAnalysisSummary.count} group{mergedAnalysisSummary.count > 1 ? 's' : ''}):</strong>{' '}
+                        Assign the <strong>same teacher</strong> to common subjects in merged classes so they combine in one shared classroom/slot; different (unique) subjects can be assigned to different teachers.
+                        {mergedAnalysisSummary.mismatches > 0 && (
+                            <span className="ms-1 text-danger fw-semibold">
+                                ({mergedAnalysisSummary.mismatches} common subject{mergedAnalysisSummary.mismatches > 1 ? 's' : ''} currently have different teachers — click "Merged Classes Analysis" above.)
+                            </span>
+                        )}
+                    </div>
+                </div>
+            )}
 
             {/* Overview Stats */}
             {!loading && matrixData.length > 0 && (
@@ -922,7 +963,7 @@ const Allocations = () => {
                                 const isFullyAssigned = sections.every(sec => {
                                     const secSub = sec.subjects.find(s => s.id === subject.id);
                                     if (!secSub) return true;
-                                    return secSub.allocations?.[allocType];
+                                    return Boolean(secSub.allocations?.[allocType]?.teacher_id);
                                 });
                                 if (statusFilter === 'pending' && isFullyAssigned) return false;
                                 if (statusFilter === 'assigned' && !isFullyAssigned) return false;
@@ -937,7 +978,7 @@ const Allocations = () => {
                         if (!hasAnyVisible) return null;
                     }
 
-                const status = stats.classStatuses[classItem.class_id];
+                const status = stats.classStatuses[classItem.class_id]?.status;
 
                 return (
                     <div className="card shadow-sm border-0 mb-4 rounded-4 overflow-hidden" key={classItem.class_id}>
@@ -985,7 +1026,7 @@ const Allocations = () => {
                                                         const isFullyAssigned = sections.every(sec => {
                                                             const secSub = sec.subjects.find(s => s.id === subject.id);
                                                             if (!secSub) return true;
-                                                            return secSub.allocations?.[allocType];
+                                                            return Boolean(secSub.allocations?.[allocType]?.teacher_id);
                                                         });
                                                         
                                                         if (statusFilter === 'pending' && isFullyAssigned) return null;
@@ -1025,9 +1066,10 @@ const Allocations = () => {
                                                             {sections.map(sec => {
                                                                 const secSub = sec.subjects.find(s => s.id === subject.id);
                                                                 const allocation = secSub?.allocations?.[allocType];
+                                                                const hasTeacher = Boolean(allocation && allocation.teacher_id);
                                                                 return (
                                                                     <td key={sec.section_id} className="text-center p-3 border-start">
-                                                                        {allocation ? (
+                                                                        {hasTeacher ? (
                                                                             <div className="d-flex flex-column align-items-center bg-success bg-opacity-10 rounded-3 p-2 border border-success border-opacity-25 position-relative group">
                                                                                 <div className="fw-bold text-success small text-truncate w-100 mb-1" title={allocation.teacher_name}>
                                                                                     {allocation.teacher_name}
@@ -1055,6 +1097,11 @@ const Allocations = () => {
                                                                                     </button>
                                                                                 </div>
                                                                             </div>
+                                                                        ) : allocation ? (
+                                                                            <button className="btn btn-sm btn-outline-warning text-dark rounded-3 w-100 py-2 d-flex flex-column align-items-center" onClick={() => openEditModal(allocation, sec, subject, allocType, classItem)} title="Lab room allocated in Smart Room Allocator — click to assign a teacher">
+                                                                                <span><i className="bi bi-person-plus-fill me-1 text-warning-emphasis"></i> Assign Teacher</span>
+                                                                                <span className="text-muted" style={{ fontSize: '10px' }}>Teacher Pending</span>
+                                                                            </button>
                                                                         ) : (
                                                                             <button className="btn btn-sm btn-outline-dashed text-muted rounded-3 w-100 py-2" onClick={() => openAddModal(sec, subject, allocType, classItem)}>
                                                                                 <i className="bi bi-plus-circle me-1"></i> Assign
@@ -1449,6 +1496,12 @@ const Allocations = () => {
                     </div>
                 </div>
             )}
+
+            <MergedClassesAnalysisModal
+                show={showMergedAnalysisModal}
+                onClose={() => setShowMergedAnalysisModal(false)}
+                matrixData={matrixData}
+            />
         </div>
     );
 };

@@ -435,12 +435,16 @@ const Teachers = () => {
             }
 
             const currentDate = new Date().toISOString().split('T')[0];
-            const deptName = deptFilter ? (departments.find(d => d.id.toString() === deptFilter.toString())?.name || 'Department') : 'All_Departments';
+            const effectiveDeptId = deptFilter || user?.department_id || '';
+            const deptName = effectiveDeptId
+                ? (departments.find(d => d.id.toString() === effectiveDeptId.toString())?.name || 'Department')
+                : 'All_Departments';
 
             exportToExcel({
                 filename: `Teachers_${deptName.replace(/\s+/g, '_')}_${currentDate}`,
                 sheetName: 'Teachers',
                 columns: [
+                    { header: 'S.No.', key: (_row, idx) => idx + 1, type: 'number', align: 'center' },
                     { header: 'Full Name', key: 'full_name' },
                     { header: 'Short Name', key: 'short_name' },
                     { header: 'Employee Code', key: 'employee_code' },
@@ -468,11 +472,11 @@ const Teachers = () => {
                 ],
                 data: allTeachers,
                 notes: [
-                    'Included: Full Name, Short Name, Employee Code, Primary Dept, Secondary Depts, Designation, Mobile, Email, Status',
-                    'Excluded: Profile Photo, Password/Login credentials, Timetable Assignments',
-                    `Export Date: ${currentDate}`,
-                    `Filters - Department: ${deptName} | Included Secondary Depts: ${includeSecondary ? 'Yes' : 'No'} | Search: ${searchTerm || 'None'}`,
+                    '✅ Included: S.No., Full Name, Short Name, Employee Code, Primary Dept, Secondary Depts, Designation, Expertise, Mobile, Email (from linked User account), Status',
+                    '❌ Excluded: Profile Photo, Password / Login Credentials, Timetable Assignments',
+                    `ℹ️ Export Date: ${currentDate}  |  Department: ${deptName}  |  Included Secondary Depts: ${includeSecondary ? 'Yes' : 'No'}  |  Search: ${searchTerm || 'None'}`,
                 ],
+                excludeTitleAndNotes: true,
             });
         } catch (error) {
             console.error('Export error:', error);
@@ -491,7 +495,7 @@ const Teachers = () => {
                 formData.append('department_id', effectiveDeptId);
             }
             formData.append('full_name', data.full_name);
-            formData.append('short_name', data.short_name);
+            formData.append('short_name', (data.short_name || '').trim().toUpperCase());
             if (data.designation) formData.append('designation', data.designation);
             const finalExpertise = expertiseTags.length > 0 ? expertiseTags.join(', ') : (data.expertise || null);
             if (finalExpertise) formData.append('expertise', finalExpertise);
@@ -843,12 +847,12 @@ const Teachers = () => {
 
                     <div className="row">
                         <div className="col-md-6 mb-3">
-                            <label className="form-label fw-semibold small">Short Name <span className="text-danger">*</span></label>
+                            <label className="form-label fw-semibold small">Short Name <span className="text-muted fw-normal">(optional — auto-generated if blank)</span></label>
                             <input
                                 type="text"
-                                className={`form-control ${errors.short_name ? 'is-invalid' : ''}`}
-                                placeholder="e.g., J.D."
-                                {...register('short_name', { required: 'Short name is required' })}
+                                className={`form-control text-uppercase ${errors.short_name ? 'is-invalid' : ''}`}
+                                placeholder="e.g., AKD (auto from name if blank)"
+                                {...register('short_name')}
                             />
                             {errors.short_name && <div className="invalid-feedback">{errors.short_name.message}</div>}
                         </div>

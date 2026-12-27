@@ -192,12 +192,12 @@ const Teachers = () => {
     const openStatsModal = async (type) => {
         try {
             setLoadingStatsModal(true);
-            
+
             let title = '';
             if (type === 'primary') title = 'Primary Department Teachers';
             else if (type === 'secondary') title = 'Secondary Department Teachers';
             else if (type === 'free') title = 'Free Teachers (No Subjects Assigned)';
-            
+
             setStatsModal({ show: true, title, type, data: [] });
 
             const params = { limit: 5000, page: 1 };
@@ -437,6 +437,7 @@ const Teachers = () => {
                 filename: `Teachers_${deptName.replace(/\s+/g, '_')}_${currentDate}`,
                 sheetName: 'Teachers',
                 columns: [
+                    { header: 'S.No.', key: (_row, idx) => idx + 1, type: 'number', align: 'center' },
                     { header: 'Full Name', key: 'full_name' },
                     { header: 'Short Name', key: 'short_name' },
                     { header: 'Employee Code', key: 'employee_code' },
@@ -464,11 +465,11 @@ const Teachers = () => {
                 ],
                 data: allTeachers,
                 notes: [
-                    'Included: Full Name, Short Name, Employee Code, Primary Dept, Secondary Depts, Designation, Mobile, Email, Status',
-                    'Excluded: Profile Photo, Password/Login credentials, Timetable Assignments',
-                    `Export Date: ${currentDate}`,
-                    `Filters - Department: ${deptName} | Included Secondary Depts: ${includeSecondary ? 'Yes' : 'No'} | Search: ${searchTerm || 'None'}`,
+                    '✅ Included: S.No., Full Name, Short Name, Employee Code, Primary Dept, Secondary Depts, Designation, Expertise, Mobile, Email (from linked User account), Status',
+                    '❌ Excluded: Profile Photo, Password / Login Credentials, Timetable Assignments',
+                    `ℹ️ Export Date: ${currentDate}  |  Department: ${deptName}  |  Included Secondary Depts: ${includeSecondary ? 'Yes' : 'No'}  |  Search: ${searchTerm || 'None'}`,
                 ],
+                excludeTitleAndNotes: true,
             });
         } catch (error) {
             console.error('Export error:', error);
@@ -486,7 +487,7 @@ const Teachers = () => {
                 formData.append('department_id', data.department_id);
             }
             formData.append('full_name', data.full_name);
-            formData.append('short_name', data.short_name);
+            formData.append('short_name', (data.short_name || '').trim().toUpperCase());
             if (data.designation) formData.append('designation', data.designation);
             const finalExpertise = expertiseTags.length > 0 ? expertiseTags.join(', ') : (data.expertise || null);
             if (finalExpertise) formData.append('expertise', finalExpertise);
@@ -834,12 +835,12 @@ const Teachers = () => {
 
                     <div className="row">
                         <div className="col-md-6 mb-3">
-                            <label className="form-label fw-semibold small">Short Name <span className="text-danger">*</span></label>
+                            <label className="form-label fw-semibold small">Short Name <span className="text-muted fw-normal">(optional — auto-generated if blank)</span></label>
                             <input
                                 type="text"
-                                className={`form-control ${errors.short_name ? 'is-invalid' : ''}`}
-                                placeholder="e.g., J.D."
-                                {...register('short_name', { required: 'Short name is required' })}
+                                className={`form-control text-uppercase ${errors.short_name ? 'is-invalid' : ''}`}
+                                placeholder="e.g., AKD (auto from name if blank)"
+                                {...register('short_name')}
                             />
                             {errors.short_name && <div className="invalid-feedback">{errors.short_name.message}</div>}
                         </div>
@@ -930,8 +931,8 @@ const Teachers = () => {
                                 {expertiseTags.length > 0 && (
                                     <div className="d-flex flex-wrap gap-2 mb-2 p-2 bg-white rounded border">
                                         {expertiseTags.map((tag, idx) => (
-                                            <span 
-                                                key={idx} 
+                                            <span
+                                                key={idx}
                                                 className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 rounded-pill px-3 py-2 d-inline-flex align-items-center"
                                                 style={{ fontSize: '0.82rem', fontWeight: '500' }}
                                             >
@@ -996,11 +997,10 @@ const Teachers = () => {
                                                     key={idx}
                                                     type="button"
                                                     onClick={() => toggleSuggestionTag(sug)}
-                                                    className={`btn btn-sm rounded-pill transition-all ${
-                                                        isSelected
-                                                            ? 'btn-primary text-white shadow-sm'
-                                                            : 'btn-outline-secondary bg-white text-dark border'
-                                                    }`}
+                                                    className={`btn btn-sm rounded-pill transition-all ${isSelected
+                                                        ? 'btn-primary text-white shadow-sm'
+                                                        : 'btn-outline-secondary bg-white text-dark border'
+                                                        }`}
                                                     style={{ fontSize: '0.75rem', padding: '0.22rem 0.65rem' }}
                                                 >
                                                     {isSelected ? <i className="bi bi-check me-1"></i> : <i className="bi bi-plus me-1 text-muted"></i>}
@@ -1215,7 +1215,7 @@ const Teachers = () => {
                                                     .map(d => d.short_code || d.name)
                                                     .join(', ');
                                             }
-                                        } catch(e) {}
+                                        } catch (e) { }
                                     }
                                     return (
                                         <tr key={t.id}>

@@ -1138,29 +1138,65 @@ const TimetableManager = () => {
                                                                                                                     <i className="bi bi-eye-slash-fill text-warning" title="Hidden from reports"></i>
                                                                                                                 </div>
                                                                                                             ) : null}
-                                                                                                            <button
-                                                                                                                className="btn btn-sm btn-light border position-absolute top-0 end-0 m-1 edit-btn d-none"
-                                                                                                                style={{ padding: '1px 4px', fontSize: '10px', zIndex: 10 }}
-                                                                                                                onClick={() => {
-                                                                                                                    setEditingEntries([e]);
-                                                                                                                    setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
-                                                                                                                    setShowManualEditModal(true);
-                                                                                                                }}
-                                                                                                                title="Edit Slot"
-                                                                                                            >
-                                                                                                                <i className="bi bi-pencil-fill text-primary"></i>
-                                                                                                            </button>
+                                                                                                            <div className="position-absolute top-0 end-0 m-1 d-flex gap-1 edit-btn d-none" style={{ zIndex: 10 }}>
+                                                                                                                {Number(e.is_elective) === 1 && idx === 0 && (
+                                                                                                                    <button
+                                                                                                                        type="button"
+                                                                                                                        className="btn btn-sm btn-light border"
+                                                                                                                        style={{ padding: '1px 4px', fontSize: '10px' }}
+                                                                                                                        onClick={() => {
+                                                                                                                            setEditingEntries([{
+                                                                                                                                isNew: true,
+                                                                                                                                session_id: Number(selectedSession),
+                                                                                                                                section_id: cls.id,
+                                                                                                                                day_id: day.id,
+                                                                                                                                time_slot_id: slot.id,
+                                                                                                                                room_id: '',
+                                                                                                                                class_department_id: cls.department_id,
+                                                                                                                                class_building_id: cls.building_id
+                                                                                                                            }]);
+                                                                                                                            setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
+                                                                                                                            setShowManualEditModal(true);
+                                                                                                                        }}
+                                                                                                                        title="Add Parallel Elective in Same Slot"
+                                                                                                                    >
+                                                                                                                        <i className="bi bi-plus-lg text-success"></i>
+                                                                                                                    </button>
+                                                                                                                )}
+                                                                                                                <button
+                                                                                                                    type="button"
+                                                                                                                    className="btn btn-sm btn-light border"
+                                                                                                                    style={{ padding: '1px 4px', fontSize: '10px' }}
+                                                                                                                    onClick={() => {
+                                                                                                                        setEditingEntries([e]);
+                                                                                                                        setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
+                                                                                                                        setShowManualEditModal(true);
+                                                                                                                    }}
+                                                                                                                    title="Edit Slot"
+                                                                                                                >
+                                                                                                                    <i className="bi bi-pencil-fill text-primary"></i>
+                                                                                                                </button>
+                                                                                                            </div>
                                                                                                             {(() => {
                                                                                                                 const entryRoomStr = formatRoomName(e);
                                                                                                                 const clsHomeRoomStr = formatRoomName(cls);
+                                                                                                                const isSplitCount = Number(e.is_elective) === 1 && e.effective_student_count && Number(e.effective_student_count) !== Number(e.student_strength);
+                                                                                                                const hasElecMeta = Number(e.is_elective) === 1 && (isSplitCount || cellEntries.length > 1);
                                                                                                                 return (
-                                                                                                                    <div className="fw-bold d-flex flex-wrap align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
-                                                                                                                        <span>{displayName}</span>
-                                                                                                                        {entryRoomStr && !isLibrary && (isLab || entryRoomStr !== clsHomeRoomStr || entryRoomStr.includes(' - ')) && (
-                                                                                                                            <span style={{ fontSize: '11px' }}>{renderRoomBadge(entryRoomStr)}</span>
+                                                                                                                    <>
+                                                                                                                        <div className="fw-bold d-flex flex-wrap align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
+                                                                                                                            <span>{displayName}</span>
+                                                                                                                            {entryRoomStr && !isLibrary && (cellEntries.length > 1 || isLab || entryRoomStr !== clsHomeRoomStr || entryRoomStr.includes(' - ')) && (
+                                                                                                <span style={{ fontSize: '11px' }}>{renderRoomBadge(entryRoomStr)}</span>
+                                                                                                                            )}
+                                                                                                                            {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
+                                                                                                                        </div>
+                                                                                                                        {hasElecMeta && (
+                                                                                                                            <div className="text-muted" style={{ fontSize: '9.5px', lineHeight: '1.15' }}>
+                                                                                                                                {e.effective_student_count ? `${e.effective_student_count} students` : 'Parallel Elective'}
+                                                                                                                            </div>
                                                                                                                         )}
-                                                                                                                        {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
-                                                                                                                    </div>
+                                                                                                                    </>
                                                                                                                 );
                                                                                                             })()}
                                                                                                             {(!isLibrary && !isSL) && (
@@ -1396,6 +1432,7 @@ const TimetableManager = () => {
                 show={showTeacherModal}
                 onHide={() => setShowTeacherModal(false)}
                 selectedDepartment={selectedDepartment}
+                selectedSession={selectedSession}
             />
 
             <UnassignedWorkloadsModal

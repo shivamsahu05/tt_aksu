@@ -409,52 +409,63 @@ export const resetSessionAssignments = async (req, res, next) => {
 // @route   GET /api/settings/analyze-duplicates
 export const analyzeDuplicates = async (req, res, next) => {
     try {
+        const scopedDeptId = req.departmentId || (req.query.department_id ? Number(req.query.department_id) : null);
         let duplicateCounts = {
             teachers: 0,
             classes: 0,
             timetable: 0
         };
 
-        // 1. Count duplicate teachers
-        const [teachersResult] = await db.query(`
-            SELECT COUNT(t1.id) as count
-            FROM teachers t1
-            INNER JOIN teachers t2 
-            WHERE t1.id > t2.id 
-            AND t1.full_name = t2.full_name 
-            AND t1.id NOT IN (SELECT teacher_id FROM timetable WHERE teacher_id IS NOT NULL)
-        `);
+        // 1. Count duplicate teachers (scoped to department when dept user/faculty runs)
+        const [teachersResult] = await db.query(
+            `SELECT COUNT(t1.id) as count
+             FROM teachers t1
+             INNER JOIN teachers t2
+               ON t1.id > t2.id
+              AND t1.full_name = t2.full_name
+             WHERE t1.id NOT IN (SELECT teacher_id FROM timetable WHERE teacher_id IS NOT NULL)
+               ${scopedDeptId ? 'AND t1.department_id = ? AND t2.department_id = ?' : ''}`,
+            scopedDeptId ? [scopedDeptId, scopedDeptId] : []
+        );
         duplicateCounts.teachers = teachersResult[0]?.count || 0;
 
         // 2. Count duplicate classes
-        const [classesResult] = await db.query(`
-            SELECT COUNT(c1.id) as count
-            FROM classes c1
-            INNER JOIN classes c2 
-            WHERE c1.id > c2.id 
-            AND c1.program_name = c2.program_name 
-            AND c1.semester = c2.semester
-            AND (c1.department_id = c2.department_id OR (c1.department_id IS NULL AND c2.department_id IS NULL))
-            AND c1.id NOT IN (SELECT class_id FROM sections WHERE class_id IS NOT NULL)
-        `);
+        const [classesResult] = await db.query(
+            `SELECT COUNT(c1.id) as count
+             FROM classes c1
+             INNER JOIN classes c2
+               ON c1.id > c2.id
+              AND c1.program_name = c2.program_name
+              AND c1.semester = c2.semester
+              AND c1.session_id = c2.session_id
+              AND (c1.department_id = c2.department_id OR (c1.department_id IS NULL AND c2.department_id IS NULL))
+             WHERE c1.id NOT IN (SELECT class_id FROM sections WHERE class_id IS NOT NULL)
+               ${scopedDeptId ? 'AND c1.department_id = ?' : ''}`,
+            scopedDeptId ? [scopedDeptId] : []
+        );
         duplicateCounts.classes = classesResult[0]?.count || 0;
 
         // 3. Count duplicate timetable entries
-        const [timetableResult] = await db.query(`
-            SELECT COUNT(t1.id) as count
-            FROM timetable t1
-            INNER JOIN timetable t2 
-            WHERE t1.id > t2.id 
-            AND t1.section_id = t2.section_id 
-            AND t1.day_id = t2.day_id 
-            AND t1.time_slot_id = t2.time_slot_id
-        `);
+        const [timetableResult] = await db.query(
+            `SELECT COUNT(t1.id) as count
+             FROM timetable t1
+             INNER JOIN timetable t2
+               ON t1.id > t2.id
+              AND t1.session_id = t2.session_id
+              AND t1.section_id = t2.section_id
+              AND t1.day_id = t2.day_id
+              AND t1.time_slot_id = t2.time_slot_id
+              AND t1.status = 'active' AND t2.status = 'active'
+             ${scopedDeptId ? 'JOIN sections sec1 ON t1.section_id = sec1.id JOIN classes c1 ON sec1.class_id = c1.id WHERE c1.department_id = ?' : ''}`,
+            scopedDeptId ? [scopedDeptId] : []
+        );
         duplicateCounts.timetable = timetableResult[0]?.count || 0;
 
         const totalDuplicates = Object.values(duplicateCounts).reduce((a, b) => a + b, 0);
 
         res.json({ 
             success: true, 
+            scoped_department_id: scopedDeptId,
             message: totalDuplicates > 0 ? `Found ${totalDuplicates} duplicate records.` : 'No duplicate records found.',
             details: duplicateCounts,
             total: totalDuplicates
@@ -467,6 +478,7 @@ export const analyzeDuplicates = async (req, res, next) => {
 // @route   DELETE /api/settings/cleanup-duplicates
 export const cleanupDuplicates = async (req, res, next) => {
     try {
+        const scopedDeptId = req.departmentId || (req.query.department_id ? Number(req.query.department_id) : null);
         let deletedCounts = {
             teachers: 0,
             subjects: 0,
@@ -474,46 +486,52 @@ export const cleanupDuplicates = async (req, res, next) => {
             timetable: 0
         };
 
-        // 1. Cleanup duplicate teachers (same full_name, keep min id)
-        // We only delete if they are not referenced in timetable (to avoid breaking constraints)
-        const [teachersResult] = await db.query(`
-            DELETE t1 FROM teachers t1
-            INNER JOIN teachers t2 
-            WHERE t1.id > t2.id 
-            AND t1.full_name = t2.full_name 
-            AND t1.id NOT IN (SELECT teacher_id FROM timetable WHERE teacher_id IS NOT NULL)
-        `);
+        // 1. Cleanup duplicate teachers (same full_name, keep min id, safely unreferenced)
+        const [teachersResult] = await db.query(
+            `DELETE t1 FROM teachers t1
+             INNER JOIN teachers t2
+               ON t1.id > t2.id
+              AND t1.full_name = t2.full_name
+             WHERE t1.id NOT IN (SELECT teacher_id FROM timetable WHERE teacher_id IS NOT NULL)
+               ${scopedDeptId ? 'AND t1.department_id = ? AND t2.department_id = ?' : ''}`,
+            scopedDeptId ? [scopedDeptId, scopedDeptId] : []
+        );
         deletedCounts.teachers = teachersResult.affectedRows;
 
-        // Subjects cleanup removed as per user request to preserve duplicate subjects
-
-        // 3. Cleanup duplicate classes (same program_name, semester)
-        const [classesResult] = await db.query(`
-            DELETE c1 FROM classes c1
-            INNER JOIN classes c2 
-            WHERE c1.id > c2.id 
-            AND c1.program_name = c2.program_name 
-            AND c1.semester = c2.semester
-            AND (c1.department_id = c2.department_id OR (c1.department_id IS NULL AND c2.department_id IS NULL))
-            AND c1.id NOT IN (SELECT class_id FROM sections WHERE class_id IS NOT NULL)
-        `);
+        // 3. Cleanup duplicate classes (same program_name, semester, session_id, dept)
+        const [classesResult] = await db.query(
+            `DELETE c1 FROM classes c1
+             INNER JOIN classes c2
+               ON c1.id > c2.id
+              AND c1.program_name = c2.program_name
+              AND c1.semester = c2.semester
+              AND c1.session_id = c2.session_id
+              AND (c1.department_id = c2.department_id OR (c1.department_id IS NULL AND c2.department_id IS NULL))
+             WHERE c1.id NOT IN (SELECT class_id FROM sections WHERE class_id IS NOT NULL)
+               ${scopedDeptId ? 'AND c1.department_id = ?' : ''}`,
+            scopedDeptId ? [scopedDeptId] : []
+        );
         deletedCounts.classes = classesResult.affectedRows;
 
-        // 4. Cleanup duplicate timetable entries (same day, slot, section, room, etc.)
-        const [timetableResult] = await db.query(`
-            DELETE t1 FROM timetable t1
-            INNER JOIN timetable t2 
-            WHERE t1.id > t2.id 
-            AND t1.section_id = t2.section_id 
-            AND t1.day_id = t2.day_id 
-            AND t1.time_slot_id = t2.time_slot_id
-        `);
+        // 4. Cleanup duplicate timetable entries (same session, day, slot, section)
+        const [timetableResult] = await db.query(
+            `DELETE t1 FROM timetable t1
+             INNER JOIN timetable t2
+               ON t1.id > t2.id
+              AND t1.session_id = t2.session_id
+              AND t1.section_id = t2.section_id
+              AND t1.day_id = t2.day_id
+              AND t1.time_slot_id = t2.time_slot_id
+              AND t1.status = 'active' AND t2.status = 'active'
+             ${scopedDeptId ? 'JOIN sections sec1 ON t1.section_id = sec1.id JOIN classes c1 ON sec1.class_id = c1.id WHERE c1.department_id = ?' : ''}`,
+            scopedDeptId ? [scopedDeptId] : []
+        );
         deletedCounts.timetable = timetableResult.affectedRows;
 
         const totalDeleted = Object.values(deletedCounts).reduce((a, b) => a + b, 0);
 
         await db.query('INSERT INTO audit_logs (user_id, action, table_name, new_value) VALUES (?, ?, ?, ?)', 
-            [req.user.id, 'cleanup_duplicates', 'system', JSON.stringify(deletedCounts)]);
+            [req.user.id, 'cleanup_duplicates', 'system', JSON.stringify({ ...deletedCounts, department_id: scopedDeptId })]);
 
         res.json({ 
             success: true, 
@@ -839,6 +857,488 @@ export const regenerateNs2ApiKey = async (req, res, next) => {
             [req.user.id, 'regenerate_ns2_api_key', 'settings', JSON.stringify({ updated: true })]
         );
         res.json({ success: true, api_key: newKey, message: 'NS2 API key regenerated successfully.' });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// AI SUGGESTIONS, ANALYTICS & TREND ENGINE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const resolveAiScope = async (req) => {
+    const scopedDeptId = req.departmentId || (req.query.department_id ? Number(req.query.department_id) : null);
+    let sessionId = req.query.session_id ? Number(req.query.session_id) : null;
+    let sessionName = '';
+    if (sessionId) {
+        const [rows] = await db.query('SELECT id, name FROM academic_sessions WHERE id = ? LIMIT 1', [sessionId]);
+        sessionName = rows[0]?.name || '';
+    } else {
+        const [rows] = await db.query('SELECT id, name FROM academic_sessions ORDER BY is_active DESC, id DESC LIMIT 1');
+        sessionId = rows[0]?.id || null;
+        sessionName = rows[0]?.name || '';
+    }
+    return { scopedDeptId, sessionId, sessionName };
+};
+
+const saveAndFetchAiTrend = async (analysisType, deptId, sessionId, userId, scoreMetric, issueCount, totalScanned, summaryObj) => {
+    try {
+        await db.query(
+            `INSERT INTO ai_analysis_runs (analysis_type, department_id, session_id, user_id, score_metric, issue_count, total_scanned, summary_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [analysisType, deptId || null, sessionId || null, userId || null, Number(scoreMetric || 0), Number(issueCount || 0), Number(totalScanned || 0), JSON.stringify(summaryObj || {})]
+        );
+        const [trendRows] = await db.query(
+            `SELECT r.id, r.score_metric, r.issue_count, r.total_scanned, r.created_at, u.username as run_by
+             FROM ai_analysis_runs r
+             LEFT JOIN users u ON r.user_id = u.id
+             WHERE r.analysis_type = ?
+               AND ${deptId ? 'r.department_id = ?' : 'r.department_id IS NULL'}
+             ORDER BY r.created_at DESC
+             LIMIT 12`,
+            deptId ? [analysisType, deptId] : [analysisType]
+        );
+        return trendRows.reverse();
+    } catch (e) {
+        return [];
+    }
+};
+
+// @route   GET /api/settings/ai/trends
+export const getAiAnalysisTrends = async (req, res, next) => {
+    try {
+        const scopedDeptId = req.departmentId || (req.query.department_id ? Number(req.query.department_id) : null);
+        const types = ['class_merge', 'micro_optimization', 'room_reallocation'];
+        const trends = {};
+        for (const t of types) {
+            try {
+                const [rows] = await db.query(
+                    `SELECT r.id, r.score_metric, r.issue_count, r.total_scanned, r.created_at, u.username as run_by
+                     FROM ai_analysis_runs r
+                     LEFT JOIN users u ON r.user_id = u.id
+                     WHERE r.analysis_type = ?
+                       AND ${scopedDeptId ? 'r.department_id = ?' : 'r.department_id IS NULL'}
+                     ORDER BY r.created_at DESC
+                     LIMIT 10`,
+                    scopedDeptId ? [t, scopedDeptId] : [t]
+                );
+                trends[t] = rows.reverse();
+            } catch {
+                trends[t] = [];
+            }
+        }
+        res.json({ success: true, data: trends });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   GET /api/settings/ai/class-merge-analysis
+export const runClassMergeAnalysis = async (req, res, next) => {
+    try {
+        const { scopedDeptId, sessionId, sessionName } = await resolveAiScope(req);
+        if (!sessionId) return res.json({ success: true, summary: { score: 100, total_scanned: 0, merge_candidates: 0, split_candidates: 0, est_slots_saved: 0 }, recommendations: [], trend: [] });
+
+        const [sections] = await db.query(
+            `SELECT sec.id as section_id, sec.section_name, sec.student_strength, sec.merge_group_id,
+                    c.id as class_id, c.department_id, c.program_name, c.semester, c.term_type,
+                    d.short_code as department_code, d.name as department_name
+             FROM sections sec
+             JOIN classes c ON sec.class_id = c.id
+             LEFT JOIN departments d ON c.department_id = d.id
+             WHERE c.session_id = ? AND c.is_active = 1
+               ${scopedDeptId ? 'AND c.department_id = ?' : ''}
+             ORDER BY d.short_code ASC, c.semester ASC, c.program_name ASC, sec.section_name ASC`,
+            scopedDeptId ? [sessionId, scopedDeptId] : [sessionId]
+        );
+
+        const sectionIds = sections.map(s => s.section_id);
+        const subjMap = new Map(); // section_id -> Map(subject_id -> { name, code, l_credit })
+        if (sectionIds.length > 0) {
+            const [allocRows] = await db.query(
+                `SELECT ss.section_id, ss.subject_id, sub.full_name, sub.short_code, sub.l_credit, ss.allocation_type
+                 FROM section_subjects ss
+                 JOIN subjects sub ON ss.subject_id = sub.id
+                 WHERE ss.section_id IN (?)`,
+                [sectionIds]
+            );
+            allocRows.forEach(a => {
+                if (!subjMap.has(a.section_id)) subjMap.set(a.section_id, new Map());
+                subjMap.get(a.section_id).set(a.subject_id, { name: a.full_name, code: a.short_code, credits: Number(a.l_credit || 1) });
+            });
+        }
+
+        const [capRows] = await db.query(
+            `SELECT MAX(capacity) as max_cap FROM rooms WHERE is_active = 1 AND room_type IN ('theory', 'hall') ${scopedDeptId ? 'AND (department_id IS NULL OR department_id = ?)' : ''}`,
+            scopedDeptId ? [scopedDeptId] : []
+        );
+        const maxTheoryCap = Math.max(60, Number(capRows[0]?.max_cap || 80));
+
+        const unmergedSections = sections.filter(s => !s.merge_group_id);
+        const recommendations = [];
+
+        // Check Split Candidates (single class bigger than largest available classroom)
+        for (const sec of sections) {
+            if (Number(sec.student_strength || 0) > maxTheoryCap) {
+                recommendations.push({
+                    type: 'SPLIT',
+                    department_code: sec.department_code || 'DEPT',
+                    semester: sec.semester,
+                    class_label: `${sec.semester || ''} ${sec.program_name}${sec.section_name && sec.section_name !== 'A' ? ` (${sec.section_name})` : ''}`.trim(),
+                    partner_label: 'Split into B1 / B2',
+                    overlap_pct: 100,
+                    combined_strength: sec.student_strength,
+                    max_capacity: maxTheoryCap,
+                    est_slots_saved: 0,
+                    reason: `Strength (${sec.student_strength}) exceeds largest classroom capacity (${maxTheoryCap}).`
+                });
+            }
+        }
+
+        // Check Merge Candidates (same dept + same semester, unmerged, >=2 shared subjects and combined strength fits largest room)
+        const groups = new Map();
+        for (const sec of unmergedSections) {
+            const gKey = `${sec.department_id}_${sec.semester}`;
+            if (!groups.has(gKey)) groups.set(gKey, []);
+            groups.get(gKey).push(sec);
+        }
+
+        let estSlotsSaved = 0;
+        for (const [, grp] of groups.entries()) {
+            for (let i = 0; i < grp.length; i++) {
+                for (let j = i + 1; j < grp.length; j++) {
+                    const a = grp[i];
+                    const b = grp[j];
+                    const setA = subjMap.get(a.section_id) || new Map();
+                    const setB = subjMap.get(b.section_id) || new Map();
+                    if (setA.size === 0 || setB.size === 0) continue;
+
+                    const common = [];
+                    let savedForPair = 0;
+                    for (const [subId, info] of setA.entries()) {
+                        if (setB.has(subId)) {
+                            common.push(info.code || info.name);
+                            savedForPair += Math.max(1, info.credits);
+                        }
+                    }
+                    const minSize = Math.min(setA.size, setB.size);
+                    const overlapPct = Math.round((common.length / Math.max(1, minSize)) * 100);
+                    const combinedStrength = Number(a.student_strength || 0) + Number(b.student_strength || 0);
+
+                    if ((common.length >= 2 || overlapPct >= 50) && combinedStrength <= maxTheoryCap) {
+                        estSlotsSaved += savedForPair;
+                        const labelA = `${a.semester || ''} ${a.program_name}${a.section_name && a.section_name !== 'A' ? ` (${a.section_name})` : ''}`.trim();
+                        const labelB = `${b.semester || ''} ${b.program_name}${b.section_name && b.section_name !== 'A' ? ` (${b.section_name})` : ''}`.trim();
+                        recommendations.push({
+                            type: 'MERGE',
+                            department_code: a.department_code || 'DEPT',
+                            semester: a.semester,
+                            class_label: labelA,
+                            partner_label: labelB,
+                            common_subjects: common.slice(0, 6),
+                            overlap_pct: overlapPct,
+                            combined_strength: combinedStrength,
+                            max_capacity: maxTheoryCap,
+                            est_slots_saved: savedForPair,
+                            reason: `${common.length} common subject(s) (${overlapPct}% overlap), combined strength ${combinedStrength}/${maxTheoryCap}.`
+                        });
+                    }
+                }
+            }
+        }
+
+        const mergeCount = recommendations.filter(r => r.type === 'MERGE').length;
+        const splitCount = recommendations.filter(r => r.type === 'SPLIT').length;
+        const score = Math.max(0, Math.min(100, Math.round(100 - (recommendations.length / Math.max(1, sections.length)) * 45)));
+
+        const summary = {
+            session_name: sessionName,
+            score,
+            total_scanned: sections.length,
+            already_merged: sections.filter(s => Boolean(s.merge_group_id)).length,
+            merge_candidates: mergeCount,
+            split_candidates: splitCount,
+            est_slots_saved: estSlotsSaved,
+            max_theory_capacity: maxTheoryCap
+        };
+
+        const trend = await saveAndFetchAiTrend('class_merge', scopedDeptId, sessionId, req.user.id, score, recommendations.length, sections.length, summary);
+        res.json({ success: true, summary, recommendations: recommendations.slice(0, 100), trend });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   GET /api/settings/ai/micro-optimizations
+export const runMicroOptimizationAnalysis = async (req, res, next) => {
+    try {
+        const { scopedDeptId, sessionId, sessionName } = await resolveAiScope(req);
+        if (!sessionId) return res.json({ success: true, summary: { score: 100, total_scanned: 0, faculty_gaps: 0, student_gaps: 0, sparse_days: 0 }, recommendations: [], trend: [] });
+
+        const [entries] = await db.query(
+            `SELECT t.id, t.section_id, t.teacher_id, t.day_id, t.time_slot_id, t.subject_id,
+                    d.name as day_name, d.day_order,
+                    ts.slot_order, ts.start_time, ts.end_time, ts.slot_type,
+                    tch.full_name as teacher_name, tch.short_name as teacher_short_name,
+                    c.program_name, c.semester, sec.section_name, dept.short_code as department_code,
+                    sub.short_code as subject_code
+             FROM timetable t
+             JOIN sections sec ON t.section_id = sec.id
+             JOIN classes c ON sec.class_id = c.id
+             LEFT JOIN departments dept ON c.department_id = dept.id
+             LEFT JOIN teachers tch ON t.teacher_id = tch.id
+             JOIN subjects sub ON t.subject_id = sub.id
+             JOIN days d ON t.day_id = d.id
+             JOIN time_slots ts ON t.time_slot_id = ts.id
+             WHERE t.session_id = ? AND t.status = 'active' AND ts.slot_type != 'break'
+               ${scopedDeptId ? 'AND c.department_id = ?' : ''}`,
+            scopedDeptId ? [sessionId, scopedDeptId] : [sessionId]
+        );
+
+        const [allSlots] = await db.query(
+            `SELECT DISTINCT slot_order, start_time, end_time
+             FROM time_slots
+             WHERE slot_type != 'break'
+             ORDER BY slot_order ASC`
+        );
+        const lectureOrders = allSlots.map(s => Number(s.slot_order));
+
+        const recommendations = [];
+        let facultyGaps = 0;
+        let studentGaps = 0;
+        let sparseDays = 0;
+
+        // 1. Faculty idle gap scan (per teacher per day)
+        const byTeacherDay = new Map();
+        for (const e of entries) {
+            if (!e.teacher_id || /class\s*teacher/i.test(e.teacher_name || '')) continue;
+            const k = `${e.teacher_id}_${e.day_id}`;
+            if (!byTeacherDay.has(k)) byTeacherDay.set(k, []);
+            byTeacherDay.get(k).push(e);
+        }
+        for (const [, list] of byTeacherDay.entries()) {
+            const orders = [...new Set(list.map(x => Number(x.slot_order)))].sort((a, b) => a - b);
+            if (orders.length < 2) continue;
+            const minO = orders[0];
+            const maxO = orders[orders.length - 1];
+            const missingOrders = lectureOrders.filter(o => o > minO && o < maxO && !orders.includes(o));
+            if (missingOrders.length > 0) {
+                facultyGaps += missingOrders.length;
+                recommendations.push({
+                    type: 'FACULTY_GAP',
+                    department_code: list[0].department_code || 'DEPT',
+                    target_name: `${list[0].teacher_name} (${list[0].teacher_short_name || ''})`,
+                    day_name: list[0].day_name,
+                    class_count: orders.length,
+                    gap_count: missingOrders.length,
+                    gap_periods: missingOrders.map(o => `P${o}`).join(', '),
+                    suggestion: `Faculty has ${missingOrders.length} idle period(s) (${missingOrders.map(o => `P${o}`).join(', ')}) between classes; move ${orders.length <= 2 ? 'earlier/later' : 'edge class'} adjacent.`
+                });
+            }
+        }
+
+        // 2. Student section gaps & sparse 1-slot days
+        const bySectionDay = new Map();
+        for (const e of entries) {
+            const k = `${e.section_id}_${e.day_id}`;
+            if (!bySectionDay.has(k)) bySectionDay.set(k, []);
+            bySectionDay.get(k).push(e);
+        }
+        for (const [, list] of bySectionDay.entries()) {
+            const orders = [...new Set(list.map(x => Number(x.slot_order)))].sort((a, b) => a - b);
+            const clsLabel = `${list[0].semester || ''} ${list[0].program_name}${list[0].section_name && list[0].section_name !== 'A' ? ` (${list[0].section_name})` : ''}`.trim();
+            if (orders.length === 1) {
+                sparseDays++;
+                recommendations.push({
+                    type: 'SPARSE_DAY',
+                    department_code: list[0].department_code || 'DEPT',
+                    target_name: clsLabel,
+                    day_name: list[0].day_name,
+                    class_count: 1,
+                    gap_count: 1,
+                    gap_periods: `Only P${orders[0]}`,
+                    suggestion: `Single-class day (${list[0].subject_code}). Consolidate onto another active day or fill with Self Learning / Library.`
+                });
+                continue;
+            }
+            const minO = orders[0];
+            const maxO = orders[orders.length - 1];
+            const missingOrders = lectureOrders.filter(o => o > minO && o < maxO && !orders.includes(o));
+            if (missingOrders.length > 0) {
+                studentGaps += missingOrders.length;
+                recommendations.push({
+                    type: 'STUDENT_GAP',
+                    department_code: list[0].department_code || 'DEPT',
+                    target_name: clsLabel,
+                    day_name: list[0].day_name,
+                    class_count: orders.length,
+                    gap_count: missingOrders.length,
+                    gap_periods: missingOrders.map(o => `P${o}`).join(', '),
+                    suggestion: `Students wait during free period(s) ${missingOrders.map(o => `P${o}`).join(', ')}; pull adjacent class inward or assign Library / Remedial.`
+                });
+            }
+        }
+
+        const totalScheduleBlocks = Math.max(1, bySectionDay.size);
+        const totalIssues = recommendations.length;
+        const score = Math.max(0, Math.min(100, Math.round(100 - ((studentGaps * 2 + sparseDays * 2 + facultyGaps) / Math.max(1, totalScheduleBlocks + byTeacherDay.size)) * 35)));
+
+        const summary = {
+            session_name: sessionName,
+            score,
+            total_scanned: entries.length,
+            faculty_gaps: facultyGaps,
+            student_gaps: studentGaps,
+            sparse_days: sparseDays
+        };
+
+        const trend = await saveAndFetchAiTrend('micro_optimization', scopedDeptId, sessionId, req.user.id, score, totalIssues, entries.length, summary);
+        res.json({ success: true, summary, recommendations: recommendations.slice(0, 120), trend });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   GET /api/settings/ai/room-reallocation
+export const runRoomReallocationAnalysis = async (req, res, next) => {
+    try {
+        const { scopedDeptId, sessionId, sessionName } = await resolveAiScope(req);
+        if (!sessionId) return res.json({ success: true, summary: { score: 100, total_scanned: 0, underutilized: 0, overcrowded: 0, building_mismatch: 0 }, recommendations: [], trend: [] });
+
+        const [entries] = await db.query(
+            `SELECT t.id, t.section_id, t.room_id, t.day_id, t.time_slot_id, t.lab_group_id,
+                    r.room_number, r.capacity as room_capacity, r.room_type, r.building_id as room_building_id,
+                    rb.name as room_building_name,
+                    sec.student_strength, sec.section_name,
+                    c.program_name, c.semester, COALESCE(c.building_id, d.building_id) as class_building_id,
+                    cb.name as class_building_name, d.short_code as department_code,
+                    d_day.name as day_name, ts.slot_order, ts.start_time
+             FROM timetable t
+             JOIN rooms r ON t.room_id = r.id
+             LEFT JOIN buildings rb ON r.building_id = rb.id
+             JOIN sections sec ON t.section_id = sec.id
+             JOIN classes c ON sec.class_id = c.id
+             LEFT JOIN departments d ON c.department_id = d.id
+             LEFT JOIN buildings cb ON COALESCE(c.building_id, d.building_id) = cb.id
+             JOIN days d_day ON t.day_id = d_day.id
+             JOIN time_slots ts ON t.time_slot_id = ts.id
+             WHERE t.session_id = ? AND t.status = 'active' AND t.room_id IS NOT NULL
+               ${scopedDeptId ? 'AND c.department_id = ?' : ''}`,
+            scopedDeptId ? [sessionId, scopedDeptId] : [sessionId]
+        );
+
+        const [allRooms] = await db.query(
+            `SELECT r.id, r.room_number, r.capacity, r.room_type, r.building_id, r.department_id, b.name as building_name
+             FROM rooms r
+             LEFT JOIN buildings b ON r.building_id = b.id
+             WHERE r.is_active = 1 AND r.room_type != 'office' AND r.is_office = 0`
+        );
+
+        // Track ALL occupied rooms globally for this session so swap suggestions are genuinely conflict-free
+        const [occupiedAll] = await db.query(
+            `SELECT DISTINCT room_id, day_id, time_slot_id
+             FROM timetable
+             WHERE session_id = ? AND status = 'active' AND room_id IS NOT NULL`,
+            [sessionId]
+        );
+        const occupiedSet = new Set(occupiedAll.map(o => `${o.room_id}_${o.day_id}_${o.time_slot_id}`));
+
+        // Group merged classes sharing one room+day+slot
+        const roomSlotGroups = new Map();
+        for (const e of entries) {
+            const k = `${e.room_id}_${e.day_id}_${e.time_slot_id}`;
+            if (!roomSlotGroups.has(k)) roomSlotGroups.set(k, []);
+            roomSlotGroups.get(k).push(e);
+        }
+
+        const recommendations = [];
+        let underutilized = 0;
+        let overcrowded = 0;
+        let buildingMismatch = 0;
+        let utilSum = 0;
+        let utilCount = 0;
+
+        for (const [, grp] of roomSlotGroups.entries()) {
+            const rep = grp[0];
+            const totalStudents = grp.reduce((s, item) => s + Number(item.student_strength || 0), 0);
+            const cap = Number(rep.room_capacity || 0);
+            if (cap <= 0 || totalStudents <= 0) continue;
+
+            const utilPct = Math.round((totalStudents / cap) * 100);
+            utilSum += Math.min(100, utilPct);
+            utilCount++;
+
+            const classLabel = grp
+                .map(g => `${g.semester || ''} ${g.program_name}${g.section_name && g.section_name !== 'A' ? ` (${g.section_name})` : ''}`.trim())
+                .join(' + ');
+
+            const isLabRoom = rep.room_type === 'lab';
+            const compatibleRooms = allRooms.filter(r =>
+                r.id !== rep.room_id &&
+                !occupiedSet.has(`${r.id}_${rep.day_id}_${rep.time_slot_id}`) &&
+                (isLabRoom ? r.room_type === 'lab' : ['theory', 'hall'].includes(r.room_type))
+            );
+
+            if (totalStudents > cap) {
+                overcrowded++;
+                const bigger = compatibleRooms
+                    .filter(r => r.capacity >= totalStudents)
+                    .sort((a, b) => (Number(a.building_id) === Number(rep.class_building_id) ? 0 : 1) - (Number(b.building_id) === Number(rep.class_building_id) ? 0 : 1) || a.capacity - b.capacity)[0];
+                recommendations.push({
+                    type: 'OVERCROWDED',
+                    department_code: rep.department_code || 'DEPT',
+                    class_label: classLabel,
+                    day_slot: `${rep.day_name} P${rep.slot_order} (${String(rep.start_time).slice(0, 5)})`,
+                    current_room: `${rep.room_number} (Cap: ${cap})`,
+                    student_strength: totalStudents,
+                    utilization_pct: utilPct,
+                    suggested_room: bigger ? `${bigger.room_number} (Cap: ${bigger.capacity}, ${bigger.building_name || ''})` : 'Split batch or assign larger hall'
+                });
+            } else if (cap >= 45 && utilPct < 45) {
+                underutilized++;
+                const smaller = compatibleRooms
+                    .filter(r => r.capacity >= totalStudents && r.capacity < cap)
+                    .sort((a, b) => (Number(a.building_id) === Number(rep.class_building_id) ? 0 : 1) - (Number(b.building_id) === Number(rep.class_building_id) ? 0 : 1) || b.capacity - a.capacity)[0];
+                recommendations.push({
+                    type: 'OVER_SIZED',
+                    department_code: rep.department_code || 'DEPT',
+                    class_label: classLabel,
+                    day_slot: `${rep.day_name} P${rep.slot_order} (${String(rep.start_time).slice(0, 5)})`,
+                    current_room: `${rep.room_number} (Cap: ${cap})`,
+                    student_strength: totalStudents,
+                    utilization_pct: utilPct,
+                    suggested_room: smaller ? `${smaller.room_number} (Cap: ${smaller.capacity}, ${smaller.building_name || ''})` : 'Swap with larger class'
+                });
+            } else if (rep.class_building_id && rep.room_building_id && Number(rep.class_building_id) !== Number(rep.room_building_id)) {
+                buildingMismatch++;
+                const homeBldgRoom = compatibleRooms
+                    .filter(r => Number(r.building_id) === Number(rep.class_building_id) && r.capacity >= totalStudents)
+                    .sort((a, b) => a.capacity - b.capacity)[0];
+                recommendations.push({
+                    type: 'BUILDING_MISMATCH',
+                    department_code: rep.department_code || 'DEPT',
+                    class_label: classLabel,
+                    day_slot: `${rep.day_name} P${rep.slot_order} (${String(rep.start_time).slice(0, 5)})`,
+                    current_room: `${rep.room_number} (${rep.room_building_name || 'Other Block'})`,
+                    student_strength: totalStudents,
+                    utilization_pct: utilPct,
+                    suggested_room: homeBldgRoom ? `${homeBldgRoom.room_number} (${homeBldgRoom.building_name || 'Home Block'}, Cap: ${homeBldgRoom.capacity})` : `Move to ${rep.class_building_name || 'home building'}`
+                });
+            }
+        }
+
+        const avgUtilPct = utilCount > 0 ? Math.round(utilSum / utilCount) : 100;
+        const summary = {
+            session_name: sessionName,
+            score: avgUtilPct,
+            total_scanned: roomSlotGroups.size,
+            underutilized,
+            overcrowded,
+            building_mismatch: buildingMismatch
+        };
+
+        const trend = await saveAndFetchAiTrend('room_reallocation', scopedDeptId, sessionId, req.user.id, avgUtilPct, recommendations.length, roomSlotGroups.size, summary);
+        res.json({ success: true, summary, recommendations: recommendations.slice(0, 120), trend });
     } catch (error) {
         next(error);
     }

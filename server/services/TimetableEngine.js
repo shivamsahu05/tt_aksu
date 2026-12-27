@@ -2,6 +2,7 @@ import db from '../config/db.js';
 import ConflictEngine from './ConflictEngine.js';
 import { GreedyHeuristicStrategy } from './SchedulingStrategy.js';
 import { getTimeSlotsForDepartment } from '../utils/timeSlotHelper.js';
+import { doesPrefTargetMatch, evaluateTeacherSlotPref } from '../utils/preferenceHelper.js';
 
 class TimetableEngine {
     constructor() {
@@ -17,6 +18,7 @@ class TimetableEngine {
             rooms: new Map(),
             sections: new Map(),
             subjects: new Map(),
+            classElectives: new Map(), // `${class_id}_${subject_id}` -> elective split metadata
             allocations: new Map(),
             allocationsList: [],
             timetable: [], // Active timetable entries
@@ -77,7 +79,9 @@ class TimetableEngine {
             SELECT s.*, c.session_id, c.department_id, c.class_teacher_id, c.program_name, c.semester,
                    COALESCE(c.building_id, d.building_id) as building_id,
                    c.building_id as class_override_building_id,
-                   d.building_id as dept_building_id
+                   d.building_id as dept_building_id,
+                   d.short_code as dept_short_code,
+                   d.name as dept_name
             FROM sections s 
             JOIN classes c ON s.class_id = c.id 
             LEFT JOIN departments d ON c.department_id = d.id
@@ -132,6 +136,19 @@ class TimetableEngine {
         const [subjects] = await this.db.query('SELECT * FROM subjects WHERE is_active = 1');
         subjects.forEach(s => context.subjects.set(s.id, s));
 
+        // 6a. Parallel Elective Split Configurations
+        const [ceRows] = await this.db.query(`
+            SELECT ce.class_id, ce.subject_id,
+                   COALESCE(ce.elective_group, 'G1') as elective_group,
+                   ce.student_percent, ce.student_count, ce.batch_code, ce.section_configs
+            FROM class_electives ce
+            JOIN classes c ON ce.class_id = c.id
+            WHERE c.session_id = ?
+        `, [sessionId]);
+        ceRows.forEach(ce => {
+            context.classElectives.set(`${ce.class_id}_${ce.subject_id}`, ce);
+        });
+
         // 7. Allocations (Teacher -> Subject -> Section mappings)
         const [allocations] = await this.db.query(`
             SELECT ss.*, sub.subject_type, sub.l_credit as weekly_lectures, sub.p_credit as weekly_practicals, sub.full_name as subject_name,
@@ -143,8 +160,13 @@ class TimetableEngine {
             WHERE c.session_id = ?
         `, [sessionId]);
         
+        context.allocationsByKey = new Map();
         allocations.forEach(a => {
-            context.allocations.set(`${a.section_id}_${a.subject_id}`, a);
+            const pairKey = `${a.section_id}_${a.subject_id}`;
+            const typedKey = `${pairKey}_${a.allocation_type || 'theory'}`;
+            context.allocations.set(typedKey, a);
+            if (!context.allocationsByKey.has(pairKey)) context.allocationsByKey.set(pairKey, []);
+            context.allocationsByKey.get(pairKey).push(a);
             context.allocationsList.push(a);
         });
 
@@ -403,6 +425,8 @@ class TimetableEngine {
 
     /**
      * Regenerates timetable for a specific single day respecting constraints and unavailable classes/teachers.
+     * Supports `options.mode = 'minimal'` (default: keep unaffected classes untouched, only remove/relocate impacted slots)
+     * or `options.mode = 'full'` (rebuild entire day cleanly from allocations).
      */
     async generateDaily(sessionId, dayId, options = {}) {
         const connection = await this.db.getConnection();
@@ -410,7 +434,9 @@ class TimetableEngine {
             await connection.beginTransaction();
 
             const context = await this.loadContext(sessionId);
-            
+            const targetDayId = parseInt(dayId);
+            const mode = options.mode === 'full' ? 'full' : 'minimal';
+
             // Load internal tests for the given date if targetDate is provided
             context.internalTests = [];
             if (options.targetDate) {
@@ -428,6 +454,7 @@ class TimetableEngine {
             const [dummyCheckD] = await connection.query(`SELECT id FROM teachers WHERE full_name = 'Class Teacher' LIMIT 1`);
             if (dummyCheckD.length > 0) context.dummyTeacherId = dummyCheckD[0].id;
 
+            let scopedSectionIds = Array.from(context.sections.keys());
             let targetAllocations = context.allocationsList.filter(a => a.teacher_id !== null);
 
             if (options.scope === 'department' && options.targetId) {
@@ -446,6 +473,7 @@ class TimetableEngine {
                     targetSectionIds = [...new Set([...targetSectionIds, ...partnerSectionIds])];
                 }
 
+                scopedSectionIds = targetSectionIds;
                 targetAllocations = targetAllocations.filter(a => targetSectionIds.includes(a.section_id));
 
                 // CRITICAL: Scope context.sections
@@ -458,28 +486,319 @@ class TimetableEngine {
                 context.sections = scopedSections;
             }
 
-            // Exclude unavailable classes if specified
-            if (options.unavailable_classes && options.unavailable_classes.length > 0) {
-                const unavClasses = options.unavailable_classes.map(Number);
+            const unavClasses = new Set((options.unavailable_classes || []).map(Number));
+            const unavTeachers = new Set((options.unavailable_teachers || []).map(Number));
+
+            // Filter existing active entries for targetDayId & scoped sections
+            const existingDayEntries = context.timetable.filter(
+                t => t.day_id === targetDayId && scopedSectionIds.includes(t.section_id) && t.status === 'active'
+            );
+
+            // Minimal-Change Daily Update when today already has scheduled slots
+            if (mode === 'minimal' && existingDayEntries.length > 0) {
+                const validSlots = [...context.timeSlots]
+                    .filter(s => s.slot_type !== 'break')
+                    .sort((a, b) => a.slot_order - b.slot_order);
+
+                const hasInternalTestConflict = (entry) => {
+                    if (!entry.room_id || !context.internalTests || context.internalTests.length === 0) return false;
+                    const slotObj = context.timeSlots.find(s => s.id === entry.time_slot_id);
+                    if (!slotObj) return false;
+                    return context.internalTests.some(test =>
+                        Number(test.room_id) === Number(entry.room_id) &&
+                        slotObj.start_time < test.end_time &&
+                        slotObj.end_time > test.start_time
+                    );
+                };
+
+                // Group existing entries into clusters (2-slot lab_group_id or shared block stays grouped; 1-slot stays single)
+                const clusterMap = new Map();
+                for (const entry of existingDayEntries) {
+                    const key = entry.lab_group_id
+                        ? `lab_${entry.section_id}_${entry.lab_group_id}`
+                        : `single_${entry.id}`;
+                    if (!clusterMap.has(key)) clusterMap.set(key, []);
+                    clusterMap.get(key).push(entry);
+                }
+
+                const removedIds = new Set();
+                const relocatedClusters = [];
+                const pinnedEntries = [];
+
+                for (const [, cluster] of clusterMap.entries()) {
+                    const rep = cluster[0];
+                    const sec = context.sections.get(rep.section_id);
+                    const isUnavClass = unavClasses.has(rep.section_id) || (sec && unavClasses.has(sec.class_id));
+                    const isUnavTeacher = rep.teacher_id && unavTeachers.has(Number(rep.teacher_id));
+
+                    if (isUnavClass || isUnavTeacher) {
+                        cluster.forEach(e => removedIds.add(e.id));
+                        continue;
+                    }
+
+                    const isLab = Boolean(rep.lab_group_id);
+                    const tPrefs = rep.teacher_id ? (context.teacherPreferences?.get(Number(rep.teacher_id)) || []) : [];
+                    const dayPrefs = tPrefs.filter(p => p.day_id === targetDayId);
+                    const applicableDayPrefs = dayPrefs.filter(p => doesPrefTargetMatch(p, rep.subject_id, rep.section_id) !== 'other');
+
+                    const hardBlocked = cluster.some(e =>
+                        hasInternalTestConflict(e) ||
+                        applicableDayPrefs.some(p => p.time_slot_id === e.time_slot_id && p.preference_type === 'unavailable')
+                    );
+
+                    // Check if teacher's priority constraints (or another subject claiming this slot) call for relocating ONLY this cluster
+                    let prefMismatch = false;
+                    const claimedByOtherSubject = cluster.some(e => {
+                        const ev = evaluateTeacherSlotPref(dayPrefs, targetDayId, e.time_slot_id, rep.subject_id, rep.section_id, isLab ? 'lab' : 'theory');
+                        return ev.isReservedForOther;
+                    });
+                    if (claimedByOtherSubject) prefMismatch = true;
+
+                    if (!prefMismatch && isLab) {
+                        const has1SlotLab = applicableDayPrefs.some(p => p.preference_type === 'preferred_lab_1slot');
+                        const has2SlotLab = applicableDayPrefs.some(p => p.preference_type === 'preferred_lab');
+                        const onTheorySlot = cluster.some(e => applicableDayPrefs.some(p => p.time_slot_id === e.time_slot_id && p.preference_type === 'preferred_theory'));
+                        if (has1SlotLab) {
+                            const matched1 = cluster.length === 1 && applicableDayPrefs.some(p => p.time_slot_id === cluster[0].time_slot_id && p.preference_type === 'preferred_lab_1slot');
+                            if (!matched1) prefMismatch = true;
+                        } else if (has2SlotLab) {
+                            const matched2 = cluster.every(e => applicableDayPrefs.some(p => p.time_slot_id === e.time_slot_id && p.preference_type === 'preferred_lab'));
+                            if (!matched2) prefMismatch = true;
+                        } else if (onTheorySlot) {
+                            prefMismatch = true;
+                        }
+                    } else if (!prefMismatch) {
+                        const hasTheoryPref = applicableDayPrefs.some(p => p.preference_type === 'preferred_theory');
+                        const onLabSlot = cluster.some(e => applicableDayPrefs.some(p => p.time_slot_id === e.time_slot_id && (p.preference_type === 'preferred_lab' || p.preference_type === 'preferred_lab_1slot')));
+                        if (hasTheoryPref) {
+                            const matchedTheory = applicableDayPrefs.some(p => p.time_slot_id === cluster[0].time_slot_id && p.preference_type === 'preferred_theory');
+                            if (!matchedTheory) prefMismatch = true;
+                        } else if (onLabSlot) {
+                            prefMismatch = true;
+                        }
+                    }
+
+                    if (hardBlocked || prefMismatch) {
+                        relocatedClusters.push({ cluster, isLab, hardBlocked });
+                    } else {
+                        cluster.forEach(e => pinnedEntries.push(e));
+                    }
+                }
+
+                // Working timetable contains all untouched entries (other days + pinned entries on targetDayId)
+                const workingTimetable = context.timetable.filter(t => {
+                    if (t.day_id !== targetDayId || !scopedSectionIds.includes(t.section_id)) return true;
+                    return pinnedEntries.some(p => p.id === t.id);
+                });
+                const conflictEngine = new ConflictEngine({ ...context, timetable: workingTimetable });
+
+                const findLabOrTheoryRoom = (rep, slotId1, slotId2 = null) => {
+                    if (rep.is_online === 1 || !rep.room_id) return rep.room_id;
+                    const sec = context.sections.get(rep.section_id);
+                    const reqCap = sec?.student_strength || 0;
+                    const reqType = rep.lab_group_id ? 'lab' : 'theory';
+                    const isRoomFree = (rId) => {
+                        const conflict1 = workingTimetable.some(e => e.status === 'active' && e.room_id === rId && e.day_id === targetDayId && e.time_slot_id === slotId1);
+                        if (conflict1) return false;
+                        if (slotId2 && workingTimetable.some(e => e.status === 'active' && e.room_id === rId && e.day_id === targetDayId && e.time_slot_id === slotId2)) return false;
+                        return true;
+                    };
+                    if (isRoomFree(rep.room_id)) return rep.room_id;
+                    const matchingRooms = Array.from(context.rooms.values())
+                        .filter(r => r.room_type !== 'office' && (r.room_type === reqType || r.room_type === 'both') && isRoomFree(r.id))
+                        .sort((a, b) => {
+                            const aBldg = sec?.building_id && Number(a.building_id) === Number(sec.building_id) ? 0 : 1;
+                            const bBldg = sec?.building_id && Number(b.building_id) === Number(sec.building_id) ? 0 : 1;
+                            if (aBldg !== bBldg) return aBldg - bBldg;
+                            const aCap = a.capacity >= reqCap ? 0 : 1;
+                            const bCap = b.capacity >= reqCap ? 0 : 1;
+                            if (aCap !== bCap) return aCap - bCap;
+                            return a.capacity - b.capacity;
+                        });
+                    return matchingRooms[0]?.id || null;
+                };
+
+                const toArchiveIds = new Set(removedIds);
+                const newInsertedEntries = [];
+
+                for (const { cluster, isLab, hardBlocked } of relocatedClusters) {
+                    const rep = cluster[0];
+                    const tPrefs = rep.teacher_id ? (context.teacherPreferences?.get(Number(rep.teacher_id)) || []) : [];
+                    const dayPrefs = tPrefs.filter(p => p.day_id === targetDayId);
+                    const wants1SlotLab = isLab && dayPrefs.some(p =>
+                        p.preference_type === 'preferred_lab_1slot' &&
+                        doesPrefTargetMatch(p, rep.subject_id, rep.section_id) !== 'other'
+                    );
+
+                    let placedEntries = null;
+
+                    if (isLab && wants1SlotLab) {
+                        const candidates = validSlots
+                            .map(slot => {
+                                const ev = evaluateTeacherSlotPref(dayPrefs, targetDayId, slot.id, rep.subject_id, rep.section_id, 'lab');
+                                if (ev.isUnavailable) return null;
+                                let score = 0;
+                                if (ev.isPreferredLab1Slot) score += ev.matchScope === 'exact' ? 50000 : 40000;
+                                else if (ev.isPreferredExact) score += 35000;
+                                else if (ev.isPreferredGeneral) score += 15000;
+                                if (ev.isReservedForOther) score -= 20000;
+                                return { slot, score };
+                            })
+                            .filter(Boolean)
+                            .sort((a, b) => b.score - a.score);
+
+                        for (const { slot } of candidates) {
+                            const rId = rep.is_online === 1 ? null : findLabOrTheoryRoom(rep, slot.id, null);
+                            if (rep.is_online !== 1 && !rId) continue;
+                            const prop = {
+                                session_id: rep.session_id, section_id: rep.section_id, subject_id: rep.subject_id,
+                                teacher_id: rep.teacher_id, room_id: rId, day_id: targetDayId, time_slot_id: slot.id,
+                                status: 'active', lab_group_id: rep.lab_group_id, is_online: rep.is_online || 0
+                            };
+                            if (conflictEngine.validateAssignment(prop).valid) {
+                                placedEntries = [prop];
+                                break;
+                            }
+                        }
+                    } else if (isLab) {
+                        const pairCandidates = [];
+                        for (let sIdx = 0; sIdx < validSlots.length - 1; sIdx++) {
+                            const s1 = validSlots[sIdx];
+                            const s2 = validSlots[sIdx + 1];
+                            if (s2.slot_order - s1.slot_order !== 1) continue;
+                            const ev1 = evaluateTeacherSlotPref(dayPrefs, targetDayId, s1.id, rep.subject_id, rep.section_id, 'lab');
+                            const ev2 = evaluateTeacherSlotPref(dayPrefs, targetDayId, s2.id, rep.subject_id, rep.section_id, 'lab');
+                            if (ev1.isUnavailable || ev2.isUnavailable) continue;
+                            let score = 0;
+                            if (ev1.isPreferredExact && ev2.isPreferredExact) score += 45000;
+                            else if (ev1.isPreferredExact || ev2.isPreferredExact) score += 35000;
+                            else if (ev1.isPreferredGeneral && ev2.isPreferredGeneral) score += 30000;
+                            else if (ev1.isPreferredGeneral || ev2.isPreferredGeneral) score += 15000;
+                            if (ev1.isReservedForOther || ev2.isReservedForOther) score -= 20000;
+                            if (ev1.isWrongType || ev2.isWrongType) score -= 15000;
+                            pairCandidates.push({ s1, s2, score });
+                        }
+                        pairCandidates.sort((a, b) => b.score - a.score);
+
+                        for (const { s1, s2 } of pairCandidates) {
+                            const rId = rep.is_online === 1 ? null : findLabOrTheoryRoom(rep, s1.id, s2.id);
+                            if (rep.is_online !== 1 && !rId) continue;
+                            const p1 = {
+                                session_id: rep.session_id, section_id: rep.section_id, subject_id: rep.subject_id,
+                                teacher_id: rep.teacher_id, room_id: rId, day_id: targetDayId, time_slot_id: s1.id,
+                                status: 'active', lab_group_id: rep.lab_group_id, is_online: rep.is_online || 0
+                            };
+                            const p2 = { ...p1, time_slot_id: s2.id };
+                            if (conflictEngine.validateAssignment(p1).valid) {
+                                workingTimetable.push(p1);
+                                const v2 = conflictEngine.validateAssignment(p2);
+                                workingTimetable.pop();
+                                if (v2.valid) {
+                                    placedEntries = [p1, p2];
+                                    break;
+                                }
+                            }
+                        }
+                    } else {
+                        const slotCandidates = validSlots
+                            .map(slot => {
+                                const ev = evaluateTeacherSlotPref(dayPrefs, targetDayId, slot.id, rep.subject_id, rep.section_id, 'theory');
+                                if (ev.isUnavailable) return null;
+                                let score = 0;
+                                if (ev.isPreferredExact) score += 35000;
+                                else if (ev.isPreferredGeneral) score += 25000;
+                                if (ev.isReservedForOther) score -= 20000;
+                                if (ev.isWrongType) score -= 15000;
+                                return { slot, score };
+                            })
+                            .filter(Boolean)
+                            .sort((a, b) => b.score - a.score);
+
+                        for (const { slot } of slotCandidates) {
+                            const rId = rep.is_online === 1 ? null : findLabOrTheoryRoom(rep, slot.id, null);
+                            if (rep.is_online !== 1 && !rId) continue;
+                            const prop = {
+                                session_id: rep.session_id, section_id: rep.section_id, subject_id: rep.subject_id,
+                                teacher_id: rep.teacher_id, room_id: rId, day_id: targetDayId, time_slot_id: slot.id,
+                                status: 'active', lab_group_id: null, is_online: rep.is_online || 0
+                            };
+                            if (conflictEngine.validateAssignment(prop).valid) {
+                                placedEntries = [prop];
+                                break;
+                            }
+                        }
+                    }
+
+                    if (placedEntries && placedEntries.length > 0) {
+                        cluster.forEach(e => toArchiveIds.add(e.id));
+                        placedEntries.forEach(pe => {
+                            workingTimetable.push(pe);
+                            newInsertedEntries.push(pe);
+                        });
+                        conflictEngine.updateContext(workingTimetable);
+                    } else if (hardBlocked) {
+                        cluster.forEach(e => toArchiveIds.add(e.id));
+                    } else {
+                        // Safe fallback: preference relocation had no open clash-free slot, keep existing slots untouched
+                        cluster.forEach(e => workingTimetable.push(e));
+                        conflictEngine.updateContext(workingTimetable);
+                    }
+                }
+
+                const archiveList = Array.from(toArchiveIds);
+                if (archiveList.length > 0) {
+                    await connection.query("UPDATE timetable SET status = 'archived' WHERE id IN (?)", [archiveList]);
+                }
+
+                if (newInsertedEntries.length > 0) {
+                    let batchId;
+                    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+                        batchId = crypto.randomUUID();
+                    } else {
+                        const { v4: uuidv4 } = await import('uuid');
+                        batchId = uuidv4();
+                    }
+                    const values = newInsertedEntries.map(e => [
+                        e.session_id, e.section_id, e.subject_id, e.teacher_id,
+                        e.room_id, e.day_id, e.time_slot_id, e.lab_group_id || null,
+                        options.userId || null, batchId
+                    ]);
+                    await connection.query(`
+                        INSERT INTO timetable 
+                        (session_id, section_id, subject_id, teacher_id, room_id, day_id, time_slot_id, lab_group_id, created_by, batch_id) 
+                        VALUES ?
+                    `, [values]);
+                }
+
+                await connection.commit();
+                return {
+                    success: true,
+                    mode: 'minimal',
+                    count: newInsertedEntries.length,
+                    keptCount: existingDayEntries.length - archiveList.length,
+                    archivedCount: archiveList.length
+                };
+            }
+
+            // Full Day Rebuild path (either mode === 'full' or no existing entries for this day)
+            if (unavClasses.size > 0) {
                 targetAllocations = targetAllocations.filter(a => {
                     const sec = context.sections.get(a.section_id);
-                    return sec && !unavClasses.includes(sec.class_id) && !unavClasses.includes(sec.id);
+                    return sec && !unavClasses.has(sec.class_id) && !unavClasses.has(sec.id);
                 });
                 for (const [id, sec] of context.sections.entries()) {
-                    if (unavClasses.includes(sec.class_id) || unavClasses.includes(sec.id)) {
+                    if (unavClasses.has(sec.class_id) || unavClasses.has(sec.id)) {
                         context.sections.delete(id);
                     }
                 }
             }
 
-            // Exclude unavailable teachers if specified
-            if (options.unavailable_teachers && options.unavailable_teachers.length > 0) {
-                const unavTeachers = options.unavailable_teachers.map(Number);
-                targetAllocations = targetAllocations.filter(a => !unavTeachers.includes(a.teacher_id));
+            if (unavTeachers.size > 0) {
+                targetAllocations = targetAllocations.filter(a => !unavTeachers.has(a.teacher_id));
             }
 
-            // Filter days to ONLY target dayId
-            context.days = context.days.filter(d => d.id === parseInt(dayId));
+            // Filter days to ONLY targetDayId
+            context.days = context.days.filter(d => d.id === targetDayId);
 
             // Archive existing active slots for this specific day
             if (options.scope === 'department' && options.targetId) {
@@ -487,12 +806,12 @@ class TimetableEngine {
                     .filter(s => s.department_id === parseInt(options.targetId))
                     .map(s => s.id);
                 if (targetSectionIds.length > 0) {
-                    await connection.query("UPDATE timetable SET status = 'archived' WHERE session_id = ? AND day_id = ? AND section_id IN (?) AND status = 'active'", [sessionId, dayId, targetSectionIds]);
-                    context.timetable = context.timetable.filter(t => !(t.day_id === parseInt(dayId) && targetSectionIds.includes(t.section_id)));
+                    await connection.query("UPDATE timetable SET status = 'archived' WHERE session_id = ? AND day_id = ? AND section_id IN (?) AND status = 'active'", [sessionId, targetDayId, targetSectionIds]);
+                    context.timetable = context.timetable.filter(t => !(t.day_id === targetDayId && targetSectionIds.includes(t.section_id)));
                 }
             } else {
-                await connection.query("UPDATE timetable SET status = 'archived' WHERE session_id = ? AND day_id = ? AND status = 'active'", [sessionId, dayId]);
-                context.timetable = context.timetable.filter(t => t.day_id !== parseInt(dayId));
+                await connection.query("UPDATE timetable SET status = 'archived' WHERE session_id = ? AND day_id = ? AND status = 'active'", [sessionId, targetDayId]);
+                context.timetable = context.timetable.filter(t => t.day_id !== targetDayId);
             }
 
             // Generate slots for this day
@@ -524,7 +843,7 @@ class TimetableEngine {
             }
 
             await connection.commit();
-            return { success: true, count: newEntries.length };
+            return { success: true, mode: 'full', count: newEntries.length, keptCount: 0, archivedCount: existingDayEntries.length };
         } catch (error) {
             await connection.rollback();
             throw error;

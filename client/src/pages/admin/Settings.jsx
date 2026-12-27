@@ -3,6 +3,7 @@ import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
 import { toast } from 'react-toastify';
 import { useAuth } from '../../context/AuthContext';
+import MaintenanceAndAiPanel from '../../components/settings/MaintenanceAndAiPanel';
 
 const SettingsSection = ({ title, description, children, icon, accentColor }) => (
     <div style={{
@@ -123,8 +124,6 @@ const Settings = () => {
     const [smtpInfo, setSmtpInfo] = useState({ configured: false, host: '', user: '', port: '587' });
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
-    const [isAnalyzing, setIsAnalyzing] = useState(false);
-    const [analysisResult, setAnalysisResult] = useState(null);
 
     // SMTP test state
     const [testEmail, setTestEmail] = useState('');
@@ -1236,99 +1235,8 @@ const Settings = () => {
                         </div>
                     </SettingsSection>
 
-                    {/* ── System Maintenance ── */}
-                    <SettingsSection
-                        title="System Maintenance"
-                        description="Tools to keep your database clean and optimized"
-                        icon="tools"
-                        accentColor="#7c3aed"
-                    >
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px' }}>
-                                <div style={{ flex: 1 }}>
-                                    <h6 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>Cleanup Duplicate Data</h6>
-                                    <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', margin: 0 }}>
-                                        Automatically identify and safely remove exact duplicate entries in teachers, classes, and timetable records.
-                                    </p>
-                                </div>
-                                <button
-                                    type="button"
-                                    className="btn btn-outline-primary"
-                                    disabled={isAnalyzing}
-                                    onClick={async () => {
-                                        setIsAnalyzing(true);
-                                        try {
-                                            const res = await api.get('/settings/analyze-duplicates');
-                                            if (res.data.success) {
-                                                setAnalysisResult(res.data);
-                                                if (res.data.total === 0) {
-                                                    const Swal = (await import('sweetalert2')).default;
-                                                    Swal.fire('No Duplicates', 'No duplicate records found in the system.', 'info');
-                                                }
-                                            }
-                                        } catch (error) {
-                                            toast.error('Failed to analyze duplicates');
-                                        } finally {
-                                            setIsAnalyzing(false);
-                                        }
-                                    }}
-                                >
-                                    {isAnalyzing ? (
-                                        <><span className="spinner-border spinner-border-sm me-2" role="status" />Analyzing...</>
-                                    ) : (
-                                        <><i className="bi bi-search" style={{ marginRight: '6px' }} />Analyze Duplicates</>
-                                    )}
-                                </button>
-                            </div>
-
-                            {analysisResult && analysisResult.total > 0 && (
-                                <div style={{ background: 'rgba(239, 68, 68, 0.05)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: 'var(--radius-md)', padding: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                    <div>
-                                        <h6 style={{ color: '#dc2626', fontWeight: 600, fontSize: '14px', marginBottom: '8px' }}>
-                                            <i className="bi bi-exclamation-triangle-fill me-2" />
-                                            {analysisResult.total} Duplicates Found
-                                        </h6>
-                                        <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-                                            {analysisResult.details.teachers > 0 && <li>{analysisResult.details.teachers} duplicate teachers</li>}
-                                            {analysisResult.details.classes > 0 && <li>{analysisResult.details.classes} duplicate classes</li>}
-                                            {analysisResult.details.timetable > 0 && <li>{analysisResult.details.timetable} duplicate timetable entries</li>}
-                                        </ul>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        className="btn btn-danger"
-                                        onClick={async () => {
-                                            const Swal = (await import('sweetalert2')).default;
-                                            const result = await Swal.fire({
-                                                title: 'Are you sure?',
-                                                text: 'This action will permanently delete these duplicate records.',
-                                                icon: 'warning',
-                                                showCancelButton: true,
-                                                confirmButtonColor: '#ef4444',
-                                                cancelButtonColor: '#6b7280',
-                                                confirmButtonText: 'Confirm & Clean'
-                                            });
-
-                                            if (result.isConfirmed) {
-                                                try {
-                                                    const res = await api.delete('/settings/cleanup-duplicates');
-                                                    if (res.data.success) {
-                                                        setAnalysisResult(null);
-                                                        Swal.fire('Cleaned!', res.data.message, 'success');
-                                                    }
-                                                } catch (error) {
-                                                    Swal.fire('Error', 'Failed to cleanup duplicate data', 'error');
-                                                }
-                                            }
-                                        }}
-                                    >
-                                        <i className="bi bi-trash" style={{ marginRight: '6px' }} />
-                                        Confirm & Clean
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-                    </SettingsSection>
+                    {/* ── System Maintenance + AI Suggestions & Trends ── */}
+                    <MaintenanceAndAiPanel />
 
                     {/* ── NS2 Portal Timetable API Integration ── */}
                     <SettingsSection
@@ -1441,58 +1349,6 @@ const Settings = () => {
                         })()}
                     </SettingsSection>
 
-                    {/* ── AI Suggestions & Analytics (Beta) ── */}
-                    <SettingsSection
-                        title="AI Suggestions & Analytics (Beta)"
-                        description="Smart insights for timetable optimization and resource management"
-                        icon="magic"
-                        accentColor="#f59e0b"
-                    >
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                            <InfoBanner type="info">
-                                <strong>Future Feature:</strong> These AI-powered analysis tools are currently in development. They will provide automated recommendations based on your historical data and current allocations.
-                            </InfoBanner>
-
-                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px', padding: '12px', border: '1px dashed var(--app-border-2)', borderRadius: 'var(--radius-md)' }}>
-                                <div style={{ fontSize: '24px', color: '#8b5cf6', marginTop: '-4px' }}><i className="bi bi-diagram-3-fill"></i></div>
-                                <div style={{ flex: 1 }}>
-                                    <h6 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>Class Merge Analysis</h6>
-                                    <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', margin: 0, marginBottom: '10px' }}>
-                                        Analyze student strength and subject commonality to suggest which classes/sections should be merged or split.
-                                    </p>
-                                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => toast.info('Class Merge Analysis is coming soon!')}>
-                                        <i className="bi bi-play-circle me-1"></i> Run Analysis
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px', padding: '12px', border: '1px dashed var(--app-border-2)', borderRadius: 'var(--radius-md)' }}>
-                                <div style={{ fontSize: '24px', color: '#10b981', marginTop: '-4px' }}><i className="bi bi-calendar-check-fill"></i></div>
-                                <div style={{ flex: 1 }}>
-                                    <h6 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>Timetable Micro-Optimizations</h6>
-                                    <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', margin: 0, marginBottom: '10px' }}>
-                                        Scan existing timetables for minor adjustments to reduce faculty idle time or fix scattered student schedules.
-                                    </p>
-                                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => toast.info('Timetable Optimization is coming soon!')}>
-                                        <i className="bi bi-play-circle me-1"></i> Run Analysis
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px', padding: '12px', border: '1px dashed var(--app-border-2)', borderRadius: 'var(--radius-md)' }}>
-                                <div style={{ fontSize: '24px', color: '#3b82f6', marginTop: '-4px' }}><i className="bi bi-building-fill-gear"></i></div>
-                                <div style={{ flex: 1 }}>
-                                    <h6 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>Smart Room Reallocation</h6>
-                                    <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', margin: 0, marginBottom: '10px' }}>
-                                        Detect sub-optimal room usage (e.g., small classes in large halls) and suggest room swaps.
-                                    </p>
-                                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => toast.info('Smart Room Reallocation is coming soon!')}>
-                                        <i className="bi bi-play-circle me-1"></i> Run Analysis
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </SettingsSection>
                 </div>
             )}
 

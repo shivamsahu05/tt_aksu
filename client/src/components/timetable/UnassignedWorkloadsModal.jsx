@@ -34,6 +34,9 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
     };
 
     const handleFindSlots = async (workload) => {
+        if (!workload.teacher_id) {
+            return toast.info('Please assign a faculty member first in Allocations to find conflict-free slots.');
+        }
         setSuggestionsLoading(prev => ({ ...prev, [workload.id]: true }));
         try {
             const res = await api.get(`/timetable/suggestions?session_id=${selectedSession}&section_id=${workload.section_id}&subject_id=${workload.subject_id}&teacher_id=${workload.teacher_id}&allocation_type=${workload.allocation_type}`);
@@ -50,7 +53,7 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
     const handleAssign = async (workload, suggestion) => {
         setAssigning(true);
         try {
-            if (workload.allocation_type === 'theory') {
+            if (workload.allocation_type === 'theory' || !suggestion.slot2) {
                 const payload = {
                     session_id: selectedSession,
                     section_id: workload.section_id,
@@ -137,7 +140,10 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
                                                         <div>
                                                             <div className="fw-bold text-dark text-start">{w.subject_name} ({w.subject_code})</div>
                                                             <div className="small text-muted mt-1 text-start">
-                                                                <i className="bi bi-person-badge me-1"></i> {w.teacher_name} &bull; 
+                                                                <i className="bi bi-person-badge me-1"></i>
+                                                                {w.missing_teacher ? (
+                                                                    <span className="text-danger fw-semibold">Faculty Not Assigned</span>
+                                                                ) : w.teacher_name} &bull; 
                                                                 <i className="bi bi-mortarboard ms-2 me-1"></i> {w.program_name} {w.semester} ({w.section_name})
                                                             </div>
                                                         </div>
@@ -145,9 +151,13 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
                                                             <span className={`badge me-2 text-uppercase text-dark bg-${w.allocation_type === 'theory' ? 'info' : 'warning'}`}>
                                                                 {w.allocation_type}
                                                             </span>
-                                                            <span className="badge bg-danger">
-                                                                Missing {w.allocation_type === 'theory' ? (w.weekly_lectures - w.scheduled_count) : (w.weekly_practicals - w.scheduled_count)} slots
-                                                            </span>
+                                                            {w.missing_teacher ? (
+                                                                <span className="badge bg-secondary">Needs Faculty</span>
+                                                            ) : (
+                                                                <span className="badge bg-danger">
+                                                                    Missing {Math.max(0, (w.effective_required ?? (w.allocation_type === 'theory' ? w.weekly_lectures : w.weekly_practicals)) - w.scheduled_count)} slots
+                                                                </span>
+                                                            )}
                                                         </div>
                                                     </div>
                                                 </button>
@@ -161,7 +171,8 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
                                                             <button 
                                                                 className="btn btn-outline-primary btn-sm"
                                                                 onClick={() => handleFindSlots(w)}
-                                                                disabled={suggestionsLoading[w.id]}
+                                                                disabled={suggestionsLoading[w.id] || w.missing_teacher}
+                                                                title={w.missing_teacher ? 'Assign a faculty member in Allocations first' : 'Find available slots'}
                                                             >
                                                                 {suggestionsLoading[w.id] ? (
                                                                     <span className="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
@@ -171,6 +182,11 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
                                                                 Find Conflict-Free Slots
                                                             </button>
                                                         </div>
+                                                        {w.missing_teacher && (
+                                                            <div className="alert alert-info py-2 mb-0 small">
+                                                                <i className="bi bi-person-plus me-2"></i> No faculty is assigned to this subject yet. Please assign a faculty member in the Allocations page first.
+                                                            </div>
+                                                        )}
 
                                                         {suggestions[w.id] && (
                                                             suggestions[w.id].length === 0 ? (
@@ -182,11 +198,35 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
                                                                     {suggestions[w.id].slice(0, 10).map((sug, i) => ( // show top 10
                                                                         <li key={i} className="list-group-item d-flex justify-content-between align-items-center py-3">
                                                                             <div>
-                                                                                <div className="fw-bold text-dark"><i className="bi bi-calendar-event me-2 text-primary"></i>{sug.day.name}</div>
+                                                                                <div className="fw-bold text-dark d-flex align-items-center gap-2 flex-wrap">
+                                                                                    <span><i className="bi bi-calendar-event me-2 text-primary"></i>{sug.day.name}</span>
+                                                                                    {sug.slot_position && (
+                                                                                        <span className={`badge rounded-pill ${sug.replaces_utility ? 'bg-info text-dark' : 'bg-light text-secondary border'}`} style={{ fontSize: '0.7rem' }}>
+                                                                                            {sug.slot_position}
+                                                                                        </span>
+                                                                                    )}
+                                                                                    {sug.preference_match && (
+                                                                                        <span
+                                                                                            className="badge rounded-pill"
+                                                                                            style={{
+                                                                                                backgroundColor: (sug.preference_match === 'preferred_lab' || sug.preference_match === 'preferred_lab_1slot') ? '#f3e8ff' : sug.preference_match === 'preferred_theory' ? '#eef2ff' : '#dcfce7',
+                                                                                                color: (sug.preference_match === 'preferred_lab' || sug.preference_match === 'preferred_lab_1slot') ? '#7c3aed' : sug.preference_match === 'preferred_theory' ? '#4f46e5' : '#15803d',
+                                                                                                fontSize: '0.7rem'
+                                                                                            }}
+                                                                                        >
+                                                                                            {sug.preference_match === 'preferred_lab_1slot' ? 'Lab Preferred (1-Slot)' : sug.preference_match === 'preferred_lab' ? 'Lab Preferred' : sug.preference_match === 'preferred_theory' ? 'Theory Preferred' : 'Preferred'}
+                                                                                        </span>
+                                                                                    )}
+                                                                                    {sug.relaxed_note && (
+                                                                                        <span className="badge bg-warning text-dark rounded-pill" style={{ fontSize: '0.7rem' }}>
+                                                                                            <i className="bi bi-exclamation-circle me-1"></i>{sug.relaxed_note}
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
                                                                                 <div className="small text-muted mt-1">
                                                                                     <i className="bi bi-clock me-1"></i> 
-                                                                                    {w.allocation_type === 'theory' 
-                                                                                        ? `${sug.slot1.start_time.slice(0,5)} - ${sug.slot1.end_time.slice(0,5)}`
+                                                                                    {w.allocation_type === 'theory' || !sug.slot2
+                                                                                        ? `${sug.slot1.start_time.slice(0,5)} - ${sug.slot1.end_time.slice(0,5)}${w.allocation_type === 'lab' ? ' (1-Slot Lab)' : ''}`
                                                                                         : `${sug.slot1.start_time.slice(0,5)} - ${sug.slot2.end_time.slice(0,5)} (Consecutive)`
                                                                                     }
                                                                                     <span className="ms-3"><i className="bi bi-geo-alt me-1"></i> Room {sug.room.room_number}</span>
