@@ -34,6 +34,13 @@ const isLibraryEntry = (e) => {
     return code === 'LIB' || name === 'library period' || name === 'library';
 };
 
+const isTbaEntry = (e) => {
+    if (!e || isLibraryEntry(e) || isRemedialEntry(e) || isSelfLearningEntry(e) || isEngageEntry(e)) return false;
+    const tName = String(e.teacher_name || '').trim().toLowerCase();
+    const tShort = String(e.teacher_short_name || '').trim().toLowerCase();
+    return tName === 'class teacher' || tShort === 'class teacher';
+};
+
 import { useNavigate } from 'react-router-dom';
 import api from '../../utils/api';
 import { toast } from 'react-toastify';
@@ -568,6 +575,24 @@ const TimetableManager = () => {
     const selectedClassObj = classes.find(c => c.id.toString() === selectedClass);
 
     const hiddenSlotsCount = (selectedSection ? timetable : departmentTimetable).filter(s => s.is_hidden === 1 || s.is_hidden === true).length;
+
+    const handleQuickToggleHidden = async (entryList, currentlyHidden) => {
+        const nextHidden = !currentlyHidden;
+        try {
+            const seenKeys = new Set();
+            for (const item of entryList) {
+                if (!item?.id) continue;
+                const key = item.lab_group_id ? `lg_${item.lab_group_id}_${item.section_id}` : `id_${item.id}`;
+                if (seenKeys.has(key)) continue;
+                seenKeys.add(key);
+                await api.patch(`/timetable/${item.id}/toggle-hidden`, { is_hidden: nextHidden });
+            }
+            toast.success(nextHidden ? 'Slot hidden from reports (dimmed on grid).' : 'Slot is now visible in reports.');
+            fetchTimetable();
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to update slot visibility');
+        }
+    };
 
     return (
         <div>
@@ -1135,11 +1160,13 @@ const TimetableManager = () => {
                                                                                 const isRem = isRemedialEntry(e);
                                                                                 const isSL = isSelfLearningEntry(e);
                                                                                 const isEngage = isEngageEntry(e);
+                                                                                const isTba = isTbaEntry(e);
                                                                                 const colorStyle = isLibrary
                                                                                     ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                     : isRem ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
                                                                                     : isSL ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                     : isEngage ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
+                                                                                    : isTba ? { bg: '#fef3c7', border: '#d97706', text: '#92400e', isDashed: true }
                                                                                     : getSubjectColor(e.subject_code);
                                                                                 const isLab = !isLibrary && !isEngage && isLabByCredit(e);
                                                                                 const baseName = e.subject_name || e.subject_code;
@@ -1154,7 +1181,7 @@ const TimetableManager = () => {
                                                                                 return (
                                                                                     <div key={idx}
                                                                                         className={`p-0 px-1 py-1 rounded ${idx < cellEntries.length - 1 ? 'mb-1' : ''} d-flex flex-column justify-content-center position-relative`}
-                                                                                        style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '40px', overflow: 'hidden', opacity: e.is_hidden ? 0.4 : 1 }}
+                                                                                        style={{ backgroundColor: colorStyle.bg, border: colorStyle.isDashed ? `2px dashed ${colorStyle.border}` : `1px solid ${colorStyle.border}`, minHeight: '40px', overflow: 'hidden', opacity: e.is_hidden ? 0.45 : 1 }}
                                                                                         onMouseEnter={(ev) => ev.currentTarget.querySelector('.edit-btn')?.classList.remove('d-none')}
                                                                                         onMouseLeave={(ev) => ev.currentTarget.querySelector('.edit-btn')?.classList.add('d-none')}
                                                                                     >
@@ -1192,6 +1219,15 @@ const TimetableManager = () => {
                                                                                                 type="button"
                                                                                                 className="btn btn-sm btn-light border"
                                                                                                 style={{ padding: '1px 4px', fontSize: '10px' }}
+                                                                                                onClick={() => handleQuickToggleHidden([e], e.is_hidden === 1 || e.is_hidden === true)}
+                                                                                                title={(e.is_hidden === 1 || e.is_hidden === true) ? 'Show Slot in Reports' : 'Hide Slot from Reports'}
+                                                                                            >
+                                                                                                <i className={`bi ${(e.is_hidden === 1 || e.is_hidden === true) ? 'bi-eye text-success' : 'bi-eye-slash text-warning'}`}></i>
+                                                                                            </button>
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                className="btn btn-sm btn-light border"
+                                                                                                style={{ padding: '1px 4px', fontSize: '10px' }}
                                                                                                 onClick={() => {
                                                                                                     setEditingEntries([e]);
                                                                                                     setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
@@ -1225,9 +1261,17 @@ const TimetableManager = () => {
                                                                                             );
                                                                                         })()}
                                                                                         {(!isLibrary && !isSL) && (
-                                                                                            <div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e.teacher_name}>
-                                                                                                {isRem ? 'Class Teacher' : (isLab ? (e.teacher_name || e.teacher_short_name || 'N/A') : (e.teacher_short_name || 'N/A'))}
-                                                                                            </div>
+                                                                                            isTba ? (
+                                                                                                <div className="mt-0.5">
+                                                                                                    <span className="badge bg-warning text-dark border border-warning-subtle" style={{ fontSize: '10px' }}>
+                                                                                                        Faculty TBA (Booked)
+                                                                                                    </span>
+                                                                                                </div>
+                                                                                            ) : (
+                                                                                                <div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e.teacher_name}>
+                                                                                                    {isRem ? 'Class Teacher' : (isLab ? (e.teacher_name || e.teacher_short_name || 'N/A') : (e.teacher_short_name || 'N/A'))}
+                                                                                                </div>
+                                                                                            )
                                                                                         )}
                                                                                     </div>
                                                                                 );
@@ -1323,11 +1367,13 @@ const TimetableManager = () => {
                                                                     const isRem = isRemedialEntry(e0);
                                                                     const isSL = isSelfLearningEntry(e0);
                                                                     const isEngage = isEngageEntry(e0);
+                                                                    const isTba = isTbaEntry(e0);
                                                                     const colorStyle = isLibrary
                                                                         ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                         : isRem ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
                                                                         : isSL ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                         : isEngage ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
+                                                                        : isTba ? { bg: '#fef3c7', border: '#d97706', text: '#92400e', isDashed: true }
                                                                         : getSubjectColor(e0.subject_code);
                                                                     const isLab = !isLibrary && !isEngage && isLabByCredit(e0);
                                                                     const baseName = e0.subject_name || e0.subject_code;
@@ -1352,7 +1398,7 @@ const TimetableManager = () => {
                                                                     return (
                                                                         <div key={cardIdx}
                                                                             className={`p-0 px-1 py-1 rounded ${cardIdx < subjectMap.size - 1 ? 'mb-1' : ''} d-flex flex-column justify-content-center position-relative`}
-                                                                            style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '40px', overflow: 'hidden', opacity: e0.is_hidden ? 0.4 : 1 }}
+                                                                            style={{ backgroundColor: colorStyle.bg, border: colorStyle.isDashed ? `2px dashed ${colorStyle.border}` : `1px solid ${colorStyle.border}`, minHeight: '40px', overflow: 'hidden', opacity: e0.is_hidden ? 0.45 : 1 }}
                                                                             onMouseEnter={(e) => e.currentTarget.querySelector('.edit-btn')?.classList.remove('d-none')}
                                                                             onMouseLeave={(e) => e.currentTarget.querySelector('.edit-btn')?.classList.add('d-none')}
                                                                         >
@@ -1361,18 +1407,30 @@ const TimetableManager = () => {
                                                                                     <i className="bi bi-eye-slash-fill text-warning" title="Hidden from reports"></i>
                                                                                 </div>
                                                                             ) : null}
-                                                                            <button
-                                                                                className="btn btn-sm btn-light border position-absolute top-0 end-0 m-1 edit-btn d-none"
-                                                                                style={{ padding: '1px 4px', fontSize: '9px', zIndex: 10 }}
-                                                                                onClick={() => {
-                                                                                    setEditingEntries(entries);
-                                                                                    setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
-                                                                                    setShowManualEditModal(true);
-                                                                                }}
-                                                                                title="Edit Merged Slot"
-                                                                            >
-                                                                                <i className="bi bi-pencil-fill text-primary"></i>
-                                                                            </button>
+                                                                            <div className="position-absolute top-0 end-0 m-1 d-flex gap-1 edit-btn d-none" style={{ zIndex: 10 }}>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    className="btn btn-sm btn-light border"
+                                                                                    style={{ padding: '1px 4px', fontSize: '9px' }}
+                                                                                    onClick={() => handleQuickToggleHidden(entries, e0.is_hidden === 1 || e0.is_hidden === true)}
+                                                                                    title={(e0.is_hidden === 1 || e0.is_hidden === true) ? 'Show Slot in Reports' : 'Hide Slot from Reports'}
+                                                                                >
+                                                                                    <i className={`bi ${(e0.is_hidden === 1 || e0.is_hidden === true) ? 'bi-eye text-success' : 'bi-eye-slash text-warning'}`}></i>
+                                                                                </button>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    className="btn btn-sm btn-light border"
+                                                                                    style={{ padding: '1px 4px', fontSize: '9px' }}
+                                                                                    onClick={() => {
+                                                                                        setEditingEntries(entries);
+                                                                                        setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
+                                                                                        setShowManualEditModal(true);
+                                                                                    }}
+                                                                                    title="Edit Merged Slot"
+                                                                                >
+                                                                                    <i className="bi bi-pencil-fill text-primary"></i>
+                                                                                </button>
+                                                                            </div>
                                                                             <div className="fw-bold d-flex flex-wrap align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
                                                                                 <span>{displayName}</span>
                                                                                 {rooms.length > 0 && shouldShowRoom && !isLibrary && (
@@ -1382,7 +1440,17 @@ const TimetableManager = () => {
                                                                                 )}
                                                                                 {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
                                                                             </div>
-                                                                            {(!isLibrary && !isSL) && (<div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e0.teacher_name}>{isRem ? 'Class Teacher' : (isLab ? (e0.teacher_name || e0.teacher_short_name || 'N/A') : (e0.teacher_short_name || 'N/A'))}</div>)}
+                                                                            {(!isLibrary && !isSL) && (
+                                                                                isTba ? (
+                                                                                    <div className="mt-0.5">
+                                                                                        <span className="badge bg-warning text-dark border border-warning-subtle" style={{ fontSize: '10px' }}>
+                                                                                            Faculty TBA (Booked)
+                                                                                        </span>
+                                                                                    </div>
+                                                                                ) : (
+                                                                                    <div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e0.teacher_name}>{isRem ? 'Class Teacher' : (isLab ? (e0.teacher_name || e0.teacher_short_name || 'N/A') : (e0.teacher_short_name || 'N/A'))}</div>
+                                                                                )
+                                                                            )}
                                                                         </div>
                                                                     );
                                                                 });
@@ -1462,6 +1530,7 @@ const TimetableManager = () => {
                 onHide={() => setShowUnassignedModal(false)}
                 selectedDepartment={selectedDepartment}
                 selectedSession={selectedSession}
+                onAssign={fetchTimetable}
             />
 
             <ManualEditModal

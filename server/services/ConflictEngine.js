@@ -165,7 +165,7 @@ class ConflictEngine {
         const isSpecialSubject = Boolean(proposal.isSpecial || proposal.isRemedial || proposal.isLibrary || proposal.isSelfLearning || specialCodes.has(subjCodeUpper));
 
         const allocKey = `${section_id}_${subject_id}`;
-        if (this.allocations.size > 0 && !isSpecialSubject) { // If allocation checking is strictly enforced (manual edits usually enforce this)
+        if (this.allocations.size > 0 && !isSpecialSubject && !proposal.allowUnallocatedPreview) { // If allocation checking is strictly enforced (manual edits usually enforce this)
             const inferredType = (lab_group_id || proposal.allocation_type === 'lab' || (room && room.room_type === 'lab' && subject?.subject_type !== 'theory'))
                 ? 'lab'
                 : 'theory';
@@ -262,15 +262,25 @@ class ConflictEngine {
             }
         }
 
-        // 8. Single Theory Class Per Day Constraint
-        if (subject && subject.subject_type === 'theory' && !isSpecialSubject) {
-            const sameSubjectToday = activeEntries.find(t => 
+        // 8. Single Theory Class Per Day Constraint (applies to 'theory' AND 'both' subjects)
+        const isProposedTheory = !lab_group_id && proposal.allocation_type !== 'lab' && subject && (subject.subject_type === 'theory' || subject.subject_type === 'both');
+        if (isProposedTheory && !isSpecialSubject) {
+            const isEntryLab = (t) => {
+                if (t.lab_group_id) return true;
+                const tr = this.rooms.get(t.room_id);
+                return Boolean(tr && tr.room_type === 'lab' && subject?.subject_type !== 'theory');
+            };
+            const sameTheoryCountToday = activeEntries.filter(t =>
                 t.section_id === section_id &&
                 t.day_id === day_id &&
                 t.subject_id === subject_id &&
-                t.time_slot_id !== time_slot_id
-            );
-            if (sameSubjectToday) {
+                t.time_slot_id !== time_slot_id &&
+                !isEntryLab(t)
+            ).length;
+
+            // Default max 1 theory session per subject per day; only 7+ credit fallback allows at most 2 on one day
+            const maxAllowedSameDayTheory = proposal.allowSecondTheorySameDay ? 1 : 0;
+            if (sameTheoryCountToday > maxAllowedSameDayTheory) {
                 return { valid: false, reason: `Theory subject ${subject.subject_name || subject.subject_code} is already scheduled today for this section.` };
             }
         }

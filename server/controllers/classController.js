@@ -1627,13 +1627,19 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
         }
 
         // Fetch lab subjects (include p_credit so Smart Room Allocator balances by weekly lab sessions; prefer non-null saved_room_id first)
+        // Exclude unselected electives so room allocations are not saved for electives not chosen by any active class
         const [labSubjects] = await db.query(`
             SELECT s.id, s.full_name, s.short_code, s.program_name, s.semester, s.department_id, s.p_credit, ss.section_id, ss.room_id as saved_room_id
             FROM subjects s
             LEFT JOIN section_subjects ss ON s.id = ss.subject_id
             WHERE ${subWhere}
+              AND (s.is_elective = 0 OR EXISTS (
+                  SELECT 1 FROM class_electives ce
+                  JOIN classes c ON ce.class_id = c.id
+                  WHERE c.session_id = ? AND c.is_active = 1 AND ce.subject_id = s.id
+              ))
             ORDER BY s.id ASC, ss.room_id IS NULL ASC
-        `, subParams);
+        `, [...subParams, session_id]);
 
         res.json({
             success: true,

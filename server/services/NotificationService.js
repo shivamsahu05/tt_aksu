@@ -50,33 +50,39 @@ export const sendEmailDirect = async (email, subject, htmlContent) => {
 const sendEmailNotification = async (email, subject, htmlContent) => {
     if (!email) return false;
     
-    try {
-        const smtpHost = process.env.SMTP_HOST || 'smtp.hostinger.com';
-        const smtpUser = process.env.SMTP_USER || 'support@timetable-aksu.hackvitrasec.com';
-        const smtpPass = process.env.SMTP_PASS || '$u770Rt@123';
-        const smtpPort = parseInt(process.env.SMTP_PORT || '465', 10);
-        
-        const transporter = nodemailer.createTransport({
-            host: smtpHost,
-            port: smtpPort,
-            secure: smtpPort === 465,
-            auth: { user: smtpUser, pass: smtpPass },
-            tls: { rejectUnauthorized: false }
-        });
+    const smtpHost = process.env.SMTP_HOST || 'smtp.hostinger.com';
+    const smtpUser = process.env.SMTP_USER || 'support@timetable-aksu.hackvitrasec.com';
+    const smtpPass = process.env.SMTP_PASS || '$u770Rt@123';
+    const primaryPort = parseInt(process.env.SMTP_PORT || '465', 10);
+    const portsToTry = primaryPort === 587 ? [587, 465] : [primaryPort, 587];
 
-        await transporter.sendMail({
-            from: `"Timetable System" <${smtpUser}>`,
-            to: email,
-            subject: subject,
-            html: htmlContent
-        });
-        
-        console.log(`[Notification Service] Email sent successfully to ${email}`);
-        return true;
-    } catch (error) {
-        console.error(`[Notification Service] Email failed to ${email}:`, error.message);
-        return false;
+    for (const smtpPort of portsToTry) {
+        try {
+            const transporter = nodemailer.createTransport({
+                host: smtpHost,
+                port: smtpPort,
+                secure: smtpPort === 465,
+                auth: { user: smtpUser, pass: smtpPass },
+                tls: { rejectUnauthorized: false },
+                connectionTimeout: 7000,
+                greetingTimeout: 7000,
+                socketTimeout: 9000
+            });
+
+            await transporter.sendMail({
+                from: `"Timetable System" <${smtpUser}>`,
+                to: email,
+                subject: subject,
+                html: htmlContent
+            });
+
+            console.log(`[Notification Service] Email sent successfully to ${email} (port ${smtpPort})`);
+            return true;
+        } catch (error) {
+            console.error(`[Notification Service] Email failed to ${email} on port ${smtpPort}:`, error.message);
+        }
     }
+    return false;
 };
 
 // ==========================================

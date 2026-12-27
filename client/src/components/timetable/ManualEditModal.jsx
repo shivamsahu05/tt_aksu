@@ -206,7 +206,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             const prefRoomParam = rmId ? `&room_id=${rmId}` : '';
 
             const res = await api.get(
-                `/timetable/suggestions?session_id=${primaryEntry.session_id}&section_id=${primaryEntry.section_id}&section_ids=${sectionIdsParam}&subject_id=${subjId}&teacher_id=${teachId}&allocation_type=${allocType}&ignore_id=${ignoreParam}${prefRoomParam}`
+                `/timetable/suggestions?session_id=${primaryEntry.session_id}&section_id=${primaryEntry.section_id}&section_ids=${sectionIdsParam}&subject_id=${subjId}&teacher_id=${teachId}&allocation_type=${allocType}&ignore_id=${ignoreParam}${prefRoomParam}&include_all=1&for_move=1`
             );
             if (res.data.success) {
                 setSuggestions(res.data.data || []);
@@ -464,8 +464,14 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         const selectedSubjObj = flatSubjectOptions.find(s => Number(s.value) === Number(formData.subject_id));
         const isLabSlot = Boolean(
             primaryEntry?.lab_group_id ||
-            selectedSubjObj?.allocTypesArr?.includes('lab') ||
+            primaryEntry?.allocation_type === 'lab' ||
             selectedSubjObj?.subjectType === 'lab'
+        );
+        const currentRoomObj = rooms.find(r => Number(r.id) === Number(primaryEntry?.room_id || formData.room_id));
+        const expectedLabType = isLabSlot ? (currentRoomObj?.lab_type || null) : null;
+        const isSpecialSubj = Boolean(
+            selectedSubjObj &&
+            ['SL', 'REMEDIAL', 'REM', 'ENGAGE', 'LIB'].includes(String(selectedSubjObj.code || '').toUpperCase().trim())
         );
 
         const sameBlockOpts = [];
@@ -488,9 +494,23 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             const isLabRoom = r.room_type === 'lab';
             const isOfficeRoom = Number(r.is_office) === 1 || r.room_type === 'office';
             const isOwnDept = classDeptId ? rDeptIds.includes(Number(classDeptId)) : false;
+            const isCurrentRoom = rid === Number(formData.room_id);
 
             // Office + Lab rooms are ONLY available for Lab slots, never Theory classes
             if (isOfficeRoom && !isLabSlot) return;
+
+            // Strict separation: Lab slots get Lab rooms; Theory/Classroom slots get Classroom (theory/both) rooms
+            if (!isSpecialSubj && !isCurrentRoom) {
+                if (isLabSlot && !isLabRoom) return;
+                if (!isLabSlot && isLabRoom) return;
+                if (!isOwnDept && !isShared) return;
+                if (isLabSlot && expectedLabType && r.lab_type) {
+                    const eNorm = String(expectedLabType).toLowerCase().trim();
+                    const rNorm = String(r.lab_type).toLowerCase().trim();
+                    if (rNorm !== eNorm && !rNorm.includes(eNorm) && !eNorm.includes(rNorm)) return;
+                }
+                if (Number(r.capacity || 0) <= 0) return;
+            }
 
             const option = {
                 value: rid,
@@ -1068,10 +1088,20 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                                                 <i className="bi bi-calendar-event"></i>
                                                                 <strong>{sugg.day.name}:</strong>
                                                                 <span>{slotLabel}</span>
+                                                                {sugg.slot_position && (
+                                                                    <span className="badge bg-light text-secondary border" style={{ fontSize: '0.68rem' }}>
+                                                                        {sugg.slot_position}
+                                                                    </span>
+                                                                )}
                                                                 {sugg.room && (
                                                                     <span className={`badge ${suggSameBldg ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-dark'} ms-1`}>
                                                                         {sugg.room.room_number}
                                                                         {sugg.room.building_name ? ` · ${sugg.room.building_name}` : ''}
+                                                                    </span>
+                                                                )}
+                                                                {sugg.is_relaxed_workload && (
+                                                                    <span className="badge bg-warning text-dark" style={{ fontSize: '0.68rem' }} title={sugg.relaxed_note || 'Teacher workload/continuous check relaxed'}>
+                                                                        <i className="bi bi-exclamation-triangle me-1"></i>Load Warning
                                                                     </span>
                                                                 )}
                                                             </button>

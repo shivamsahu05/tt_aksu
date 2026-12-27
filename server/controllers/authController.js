@@ -80,35 +80,6 @@ export const login = async (req, res, next) => {
                 ? settingsMap.auth_email_otp === 'enabled' 
                 : (settingsMap.email_notifications !== 'disabled');
 
-            if (isDelegatedFaculty) {
-                if (!isValidEmail(user.email)) {
-                    return res.status(403).json({
-                        success: false,
-                        message: 'Your account has delegated permissions, so Email OTP verification is required. Please ask your Admin or Lead HOD to add your registered Email ID first.'
-                    });
-                }
-                if (!isEmailEnabled) {
-                    return res.status(503).json({
-                        success: false,
-                        message: 'Server Maintenance Work is going on. Email OTP services are temporarily disabled.'
-                    });
-                }
-                return res.json({
-                    success: true,
-                    requiresOtp: true,
-                    role: user.role,
-                    email: user.email,
-                    mobile: user.mobile,
-                    username: user.username,
-                    availableChannels: ['email'],
-                    channelStatus: {
-                        email: true,
-                        sms: false,
-                        whatsapp: false
-                    }
-                });
-            }
-
             const isSmsEnabled = settingsMap.auth_sms_otp !== undefined 
                 ? settingsMap.auth_sms_otp === 'enabled' 
                 : (settingsMap.sms_notifications === 'enabled');
@@ -117,13 +88,26 @@ export const login = async (req, res, next) => {
                 ? settingsMap.auth_whatsapp_otp === 'enabled' 
                 : (settingsMap.whatsapp_notifications === 'enabled');
 
+            if (isDelegatedFaculty && !isValidEmail(user.email) && !user.mobile) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Your account has delegated permissions, so OTP verification is required. Please ask your Admin or Lead HOD to add your registered Email ID or Mobile number first.'
+                });
+            }
+
             let availableChannels = [];
-            if (isEmailEnabled) availableChannels.push('email');
-            if (isSmsEnabled) availableChannels.push('sms');
-            if (isWhatsappEnabled) availableChannels.push('whatsapp');
+            if (isEmailEnabled && isValidEmail(user.email)) availableChannels.push('email');
+            if (isSmsEnabled && user.mobile) availableChannels.push('sms');
+            if (isWhatsappEnabled && user.mobile) availableChannels.push('whatsapp');
 
             if (availableChannels.length === 0) {
-                return res.status(503).json({ success: false, message: 'Server Maintenance Work is going on. OTP services are temporarily disabled.' });
+                if (!isEmailEnabled && !isSmsEnabled && !isWhatsappEnabled) {
+                    return res.status(503).json({ success: false, message: 'Server Maintenance Work is going on. OTP services are temporarily disabled.' });
+                }
+                return res.status(403).json({
+                    success: false,
+                    message: 'No active OTP delivery channel matches your registered contact info. Please ask Admin to update your Email or Mobile number.'
+                });
             }
 
             return res.json({ 
@@ -135,9 +119,9 @@ export const login = async (req, res, next) => {
                 username: user.username, 
                 availableChannels,
                 channelStatus: {
-                    email: isEmailEnabled,
-                    sms: isSmsEnabled,
-                    whatsapp: isWhatsappEnabled
+                    email: isEmailEnabled && isValidEmail(user.email),
+                    sms: isSmsEnabled && Boolean(user.mobile),
+                    whatsapp: isWhatsappEnabled && Boolean(user.mobile)
                 }
             });
         }
@@ -225,11 +209,15 @@ export const sendOtp = async (req, res) => {
 
             user = users[0];
 
-            // Verify authentication only for Super Admin and Department Admin
-            if (user.role !== 'SUPER_ADMIN' && user.role !== 'DEPARTMENT_ADMIN') {
+            // Allow Super Admin, Department Admin, and delegated Faculty with permissions
+            const isAuthorizedForMobileOtp =
+                user.role === 'SUPER_ADMIN' ||
+                user.role === 'DEPARTMENT_ADMIN' ||
+                (user.role === 'FACULTY' && parseUserPermissions(user.permissions).length > 0);
+            if (!isAuthorizedForMobileOtp) {
                 return res.status(403).json({ 
                     success: false, 
-                    message: 'Mobile OTP login is only authorized for Super Admin and Department Admin.' 
+                    message: 'Mobile OTP login is only authorized for Admins and delegated Faculty accounts.' 
                 });
             }
 
@@ -447,10 +435,14 @@ export const verifyOtp = async (req, res, next) => {
 
             user = users[0];
 
-            if (user.role !== 'SUPER_ADMIN' && user.role !== 'DEPARTMENT_ADMIN') {
+            const isAuthorizedForMobileVerify =
+                user.role === 'SUPER_ADMIN' ||
+                user.role === 'DEPARTMENT_ADMIN' ||
+                (user.role === 'FACULTY' && parseUserPermissions(user.permissions).length > 0);
+            if (!isAuthorizedForMobileVerify) {
                 return res.status(403).json({ 
                     success: false, 
-                    message: 'Mobile OTP login is only authorized for Super Admin and Department Admin.' 
+                    message: 'Mobile OTP login is only authorized for Admins and delegated Faculty accounts.' 
                 });
             }
         } 

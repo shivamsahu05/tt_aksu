@@ -506,11 +506,11 @@ const Login = () => {
                                     fontSize: '22px', fontWeight: 700,
                                     color: 'var(--text-primary)', marginBottom: '6px'
                                 }}>
-                                    {otpUserRole === 'FACULTY' ? 'Email OTP Verification' : 'Choose OTP Delivery Method'}
+                                    Choose OTP Delivery Method
                                 </h2>
                                 <p style={{ color: 'var(--text-muted)', fontSize: '13px', margin: 0 }}>
                                     {otpUserRole === 'FACULTY'
-                                        ? 'Your account has delegated portal permissions. Verify via Email OTP to complete login:'
+                                        ? 'Your account has delegated portal permissions. Select your preferred channel to receive your 6-digit verification code:'
                                         : 'Select your preferred channel to receive your 6-digit verification code:'}
                                 </p>
                             </div>
@@ -574,8 +574,8 @@ const Login = () => {
                                     );
                                 })()}
 
-                                {/* PRIORITY 2: SMS OTP (Renflair Gateway) — Admins only */}
-                                {otpUserRole !== 'FACULTY' && (() => {
+                                {/* PRIORITY 2: SMS OTP (Renflair Gateway) */}
+                                {(() => {
                                     const isSmsAvailable = availableChannels.includes('sms');
                                     return (
                                         <button
@@ -634,8 +634,8 @@ const Login = () => {
                                     );
                                 })()}
 
-                                {/* PRIORITY 3: WHATSAPP OTP (Renflair Gateway) — Admins only */}
-                                {otpUserRole !== 'FACULTY' && (() => {
+                                {/* PRIORITY 3: WHATSAPP OTP (Renflair Gateway) */}
+                                {(() => {
                                     const isWaAvailable = availableChannels.includes('whatsapp');
                                     return (
                                         <button

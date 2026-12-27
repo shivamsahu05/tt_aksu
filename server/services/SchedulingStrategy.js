@@ -687,6 +687,28 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             return Math.max(s1, s2);
         };
 
+        const isCrossBuildingEntry = (entry) => {
+            if (!entry || !entry.room_id || !entry.section_id) return false;
+            const sec = context.sections.get(entry.section_id);
+            const rm = context.rooms.get(entry.room_id);
+            if (!sec?.building_id || !rm?.building_id) return false;
+            return Number(rm.building_id) !== Number(sec.building_id);
+        };
+
+        const isCrossBuildingAllocBlock = (allocations, isLab) => {
+            for (const alloc of (allocations || [])) {
+                const sec = context.sections.get(alloc.section_id);
+                if (!sec?.building_id) continue;
+                const roomId = isLab ? alloc.room_id : (alloc.room_id || sec.home_room_id);
+                if (!roomId) continue;
+                const rm = context.rooms.get(roomId);
+                if (rm?.building_id && Number(rm.building_id) !== Number(sec.building_id)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
         const checkOccupied = (roomId, dayId, slotId) => {
             return newEntries.some(e => e.room_id === roomId && e.day_id === dayId && e.time_slot_id === slotId) ||
                 context.timetable.some(e => e.room_id === roomId && e.day_id === dayId && e.time_slot_id === slotId);
@@ -1142,6 +1164,13 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             for (let i = 0; i < requiredLectures; i++) {
                 let scheduled = false;
                 const validSlotsForBlock = [];
+                const allowRepeatDay = requiredLectures > validDays.length;
+                const secId0 = block.allocations[0].section_id;
+
+                // Track how many times any day ALREADY has a repeat theory lecture for this block (allow at most 1 day for 7-credit courses)
+                const alreadyRepeatedAnyDay = validDays.some(d =>
+                    newEntries.filter(e => e.section_id === secId0 && e.day_id === d.id && e.subject_id === block.allocations[0].subject_id && !e.lab_group_id).length >= 2
+                );
 
                 const isHighStrengthClass = block.allocations.some(a => {
                     const s = context.sections.get(a.section_id);
@@ -1149,13 +1178,12 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 });
 
                 for (const day of validDays) {
-                    let hasSubjectToday = false;
-                    for (const alloc of block.allocations) {
-                        if (newEntries.some(e => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id)) {
-                            hasSubjectToday = true; break;
-                        }
-                    }
-                    if (hasSubjectToday && requiredLectures <= (targetActiveDaysMap.get(block.allocations[0].section_id) || validDays.length)) continue;
+                    const sameSubjTheoryCount = block.allocations.reduce((maxCnt, alloc) => {
+                        const cnt = newEntries.filter(e => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id && !e.lab_group_id).length;
+                        return Math.max(maxCnt, cnt);
+                    }, 0);
+                    if (sameSubjTheoryCount >= 2) continue;
+                    if (sameSubjTheoryCount >= 1 && (!allowRepeatDay || alreadyRepeatedAnyDay)) continue;
 
                     const secDailySlots = newEntries.filter(
                         e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning
@@ -1220,6 +1248,37 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
                         const cont = getContinuityScore(block.allocations[0].section_id, item.day.id, item.slot.slot_order);
                         s += cont;
+
+                        // Cross-building boundary rule:
+                        // If this class/day has an other-building room (e.g. Chemistry Lab in B Block for an E Block dept)
+                        // and slot is not explicitly pinned by teacher preference, keep cross-building rooms at First or Last slot!
+                        const secIdForCross = block.allocations[0].section_id;
+                        if (!item.isPreferred) {
+                            const dayCrossOrders = newEntries
+                                .filter(e => e.section_id === secIdForCross && e.day_id === item.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning && isCrossBuildingEntry(e))
+                                .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
+                                .filter(Boolean);
+                            if (dayCrossOrders.length > 0) {
+                                const minCross = Math.min(...dayCrossOrders);
+                                const maxCross = Math.max(...dayCrossOrders);
+                                if (minCross <= 2 && item.slot.slot_order < minCross) s -= 85000;
+                                if (maxCross >= 6 && item.slot.slot_order > maxCross) s -= 85000;
+                            }
+                            if (isCrossBuildingAllocBlock(block.allocations, false)) {
+                                const regOrders = newEntries
+                                    .filter(e => e.section_id === secIdForCross && e.day_id === item.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
+                                    .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
+                                    .filter(Boolean);
+                                if (regOrders.length === 0) {
+                                    if (item.slot.slot_order === 1 || item.slot.slot_order >= 6) s += 12000;
+                                } else {
+                                    const minReg = Math.min(...regOrders);
+                                    const maxReg = Math.max(...regOrders);
+                                    if (item.slot.slot_order < minReg || item.slot.slot_order > maxReg) s += 35000;
+                                    else s -= 70000;
+                                }
+                            }
+                        }
 
                         // Prevent theory from stealing primary lab windows if labs remain unscheduled
                         const sectionHasLabs = labBlocks.some(lb => lb.allocations.some(a => a.section_id === block.allocations[0].section_id));
@@ -1324,7 +1383,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                                     session_id: alloc.session_id, section_id: alloc.section_id, subject_id: alloc.subject_id,
                                     teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId, day_id: day.id, time_slot_id: slot.id, status: 'active',
                                     isShared: block.isShared,
-                                    is_online: isOnline ? 1 : 0
+                                    is_online: isOnline ? 1 : 0,
+                                    allowSecondTheorySameDay: Boolean(allowRepeatDay && !alreadyRepeatedAnyDay)
                                 };
 
                                 const val = this.conflictEngine.validateAssignment(prop);
@@ -1773,6 +1833,28 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                         if (prefDaysSet) {
                             if (prefDaysSet.has(item.day.id)) s += 12000;
                             else s -= 12000;
+                        }
+
+                        // Cross-building lab boundary rule (unless teacher explicitly marked preference):
+                        // Place external-building labs (e.g. Chemistry Lab [B Block] for E-Block CSE) at First or Last slot of the day
+                        // so students never commute to another building and back mid-day.
+                        if (isCrossBuildingAllocBlock(block.allocations, true) && !item.isPreferred) {
+                            const regOrders = newEntries
+                                .filter(e => e.section_id === secId && e.day_id === item.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
+                                .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
+                                .filter(Boolean);
+                            if (regOrders.length === 0) {
+                                if (item.slot1.slot_order === 1 || item.slot1.slot_order >= 6) s += 18000;
+                                else s -= 12000;
+                            } else {
+                                const minReg = Math.min(...regOrders);
+                                const maxReg = Math.max(...regOrders);
+                                if (item.slot2.slot_order < minReg || item.slot1.slot_order > maxReg) {
+                                    s += 45000;
+                                } else {
+                                    s -= 85000;
+                                }
+                            }
                         }
 
                         // Strongly enforce Max 1 Lab per day; allow 2nd lab on the same day ONLY in rare overflow cases!
@@ -3920,6 +4002,282 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             }
         };
 
+        // Post-processing guard:
+        // 1. Keep cross-building sessions (e.g. Chemistry Lab in B Block) at First (when morning <=P4) or Last (when afternoon >=P5) boundary
+        //    so students never commute from another building back to home building for trailing slot(s) or sandwich cross-building classes.
+        // 2. Ensure every day that visits another building ALSO has at least 2 home-building slots (min 2 E-Block slots on B-Block days).
+        const enforceCrossBuildingBoundaries = () => {
+            const nonBreakSlots = [...validSlots].filter(s => s.slot_type !== 'break').sort((a, b) => a.slot_order - b.slot_order);
+            const getOrder = (slotId) => nonBreakSlots.find(s => s.id === slotId)?.slot_order || 0;
+            const getIdx = (order) => nonBreakSlots.findIndex(s => s.slot_order === order);
+            let fixedCrossCount = 0;
+
+            for (const day of validDays) {
+                for (const [, sec] of context.sections.entries()) {
+                    if (!sec?.building_id) continue;
+                    for (let pass = 0; pass < 5; pass++) {
+                        const regEntries = newEntries.filter(
+                            e => e.section_id === sec.id && e.day_id === day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning
+                        );
+                        if (regEntries.length < 2) break;
+
+                        const allCross = regEntries.filter(e => isCrossBuildingEntry(e));
+                        if (allCross.length === 0) break;
+
+                        const crossOrders = allCross.map(e => getOrder(e.time_slot_id)).filter(Boolean);
+                        const crossMin = Math.min(...crossOrders);
+                        const crossMax = Math.max(...crossOrders);
+                        const homeEntries = regEntries.filter(e => !isCrossBuildingEntry(e));
+                        const homeBefore = homeEntries.filter(e => getOrder(e.time_slot_id) < crossMin);
+                        const homeAfter = homeEntries.filter(e => getOrder(e.time_slot_id) > crossMax);
+
+                        const needAfternoonFix = crossMin >= 5 && homeAfter.length > 0;
+                        const needMorningFix = crossMax <= 4 && homeBefore.length > 0 && homeAfter.length > 0;
+                        const needMinHomeSlots = homeEntries.length < 2;
+
+                        if (!needAfternoonFix && !needMorningFix && !needMinHomeSlots) break;
+
+                        let fixedThisRound = false;
+                        const usedOrders = new Set(regEntries.map(e => getOrder(e.time_slot_id)));
+
+                        // Strategy 1: Relocate wrong-side home classes (e.g. P8 MCA after P6-P7 CHEM [B Block]) to before crossMin (P4/P3/...)
+                        if (needAfternoonFix || needMorningFix) {
+                            const candidatesToMove = (crossMin >= 5 ? homeAfter : homeBefore)
+                                .filter(e => !e.lab_group_id && !e.isShared && !e.isParallelElective && !isEntryPinnedByPreference(e));
+
+                            for (const cand of candidatesToMove) {
+                                const origSlotId = cand.time_slot_id;
+                                const candIdx = newEntries.indexOf(cand);
+                                if (candIdx === -1) continue;
+
+                                const homeSideOrders = (crossMin >= 5 ? homeBefore : homeAfter).map(e => getOrder(e.time_slot_id));
+                                const targetSlots = nonBreakSlots
+                                    .filter(s => {
+                                        if (usedOrders.has(s.slot_order)) return false;
+                                        if (crossMin >= 5 && s.slot_order >= crossMin) return false;
+                                        if (crossMin < 5 && s.slot_order <= crossMax) return false;
+                                        if (homeSideOrders.length > 0) {
+                                            const sideMin = Math.min(...homeSideOrders);
+                                            const sideMax = Math.max(...homeSideOrders);
+                                            const sIdx = getIdx(s.slot_order);
+                                            const mIdx1 = getIdx(sideMin);
+                                            const mIdx2 = getIdx(sideMax);
+                                            return Math.abs(sIdx - mIdx1) === 1 || Math.abs(sIdx - mIdx2) === 1 || (sIdx > mIdx1 && sIdx < mIdx2);
+                                        }
+                                        // If homeBefore is empty and crossMin >= 5, pick P4/P3 right before crossMin (contiguous pre-lunch end)
+                                        return true;
+                                    })
+                                    .sort((a, b) => (crossMin >= 5 ? b.slot_order - a.slot_order : a.slot_order - b.slot_order));
+
+                                for (const ts of targetSlots) {
+                                    if (cand.is_online === 1 && !isOnlineSlot(ts)) continue;
+                                    newEntries.splice(candIdx, 1);
+                                    const prop = { ...cand, time_slot_id: ts.id };
+                                    this.conflictEngine.updateContext(newEntries);
+                                    if (this.conflictEngine.validateAssignment(prop).valid) {
+                                        newEntries.push(prop);
+                                        this.conflictEngine.updateContext(newEntries);
+                                        fixedCrossCount++;
+                                        fixedThisRound = true;
+                                        break;
+                                    }
+                                    if (!cand.is_online) {
+                                        const altRoomId = findRoom(
+                                            { section_id: cand.section_id, subject_id: cand.subject_id, teacher_id: cand.teacher_id },
+                                            'theory', day.id, ts.id, sec.student_strength || 30, false, null, 1
+                                        );
+                                        if (altRoomId) {
+                                            const propAlt = { ...cand, time_slot_id: ts.id, room_id: altRoomId };
+                                            this.conflictEngine.updateContext(newEntries);
+                                            if (this.conflictEngine.validateAssignment(propAlt).valid) {
+                                                newEntries.push(propAlt);
+                                                this.conflictEngine.updateContext(newEntries);
+                                                fixedCrossCount++;
+                                                fixedThisRound = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    newEntries.splice(candIdx, 0, cand);
+                                    this.conflictEngine.updateContext(newEntries);
+                                }
+                                if (fixedThisRound) break;
+
+                                // Strategy 1c: Shift a homeBefore/homeAfter pivot outward by 1 slot to vacate its slot for cand
+                                const pivotPool = (crossMin >= 5 ? homeBefore : homeAfter)
+                                    .filter(e => !e.lab_group_id && !e.isShared && !e.isParallelElective && !isEntryPinnedByPreference(e));
+                                for (const pivot of pivotPool) {
+                                    const pivotOrder = getOrder(pivot.time_slot_id);
+                                    const pivotIdxInArr = getIdx(pivotOrder);
+                                    const outwardSlot = nonBreakSlots[crossMin >= 5 ? pivotIdxInArr - 1 : pivotIdxInArr + 1];
+                                    if (!outwardSlot || usedOrders.has(outwardSlot.slot_order)) continue;
+                                    if (pivot.is_online === 1 && !isOnlineSlot(outwardSlot)) continue;
+
+                                    const savedPivotSlot = pivot.time_slot_id;
+                                    const savedCandSlot = cand.time_slot_id;
+                                    const withoutBoth = newEntries.filter(e => e !== cand && e !== pivot);
+                                    const pProp = { ...pivot, time_slot_id: outwardSlot.id };
+                                    const cProp = { ...cand, time_slot_id: savedPivotSlot };
+
+                                    newEntries.splice(0, newEntries.length, ...withoutBoth);
+                                    this.conflictEngine.updateContext(newEntries);
+                                    if (this.conflictEngine.validateAssignment(pProp).valid) {
+                                        newEntries.push(pProp);
+                                        this.conflictEngine.updateContext(newEntries);
+                                        if (this.conflictEngine.validateAssignment(cProp).valid) {
+                                            newEntries.push(cProp);
+                                            this.conflictEngine.updateContext(newEntries);
+                                            fixedCrossCount++;
+                                            fixedThisRound = true;
+                                            break;
+                                        }
+                                    }
+                                    pivot.time_slot_id = savedPivotSlot;
+                                    cand.time_slot_id = savedCandSlot;
+                                    newEntries.splice(0, newEntries.length, ...withoutBoth, pivot, cand);
+                                    this.conflictEngine.updateContext(newEntries);
+                                }
+                                if (fixedThisRound) break;
+
+                                // Fallback Strategy 1b: Move trailing/leading home theory class onto another weekday without breaking continuity
+                                const otherDays = validDays.filter(d => d.id !== day.id);
+                                for (const destDay of otherDays) {
+                                    const alreadyHasSubj = newEntries.some(e => e.section_id === sec.id && e.day_id === destDay.id && e.subject_id === cand.subject_id);
+                                    if (alreadyHasSubj) continue;
+                                    const destReg = newEntries.filter(e => e.section_id === sec.id && e.day_id === destDay.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning);
+                                    if (destReg.length >= 6 || destReg.length === 0) continue;
+                                    const destCross = destReg.filter(e => isCrossBuildingEntry(e)).map(e => getOrder(e.time_slot_id));
+                                    const destOrders = destReg.map(e => getOrder(e.time_slot_id)).filter(Boolean);
+                                    const destMin = Math.min(...destOrders);
+                                    const destMax = Math.max(...destOrders);
+
+                                    const adjSlots = nonBreakSlots.filter(s => {
+                                        if (destOrders.includes(s.slot_order)) return false;
+                                        if (destCross.length > 0) {
+                                            const cMin = Math.min(...destCross);
+                                            const cMax = Math.max(...destCross);
+                                            if (cMin >= 5 && s.slot_order >= cMin) return false;
+                                            if (cMax <= 4 && s.slot_order <= cMax) return false;
+                                        }
+                                        const sIdx = getIdx(s.slot_order);
+                                        return sIdx === getIdx(destMin) - 1 || sIdx === getIdx(destMax) + 1;
+                                    });
+
+                                    for (const ts of adjSlots) {
+                                        if (cand.is_online === 1 && !isOnlineSlot(ts)) continue;
+                                        newEntries.splice(candIdx, 1);
+                                        const prop = { ...cand, day_id: destDay.id, time_slot_id: ts.id };
+                                        this.conflictEngine.updateContext(newEntries);
+                                        if (this.conflictEngine.validateAssignment(prop).valid) {
+                                            newEntries.push(prop);
+                                            this.conflictEngine.updateContext(newEntries);
+                                            fixedCrossCount++;
+                                            fixedThisRound = true;
+                                            break;
+                                        }
+                                        newEntries.splice(candIdx, 0, cand);
+                                        this.conflictEngine.updateContext(newEntries);
+                                    }
+                                    if (fixedThisRound) break;
+                                }
+                                if (fixedThisRound) break;
+                                cand.time_slot_id = origSlotId;
+                            }
+                        }
+
+                        // Strategy 2: Guarantee at least 2 home-building slots on this cross-building day by pulling 1 from a donor day
+                        if (!fixedThisRound && homeEntries.length < 2) {
+                            const existingHomeOrders = homeEntries.map(e => getOrder(e.time_slot_id)).filter(Boolean);
+                            const candidateDestSlots = nonBreakSlots
+                                .filter(s => !usedOrders.has(s.slot_order))
+                                .filter(s => crossMin >= 5 ? s.slot_order < crossMin : s.slot_order > crossMax)
+                                .filter(s => {
+                                    if (existingHomeOrders.length === 0) return true;
+                                    const sMin = Math.min(...existingHomeOrders);
+                                    const sMax = Math.max(...existingHomeOrders);
+                                    const sIdx = getIdx(s.slot_order);
+                                    return sIdx === getIdx(sMin) - 1 || sIdx === getIdx(sMax) + 1;
+                                })
+                                .sort((a, b) => (crossMin >= 5 ? b.slot_order - a.slot_order : a.slot_order - b.slot_order));
+
+                            const donorDays = validDays
+                                .filter(d => d.id !== day.id)
+                                .map(d => {
+                                    const dRegs = newEntries.filter(e => e.section_id === sec.id && e.day_id === d.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning);
+                                    const dCross = dRegs.filter(e => isCrossBuildingEntry(e));
+                                    const dTheory = dRegs.filter(e => !e.lab_group_id && !isCrossBuildingEntry(e) && !e.isShared && !e.isParallelElective && !isEntryPinnedByPreference(e));
+                                    const minReqLeft = dCross.length > 0 ? 3 : 3; // Keep donor day healthy (>= 2 home slots left after pulling 1)
+                                    return { day: d, dRegs, dTheory, count: dRegs.length, hasCross: dCross.length > 0, minReqLeft };
+                                })
+                                .filter(dd => dd.count >= dd.minReqLeft && dd.dTheory.length > 0)
+                                .sort((a, b) => (a.hasCross !== b.hasCross ? (a.hasCross ? 1 : -1) : b.count - a.count));
+
+                            for (const donor of donorDays) {
+                                // Only move a boundary class (first or last) on donor day so pulling it never leaves an internal gap
+                                const dOrders = donor.dRegs.map(e => getOrder(e.time_slot_id)).filter(Boolean);
+                                const dMin = Math.min(...dOrders);
+                                const dMax = Math.max(...dOrders);
+                                const movableDonorTheory = donor.dTheory.filter(e => {
+                                    const o = getOrder(e.time_slot_id);
+                                    return o === dMin || o === dMax;
+                                });
+                                for (const pullCand of movableDonorTheory) {
+                                    const pullIdx = newEntries.indexOf(pullCand);
+                                    if (pullIdx === -1) continue;
+                                    const origDay = pullCand.day_id;
+                                    const origSlot = pullCand.time_slot_id;
+                                    const origRoom = pullCand.room_id;
+
+                                    for (const ts of candidateDestSlots) {
+                                        if (pullCand.is_online === 1 && !isOnlineSlot(ts)) continue;
+                                        newEntries.splice(pullIdx, 1);
+                                        const prop = { ...pullCand, day_id: day.id, time_slot_id: ts.id };
+                                        this.conflictEngine.updateContext(newEntries);
+                                        if (this.conflictEngine.validateAssignment(prop).valid) {
+                                            newEntries.push(prop);
+                                            this.conflictEngine.updateContext(newEntries);
+                                            fixedCrossCount++;
+                                            fixedThisRound = true;
+                                            break;
+                                        }
+                                        if (!pullCand.is_online) {
+                                            const altRoomId = findRoom(
+                                                { section_id: pullCand.section_id, subject_id: pullCand.subject_id, teacher_id: pullCand.teacher_id },
+                                                'theory', day.id, ts.id, sec.student_strength || 30, false, null, 1
+                                            );
+                                            if (altRoomId) {
+                                                const propAlt = { ...pullCand, day_id: day.id, time_slot_id: ts.id, room_id: altRoomId };
+                                                this.conflictEngine.updateContext(newEntries);
+                                                if (this.conflictEngine.validateAssignment(propAlt).valid) {
+                                                    newEntries.push(propAlt);
+                                                    this.conflictEngine.updateContext(newEntries);
+                                                    fixedCrossCount++;
+                                                    fixedThisRound = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        pullCand.day_id = origDay;
+                                        pullCand.time_slot_id = origSlot;
+                                        pullCand.room_id = origRoom;
+                                        newEntries.splice(pullIdx, 0, pullCand);
+                                        this.conflictEngine.updateContext(newEntries);
+                                    }
+                                    if (fixedThisRound) break;
+                                }
+                                if (fixedThisRound) break;
+                            }
+                        }
+
+                        if (!fixedThisRound) break;
+                    }
+                }
+            }
+            if (fixedCrossCount > 0) {
+                console.log(`[Cross-Building Boundary Guard] Shifted ${fixedCrossCount} class(es) so other-building sessions stay at First/Last boundary with min 2 home slots.`);
+            }
+        };
+
         // Execute post-processing in exact priority order:
         // 1. Minimize gaps & eliminate 1-slot days BEFORE placing end-of-day Library slots
         compressGapsAndOptimize();
@@ -3932,6 +4290,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
         fixTwoSlotLunchSplits();
         perfectDayCompaction();
         pairMergedGroupSplitsAndCompactPostLunch2Slots();
+        enforceCrossBuildingBoundaries();
         // 2. Place remaining Library slots (50% morning P1 already reserved + remaining 50% at internal gap / end of day)
         assignLibrary();
         // 3. Final fallback: fill any unavoidable internal gaps with Remedial (1/wk) & Self Learning
