@@ -9,12 +9,17 @@ import {
     computeBaseTheoryRoomUsage,
     filterExternalDbConflicts,
     getFilteredTheoryRoomPools,
+    getFloorLabel,
     getRoomDeptIds,
     getSelectableTheoryRooms,
     getTheoryRoomTier,
+    isAimlClass,
+    isFirstYearClass,
+    isSecondYearClass,
     isTheoryRoom,
     isSharedRoom,
     isRoomAssignedToDept,
+    sortClassesForRoomPriority,
     MAX_WEEKLY_LAB_BLOCKS
 } from '../../utils/labSuggestionUtils';
 import { exportToExcel } from '../../utils/exportToExcel';
@@ -148,10 +153,10 @@ const SmartRoomAllocator = () => {
             return item;
         });
 
-        const combinedList = [...singleSections.map(s => ({ ...s, display_name: formatClassName(s, sectionCounts) })), ...mergedGroups];
-
-        // Sort by strength descending so largest classes get first pick of rooms
-        combinedList.sort((a, b) => (b.student_strength || 0) - (a.student_strength || 0));
+        const combinedList = sortClassesForRoomPriority([
+            ...singleSections.map(s => ({ ...s, display_name: formatClassName(s, sectionCounts) })),
+            ...mergedGroups
+        ]);
 
         // Pre-compute globally balanced theory & lab suggestions across all classes in combinedList
         const balancedTheoryMap = buildBalancedTheorySuggestionsMap({
@@ -720,12 +725,23 @@ const SmartRoomAllocator = () => {
             .map(([name, cnt]) => `${name} (${cnt}/${MAX_WEEKLY_LAB_BLOCKS})`)
             .join(', ');
 
+        const unallocatedClasses = sectionSuggestions.filter(sec => {
+            if (sec.isOnline || sec.noStrength) return false;
+            const curId = selectedTheoryRooms[sec.id] !== undefined
+                ? selectedTheoryRooms[sec.id]
+                : (sec.home_room_id || (sec.theorySugg ? sec.theorySugg.room.id : 'none'));
+            return !curId || curId === 'none';
+        });
+
         return {
             totalClasses,
             allocatedClasses,
             totalRooms: roomPools.totalRooms.length,
             roomsUsed: roomPools.usedRooms.length,
             availableRooms: roomPools.availableRooms.length,
+            availableRoomNumbers: roomPools.availableRooms.map(r => r.room_number),
+            unallocatedClassesCount: unallocatedClasses.length,
+            unallocatedClassNames: unallocatedClasses.map(s => s.display_name),
             sharedRoomsCount: roomPools.sharedRooms.length,
             multiAllocatedRoomsCount: imbalancedMultiCount,
             imbalancedPendingCount,
@@ -733,7 +749,7 @@ const SmartRoomAllocator = () => {
             labOverloadCount,
             overloadedLabSummary
         };
-    }, [sectionSuggestions, rooms, labRooms, allSharedRooms, currentRoomAllocations, selectedLabRooms, currentLabLoadMap, baseRoomUsage, selectedBuilding, selectedDepartment]);
+    }, [sectionSuggestions, rooms, labRooms, allSharedRooms, currentRoomAllocations, selectedLabRooms, currentLabLoadMap, baseRoomUsage, selectedBuilding, selectedDepartment, selectedTheoryRooms]);
 
     const handleExportAllocations = async () => {
         if (!displayedSuggestions.length) {
@@ -971,7 +987,13 @@ const SmartRoomAllocator = () => {
                 </div>
             </div>
 
-            {sectionSuggestions.length > 0 && !loading && ((overviewStats.imbalancedPendingCount > 0 && overviewStats.multiAllocatedRoomsCount > 0) || overviewStats.labMismatchCount > 0 || overviewStats.labOverloadCount > 0) && (
+            {sectionSuggestions.length > 0 && !loading && (
+                (overviewStats.imbalancedPendingCount > 0 && overviewStats.multiAllocatedRoomsCount > 0) ||
+                overviewStats.availableRooms > 0 ||
+                overviewStats.unallocatedClassesCount > 0 ||
+                overviewStats.labMismatchCount > 0 ||
+                overviewStats.labOverloadCount > 0
+            ) && (
                 <div className="alert alert-warning border-warning shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
                     <div className="d-flex align-items-start gap-2">
                         <i className="bi bi-exclamation-triangle-fill fs-5 text-warning-emphasis mt-1"></i>
@@ -979,16 +1001,29 @@ const SmartRoomAllocator = () => {
                             <div className="fw-bold text-dark">
                                 {overviewStats.imbalancedPendingCount > 0 && overviewStats.multiAllocatedRoomsCount > 0
                                     ? `${overviewStats.imbalancedPendingCount} Department Classroom(s) Are Pending/Free While ${overviewStats.multiAllocatedRoomsCount} Room(s) Have 2+ Saved Classes`
-                                    : overviewStats.labOverloadCount > 0
-                                        ? `Lab Weekly Slot Overload: ${overviewStats.overloadedLabSummary} Exceeds ${MAX_WEEKLY_LAB_BLOCKS} Slots/Week (${overviewStats.labOverloadCount} lab(s) need rebalancing)`
-                                        : `${overviewStats.labMismatchCount} Lab Allocation(s) Are Assigned to Labs Smaller Than Class Strength Margin`}
+                                    : overviewStats.availableRooms > 0
+                                        ? `${overviewStats.availableRooms} Room(s) Abhi Tak Kisi Class Ko Allot Nahi Hue: ${overviewStats.availableRoomNumbers.slice(0, 6).join(', ')}${overviewStats.availableRoomNumbers.length > 6 ? ` (+${overviewStats.availableRoomNumbers.length - 6} more)` : ''}`
+                                        : overviewStats.unallocatedClassesCount > 0
+                                            ? `${overviewStats.unallocatedClassesCount} Class(es) Without Theory Room: ${overviewStats.unallocatedClassNames.slice(0, 4).join(', ')}${overviewStats.unallocatedClassNames.length > 4 ? '...' : ''}`
+                                            : overviewStats.labOverloadCount > 0
+                                                ? `Lab Weekly Slot Overload: ${overviewStats.overloadedLabSummary} Exceeds ${MAX_WEEKLY_LAB_BLOCKS} Slots/Week (${overviewStats.labOverloadCount} lab(s) need rebalancing)`
+                                                : `${overviewStats.labMismatchCount} Lab Allocation(s) Are Assigned to Labs Smaller Than Class Strength Margin`}
                             </div>
                             <div className="small text-muted">
-                                Click <strong>Auto-Balance &amp; Save Rooms</strong> to distribute theory &amp; lab allocations evenly across all capacity-matched rooms (max {MAX_WEEKLY_LAB_BLOCKS} lab blocks/week per lab).
+                                1st Year ko Ground/1st Floor (A/B) &amp; Smart Rooms, AIML/2nd Year ko Smart/Project Rooms priority milti hai. Click <strong>Auto-Balance &amp; Save Rooms</strong> to apply or inspect unassigned rooms.
                             </div>
                         </div>
                     </div>
-                    <div className="d-flex gap-2">
+                    <div className="d-flex flex-wrap gap-2">
+                        {overviewStats.availableRooms > 0 && (
+                            <button
+                                className="btn btn-sm btn-danger fw-semibold shadow-sm"
+                                onClick={() => openStatsModal('available', 'Unassigned / Missing Rooms (Not Yet Allotted)')}
+                            >
+                                <i className="bi bi-exclamation-circle me-1"></i>
+                                Alert: Pending Rooms ({overviewStats.availableRooms})
+                            </button>
+                        )}
                         <button
                             className="btn btn-sm btn-outline-dark fw-semibold"
                             onClick={() => handleApplySmartSuggestions(false)}
@@ -1102,7 +1137,12 @@ const SmartRoomAllocator = () => {
                                             >
                                                 <td className="ps-4 fw-semibold text-muted">{rowIdx + 1}</td>
                                                 <td className="px-4">
-                                                    <div className="fw-bold text-dark">{sec.display_name}</div>
+                                                    <div className="fw-bold text-dark d-flex align-items-center gap-1 flex-wrap">
+                                                        <span>{sec.display_name}</span>
+                                                        {isFirstYearClass(sec) && <span className="badge bg-success bg-opacity-10 text-success border border-success-subtle" style={{ fontSize: '0.68rem' }}>1st Year Priority</span>}
+                                                        {isAimlClass(sec) && <span className="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle" style={{ fontSize: '0.68rem' }}>AIML · Smart Pref</span>}
+                                                        {!isFirstYearClass(sec) && !isAimlClass(sec) && isSecondYearClass(sec) && <span className="badge bg-info bg-opacity-10 text-info-emphasis border border-info-subtle" style={{ fontSize: '0.68rem' }}>2nd Year</span>}
+                                                    </div>
                                                 </td>
                                                 <td className="text-center">
                                                     {editingStrength === sec.id ? (
@@ -1210,7 +1250,7 @@ const SmartRoomAllocator = () => {
                                                                                 fontWeight: 'bold'
                                                                             }}
                                                                         >
-                                                                            {Number(r.is_smart_room) === 1 ? '🌟 ' : ''}{r.room_number}{buildingText} - Cap: {r.capacity}{deptText}
+                                                                            {Number(r.is_smart_room) === 1 ? '🌟 ' : ''}{r.room_number}{r._floorLabel ? ` (${r._floorLabel})` : ''}{buildingText} - Cap: {r.capacity}{deptText}
                                                                         </option>
                                                                     );
                                                                 })}
@@ -1507,6 +1547,12 @@ const SmartRoomAllocator = () => {
                                                                 <td className="py-3 fw-medium">
                                                                     <i className={`bi ${item.room_type === 'lab' ? 'bi-pc-display text-info' : 'bi-door-open text-primary'} me-2`}></i>
                                                                     {item.room_number}
+                                                                    {Number(item.is_smart_room) === 1 && (
+                                                                        <span className="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle ms-2" style={{ fontSize: '0.68rem' }}>Smart</span>
+                                                                    )}
+                                                                    {getFloorLabel(item) && (
+                                                                        <span className="badge bg-light text-secondary border ms-1" style={{ fontSize: '0.68rem' }}>{getFloorLabel(item)}</span>
+                                                                    )}
                                                                 </td>
                                                                 <td className="py-3">
                                                                     {item.room_type === 'lab' ? (

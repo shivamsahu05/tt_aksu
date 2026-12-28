@@ -136,11 +136,11 @@ export const logSmsRecord = async ({
 // 2. Renflair SMS Gateway Client & Dispatcher
 // ==========================================
 export const sendRenflairSms = async (mobile, messageText, meta = {}) => {
-    // 0. Skip placeholder 'Class Teacher' or dummy faculty entirely (do not dispatch, do not log error)
+    // 0. Skip placeholder 'Class Teacher', 'Online' or dummy faculty entirely (do not dispatch, do not log error)
     const facultyNameLower = (meta.faculty_name || '').toLowerCase().trim();
-    if (facultyNameLower.includes('class teacher') || meta.faculty_id === 1096 || mobile === 'NONE') {
-        console.log(`[Renflair SMS] Skipping dispatch and log: Placeholder Class Teacher / NONE.`);
-        return { success: false, status: 'SKIPPED', message: 'Class Teacher placeholder ignored' };
+    if (facultyNameLower.includes('class teacher') || facultyNameLower === 'online' || meta.faculty_id === 1096 || mobile === 'NONE') {
+        console.log(`[Renflair SMS] Skipping dispatch and log: Placeholder System Faculty / NONE.`);
+        return { success: false, status: 'SKIPPED', message: 'System placeholder ignored' };
     }
 
     const rawMobile = mobile ? String(mobile).trim() : '';
@@ -333,11 +333,11 @@ const sendSmsNotification = async (mobile, textContent, meta = {}) => {
 // 3. Renflair WhatsApp Gateway Client & Dispatcher
 // ==========================================
 export const sendRenflairWhatsapp = async (mobile, messageOrOtp, meta = {}) => {
-    // 0. Skip placeholder 'Class Teacher' or dummy faculty entirely (do not dispatch, do not log error)
+    // 0. Skip placeholder 'Class Teacher', 'Online' or dummy faculty entirely (do not dispatch, do not log error)
     const facultyNameLower = (meta.faculty_name || '').toLowerCase().trim();
-    if (facultyNameLower.includes('class teacher') || meta.faculty_id === 1096 || mobile === 'NONE') {
-        console.log(`[Renflair WhatsApp] Skipping dispatch and log: Placeholder Class Teacher / NONE.`);
-        return { success: false, status: 'SKIPPED', message: 'Class Teacher placeholder ignored' };
+    if (facultyNameLower.includes('class teacher') || facultyNameLower === 'online' || meta.faculty_id === 1096 || mobile === 'NONE') {
+        console.log(`[Renflair WhatsApp] Skipping dispatch and log: Placeholder System Faculty / NONE.`);
+        return { success: false, status: 'SKIPPED', message: 'System placeholder ignored' };
     }
 
     const rawMobile = mobile ? String(mobile).trim() : '';
@@ -737,9 +737,10 @@ export const checkAndSendUpcomingClassAlerts = async (forceTestTime = null) => {
 
         // ── 4. Process Each Class Slot ─────────────────────────────────────
         for (const slot of slots) {
-            // A. Skip the 'Class Teacher' placeholder — not a real faculty member
-            if (!slot.teacher_name || slot.teacher_name.trim().toLowerCase() === 'class teacher') {
-                console.log(`[Pre-Class Alert] Slot #${slot.timetable_id} skipped: 'Class Teacher' placeholder is not a real faculty member.`);
+            // A. Skip system placeholder accounts ('Class Teacher' / 'Online') — not real faculty
+            const tLower = String(slot.teacher_name || '').trim().toLowerCase();
+            if (!tLower || tLower === 'class teacher' || tLower === 'online') {
+                console.log(`[Pre-Class Alert] Slot #${slot.timetable_id} skipped: System placeholder (${slot.teacher_name || 'N/A'}) is not a real faculty member.`);
                 continue;
             }
 

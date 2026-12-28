@@ -349,10 +349,14 @@ export const rankLabRoomsForSubject = ({
         if (a.sameBuilding !== b.sameBuilding) return a.sameBuilding ? -1 : 1;
         if (a.isOwnDept !== b.isOwnDept) return a.isOwnDept ? -1 : 1;
         if (a.isOverloaded !== b.isOverloaded) return a.isOverloaded ? 1 : -1;
+        // Prioritize Smart/Project Labs for First Year, AIML, and Second Year students cleanly while keeping load balanced
+        const prioritizeSmartLab = isFirstYearClass(item) || isAimlClass(item) || isSecondYearClass(item);
+        const smartBonusA = (prioritizeSmartLab && isProjectOrSmartRoom(a.room) && a.usageCount < MAX_WEEKLY_LAB_BLOCKS) ? -3 : 0;
+        const smartBonusB = (prioritizeSmartLab && isProjectOrSmartRoom(b.room) && b.usageCount < MAX_WEEKLY_LAB_BLOCKS) ? -3 : 0;
         // Strongly prefer spreading a class's lab subjects across different lab rooms (e.g. B17, B4, B19)
         // while keeping soft jumbo headroom when smaller labs still have plenty of weekly slots.
-        const effA = a.usageCount + (a.unusedInSection ? 0 : 8) + ((adjLabStrength <= 50 && a.capacity >= 75) ? 2 : 0);
-        const effB = b.usageCount + (b.unusedInSection ? 0 : 8) + ((adjLabStrength <= 50 && b.capacity >= 75) ? 2 : 0);
+        const effA = a.usageCount + (a.unusedInSection ? 0 : 8) + ((adjLabStrength <= 50 && a.capacity >= 75) ? 2 : 0) + smartBonusA;
+        const effB = b.usageCount + (b.unusedInSection ? 0 : 8) + ((adjLabStrength <= 50 && b.capacity >= 75) ? 2 : 0) + smartBonusB;
         if (effA !== effB) return effA - effB;
         if (a.usageCount !== b.usageCount) return a.usageCount - b.usageCount;
         if (a.unusedInSection !== b.unusedInSection) return a.unusedInSection ? -1 : 1;
@@ -360,6 +364,90 @@ export const rankLabRoomsForSubject = ({
     });
 
     return candidates.map(c => c.room);
+};
+
+export const getRoomFloorRank = (room) => {
+    if (!room) return 9;
+    const rawFloor = String(room.floor || '').trim().toLowerCase();
+    if (rawFloor) {
+        if (rawFloor.includes('ground') || rawFloor === 'g' || rawFloor === '0') return 0;
+        if (rawFloor.includes('first') || rawFloor === '1' || rawFloor === '1st') return 1;
+        if (rawFloor.includes('second') || rawFloor === '2' || rawFloor === '2nd') return 2;
+        if (rawFloor.includes('third') || rawFloor === '3' || rawFloor === '3rd') return 3;
+        if (rawFloor.includes('top') || rawFloor.includes('fourth') || rawFloor === '4' || rawFloor === '4th') return 4;
+    }
+    const num = String(room.room_number || '').trim().toUpperCase();
+    const ch = num.charAt(0);
+    if (ch === 'A') return 0; // Ground floor (A1..A17)
+    if (ch === 'B') return 1; // First floor (B1..B20)
+    if (ch === 'C') return 2; // Second floor (C1..C20)
+    if (ch === 'D') return 3; // Upper floor (D1..D11)
+    if (ch === 'E') return 4; // Top floor
+    if (ch === 'H') return 5; // Top floor / Hall (H1..H7)
+    const numMatch = num.match(/^(\d{1,3})/);
+    if (numMatch && numMatch[1].length >= 3) {
+        const hundreds = parseInt(numMatch[1][0], 10);
+        if (!isNaN(hundreds)) return Math.min(5, hundreds);
+    }
+    return 1;
+};
+
+export const getFloorLabel = (room) => {
+    const rank = getRoomFloorRank(room);
+    if (rank === 0) return 'Ground Floor';
+    if (rank === 1) return '1st Floor';
+    if (rank === 2) return '2nd Floor';
+    if (rank === 3) return 'Upper Floor';
+    if (rank >= 4) return 'Top Floor';
+    return '';
+};
+
+export const isFirstYearClass = (item) => {
+    if (!item) return false;
+    const sem = parseInt(item.semester, 10);
+    if (isNaN(sem) || sem <= 0) return false;
+    if (item.term_type === 'yearly') return sem === 1;
+    return sem <= 2;
+};
+
+export const isSecondYearClass = (item) => {
+    if (!item) return false;
+    const sem = parseInt(item.semester, 10);
+    if (isNaN(sem) || sem <= 0) return false;
+    if (item.term_type === 'yearly') return sem === 2;
+    return sem === 3 || sem === 4;
+};
+
+export const isAimlClass = (item) => {
+    if (!item) return false;
+    const text = `${item.program_name || ''} ${item.display_name || ''}`;
+    return /ai\s*\/?\s*ml|aiml|artificial\s*intelligence.*machine\s*learning/i.test(text);
+};
+
+export const isProjectOrSmartRoom = (room) => {
+    if (!room) return false;
+    if (Number(room.is_smart_room) === 1 || room.is_smart_room === true) return true;
+    return /\bproject\b/i.test(`${room.room_number || ''} ${room.lab_type || ''}`);
+};
+
+export const getClassAllocationPriorityRank = (item) => {
+    const firstYr = isFirstYearClass(item);
+    const secondYr = isSecondYearClass(item);
+    const aiml = isAimlClass(item);
+    if (firstYr && aiml) return 0; // First Year AIML highest priority
+    if (firstYr) return 1;         // First Year -> Ground/1st floor + Smart Rooms
+    if (aiml) return 2;            // AIML classes -> Project / Smart Rooms
+    if (secondYr) return 3;        // Second Year -> Remaining Smart Rooms
+    return 4;                      // Senior Years -> Upper floors comfortably
+};
+
+export const sortClassesForRoomPriority = (items = []) => {
+    return [...items].sort((a, b) => {
+        const pA = getClassAllocationPriorityRank(a);
+        const pB = getClassAllocationPriorityRank(b);
+        if (pA !== pB) return pA - pB;
+        return (b.student_strength || 0) - (a.student_strength || 0);
+    });
 };
 
 /**
@@ -624,12 +712,31 @@ export const getSelectableTheoryRooms = ({
                 return;
             }
         }
-        combined.push({ ...r, _tier: tier, _deptCount: getRoomDeptIds(r).length });
+        combined.push({
+            ...r,
+            _tier: tier,
+            _deptCount: getRoomDeptIds(r).length,
+            _isSmart: Number(r.is_smart_room) === 1,
+            _floorRank: getRoomFloorRank(r),
+            _floorLabel: getFloorLabel(r)
+        });
     });
+
+    const isFirstYear = isFirstYearClass(item);
+    const isAimlOrSecond = isAimlClass(item) || isSecondYearClass(item);
 
     combined.sort((a, b) => {
         if (a._tier !== b._tier) return a._tier - b._tier;
         if (a._tier === 1 && a._deptCount !== b._deptCount) return a._deptCount - b._deptCount;
+        if (isFirstYear) {
+            const lowA = a._floorRank <= 1 ? 0 : (a._floorRank === 2 ? 1 : 2);
+            const lowB = b._floorRank <= 1 ? 0 : (b._floorRank === 2 ? 1 : 2);
+            if (lowA !== lowB) return lowA - lowB;
+            if (a._isSmart !== b._isSmart) return a._isSmart ? -1 : 1;
+            if (a._floorRank !== b._floorRank) return a._floorRank - b._floorRank;
+        } else if (isAimlOrSecond) {
+            if (a._isSmart !== b._isSmart) return a._isSmart ? -1 : 1;
+        }
         const deptA = a.department_name || '';
         const deptB = b.department_name || '';
         if (deptA !== deptB) return deptA.localeCompare(deptB);
@@ -640,12 +747,11 @@ export const getSelectableTheoryRooms = ({
 };
 
 /**
- * Assigns optimal theory rooms across all offline classes (sorted largest-first):
- * 1. Exhaust ALL unused (used === 0) Exclusive Own-Dept rooms before touching Multi-Dept/Shared/reusing rooms
- * 2. Use unused Multi-Dept rooms assigned to this department (fewest extra depts first)
- * 3. Use unused Shared rooms in the building (capacity > 0)
- * 4. Pair up to 2 classes per room (Own Exclusive -> Multi-Dept -> Shared)
- * 5. Last resort: use Other-Dept rooms in the same building
+ * Assigns optimal theory rooms across all offline classes (First Year -> AIML -> Second Year -> Senior, largest-first):
+ * 1. First Year students get top priority for Smart Rooms and Ground/1st Floor (A/B) rooms (never Top floor D/H when A/B is free).
+ * 2. AIML & Second Year students get prioritized for remaining Smart / Project Rooms.
+ * 3. Exhaust ALL unused (used === 0) Exclusive Own-Dept rooms before touching Multi-Dept/Shared/reusing rooms.
+ * 4. Senior students naturally take upper-floor (C/D/H) classrooms so Ground/1st floors stay open for First Year.
  */
 export const buildBalancedTheorySuggestionsMap = ({
     items = [],
@@ -673,7 +779,9 @@ export const buildBalancedTheorySuggestionsMap = ({
         return 8;
     };
 
-    items.forEach(item => {
+    const orderedItems = sortClassesForRoomPriority(items);
+
+    orderedItems.forEach(item => {
         if (item.mode === 'Online' || (item.student_strength || 0) === 0) {
             resultMap.set(item.id, null);
             return;
@@ -683,6 +791,10 @@ export const buildBalancedTheorySuggestionsMap = ({
         const semNum = parseInt(item.semester, 10);
         const bufferRatio = (!isNaN(semNum) && semNum >= 6) ? 0.70 : 0.85;
         const adjustedStrength = strength * bufferRatio;
+        const isFirstYear = isFirstYearClass(item);
+        const isSecondYear = isSecondYearClass(item);
+        const isAiml = isAimlClass(item);
+        const wantsSmartRoom = isFirstYear || isAiml || isSecondYear;
 
         const candidates = getSelectableTheoryRooms({
             rooms,
@@ -704,6 +816,13 @@ export const buildBalancedTheorySuggestionsMap = ({
             const bucket = getPriorityBucket(used, tier);
             const hasCapacity = cap > 0 ? 1 : 0;
             const capFit = cap >= adjustedStrength ? 1 : 0;
+            const floorRank = getRoomFloorRank(r);
+            const isSmart = isProjectOrSmartRoom(r) ? 1 : 0;
+            // First Year strongly avoids upper/top floors (D/H) when Ground/1st (A/B) exists
+            const firstYearFloorTier = isFirstYear ? (floorRank <= 1 ? 0 : (floorRank === 2 ? 1 : 2)) : 0;
+            // Senior years leave lower/smart rooms for 1st/2nd Year & AIML when regular upper-floor rooms fit cleanly
+            const smartMatchOrder = wantsSmartRoom ? (isSmart ? 0 : 1) : (isSmart ? 1 : 0);
+            const seniorFloorOrder = (!isFirstYear && !isSecondYear && !isAiml) ? (floorRank >= 2 ? 0 : 1) : 0;
             return {
                 room: r,
                 cap,
@@ -712,7 +831,11 @@ export const buildBalancedTheorySuggestionsMap = ({
                 deptCount: getRoomDeptIds(r).length,
                 bucket,
                 hasCapacity,
-                capFit
+                capFit,
+                floorRank,
+                firstYearFloorTier,
+                smartMatchOrder,
+                seniorFloorOrder
             };
         });
 
@@ -723,8 +846,13 @@ export const buildBalancedTheorySuggestionsMap = ({
                 if (a.used !== b.used) return a.used - b.used;
                 if (a.tier !== b.tier) return a.tier - b.tier;
             }
-            if (a.deptCount !== b.deptCount) return a.deptCount - b.deptCount;
             if (a.capFit !== b.capFit) return b.capFit - a.capFit;
+            // First Year floor safety & Smart Room match within the same ownership/capacity tier
+            if (a.firstYearFloorTier !== b.firstYearFloorTier) return a.firstYearFloorTier - b.firstYearFloorTier;
+            if (a.smartMatchOrder !== b.smartMatchOrder) return a.smartMatchOrder - b.smartMatchOrder;
+            if (isFirstYear && a.floorRank !== b.floorRank) return a.floorRank - b.floorRank;
+            if (a.seniorFloorOrder !== b.seniorFloorOrder) return a.seniorFloorOrder - b.seniorFloorOrder;
+            if (a.deptCount !== b.deptCount) return a.deptCount - b.deptCount;
             return a.capFit ? (a.cap - b.cap) : (b.cap - a.cap);
         });
 

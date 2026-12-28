@@ -178,9 +178,13 @@ export const getUsedShortNamesSet = async (db, excludeTeacherId = null) => {
         : 'SELECT short_name FROM teachers WHERE short_name IS NOT NULL AND TRIM(short_name) != ""';
     const params = excludeTeacherId ? [excludeTeacherId] : [];
     const [rows] = await db.query(query, params);
-    return new Set(
+    const set = new Set(
         rows.map((r) => String(r.short_name || '').trim().toUpperCase()).filter(Boolean)
     );
+    // Keep virtual system placeholder codes reserved
+    set.add('ONLINE');
+    set.add('CLASS TEACHER');
+    return set;
 };
 
 /**
@@ -203,7 +207,13 @@ export const ensureGloballyUniqueTeacherShortNames = async (db) => {
     if (rows && rows.length > 0) {
         const seenCheck = new Set();
         let needsCleanup = false;
+        const isSysRow = (r) => {
+            const fn = String(r.full_name || '').trim().toLowerCase();
+            const sn = String(r.short_name || '').trim().toLowerCase();
+            return fn === 'class teacher' || fn === 'online' || sn === 'class teacher' || sn === 'online';
+        };
         for (const r of rows) {
+            if (isSysRow(r)) continue;
             const sn = String(r.short_name || '').trim().toUpperCase();
             if (
                 !sn ||
@@ -218,8 +228,13 @@ export const ensureGloballyUniqueTeacherShortNames = async (db) => {
         }
 
         if (needsCleanup) {
-            const used = new Set();
+            const used = new Set(['ONLINE', 'CLASS TEACHER']);
             const keptSet = new Set();
+
+            // Pass 0: Keep system placeholder rows untouched
+            for (const r of rows) {
+                if (isSysRow(r)) keptSet.add(r.id);
+            }
 
             // Pass 1: Keep all clean (digit-free) CSE short names intact
             for (const r of rows) {

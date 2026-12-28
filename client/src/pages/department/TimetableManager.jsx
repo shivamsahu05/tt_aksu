@@ -54,6 +54,13 @@ const isTbaEntry = (e) => {
     return tName === 'class teacher' || tShort === 'class teacher';
 };
 
+const isOnlineVirtualTeacherEntry = (e) => {
+    if (!e) return false;
+    const tName = String(e.teacher_name || '').trim().toLowerCase();
+    const tShort = String(e.teacher_short_name || '').trim().toLowerCase();
+    return tName === 'online' || tShort === 'online';
+};
+
 const getSubjectColor = (subjectStr) => {
     if (!subjectStr) return { bg: 'var(--bs-primary-bg-subtle)', border: 'var(--bs-primary-border-subtle)', text: 'var(--bs-primary-text-emphasis)' };
     let hash = 0;
@@ -1149,7 +1156,8 @@ const TimetableManager = () => {
                                                                                                     const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
 
                                                                                                     const tags = [];
-                                                                                                    if (!isLibrary && Number(e.is_online) === 1) tags.push('ONLINE');
+                                                                                                    const isOnlineVirtual = isOnlineVirtualTeacherEntry(e);
+                                                                                                    if (!isLibrary && (Number(e.is_online) === 1 || isOnlineVirtual)) tags.push('ONLINE');
                                                                                                     if (!isLibrary && isNptelSubject(e)) tags.push('MOOC');
                                                                                                     const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
 
@@ -1244,7 +1252,7 @@ const TimetableManager = () => {
                                                                                                                     </div>
                                                                                                                 ) : (
                                                                                                                     <div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e.teacher_name}>
-                                                                                                                        {isRem ? 'Class Teacher' : (isLab ? (e.teacher_name || e.teacher_short_name || 'N/A') : (e.teacher_short_name || 'N/A'))}
+                                                                                                                        {isRem ? 'Class Teacher' : isOnlineVirtual ? 'Online (Virtual)' : (isLab ? (e.teacher_name || e.teacher_short_name || 'N/A') : (e.teacher_short_name || 'N/A'))}
                                                                                                                     </div>
                                                                                                                 )
                                                                                                             )}
@@ -1369,7 +1377,8 @@ const TimetableManager = () => {
                                                                                         const shouldShowRoom = !isShared || !isHomeRoom;
 
                                                                                         const tags = [];
-                                                                                        if (!isLibrary && Number(e0.is_online) === 1) tags.push('ONLINE');
+                                                                                        const isOnlineVirtual = isOnlineVirtualTeacherEntry(e0);
+                                                                                        if (!isLibrary && (Number(e0.is_online) === 1 || isOnlineVirtual)) tags.push('ONLINE');
                                                                                         if (!isLibrary && isNptelSubject(e0)) tags.push('MOOC');
                                                                                         const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
 
@@ -1426,7 +1435,7 @@ const TimetableManager = () => {
                                                                                                             </span>
                                                                                                         </div>
                                                                                                     ) : (
-                                                                                                        <div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e0.teacher_name}>{isRem ? 'Class Teacher' : (isLab ? (e0.teacher_name || e0.teacher_short_name || 'N/A') : (e0.teacher_short_name || 'N/A'))}</div>
+                                                                                                        <div className="text-muted fw-bold text-truncate" style={{ fontSize: '13px' }} title={e0.teacher_name}>{isRem ? 'Class Teacher' : isOnlineVirtual ? 'Online (Virtual)' : (isLab ? (e0.teacher_name || e0.teacher_short_name || 'N/A') : (e0.teacher_short_name || 'N/A'))}</div>
                                                                                                     )
                                                                                                 )}
                                                                                             </div>

@@ -3,6 +3,8 @@ import ConflictEngine from './ConflictEngine.js';
 import { GreedyHeuristicStrategy } from './SchedulingStrategy.js';
 import { getTimeSlotsForDepartment } from '../utils/timeSlotHelper.js';
 import { doesPrefTargetMatch, evaluateTeacherSlotPref } from '../utils/preferenceHelper.js';
+import { ensureSystemTeachers } from '../utils/systemTeachers.js';
+import { ensureCombinedTheoryColumn } from '../utils/allocationSchemaHelper.js';
 
 class TimetableEngine {
     constructor() {
@@ -76,7 +78,7 @@ class TimetableEngine {
 
         // 5. Sections
         const [sections] = await this.db.query(`
-            SELECT s.*, c.session_id, c.department_id, c.class_teacher_id, c.program_name, c.semester,
+            SELECT s.*, c.session_id, c.department_id, c.class_teacher_id, c.program_name, c.semester, c.term_type,
                    COALESCE(c.building_id, d.building_id) as building_id,
                    c.building_id as class_override_building_id,
                    d.building_id as dept_building_id,
@@ -150,6 +152,7 @@ class TimetableEngine {
         });
 
         // 7. Allocations (Teacher -> Subject -> Section mappings)
+        await ensureCombinedTheoryColumn(this.db);
         const [allocations] = await this.db.query(`
             SELECT ss.*, sub.subject_type, sub.l_credit as weekly_lectures, sub.p_credit as weekly_practicals, sub.full_name as subject_name,
                    sub.short_code as subject_code, sub.is_nptel, sub.nptel_mode, sub.is_elective, sec.section_name, c.session_id
@@ -189,6 +192,12 @@ class TimetableEngine {
             endTime: la.end_time
         }));
 
+        // 10. Ensure & attach system placeholder teacher IDs ('Class Teacher' & 'Online')
+        const sysTeachers = await ensureSystemTeachers(this.db);
+        context.dummyTeacherId = sysTeachers.classTeacherId;
+        context.onlineTeacherId = sysTeachers.onlineTeacherId;
+        context.dummyTeacherIds = sysTeachers.dummyTeacherIds;
+
         return context;
     }
 
@@ -218,19 +227,9 @@ class TimetableEngine {
                 remedialSubjectId = remedialCheck[0].id;
             }
 
-            // Ensure a Dummy "Class Teacher" exists for sections without one
-            await connection.query(`UPDATE teachers SET short_name = 'Class Teacher' WHERE short_name = 'CT' AND full_name = 'Class Teacher'`);
-            const [dummyTeacherCheck] = await connection.query(`SELECT id FROM teachers WHERE full_name = 'Class Teacher' LIMIT 1`);
-            let dummyTeacherId;
-            if (dummyTeacherCheck.length === 0) {
-                const [insertTRes] = await connection.query(`
-                    INSERT INTO teachers (department_id, full_name, short_name, is_active)
-                    VALUES (?, 'Class Teacher', 'Class Teacher', 1)
-                `, [deptId]);
-                dummyTeacherId = insertTRes.insertId;
-            } else {
-                dummyTeacherId = dummyTeacherCheck[0].id;
-            }
+            // Ensure system placeholder teachers ('Class Teacher' & 'Online') exist cleanly with department_id = NULL
+            const sysTeachers = await ensureSystemTeachers(connection);
+            const dummyTeacherId = sysTeachers.classTeacherId;
 
             // Ensure "Library Period" subject exists (used as a gap-fill placeholder in rare edge cases)
             const [libraryCheck] = await connection.query(`SELECT id FROM subjects WHERE short_code = 'LIB'`);
@@ -270,6 +269,8 @@ class TimetableEngine {
             const context = await this.loadContext(sessionId, options);
             context.remedialSubjectId = remedialSubjectId;
             context.dummyTeacherId = dummyTeacherId;
+            context.onlineTeacherId = sysTeachers.onlineTeacherId;
+            context.dummyTeacherIds = sysTeachers.dummyTeacherIds;
             context.librarySubjectId = librarySubjectId;
             context.selfLearningSubjectId = selfLearningSubjectId;
 
@@ -448,11 +449,13 @@ class TimetableEngine {
                 context.internalTests = tests;
             }
 
-            // Resolve Library and dummy teacher IDs (same as full generation)
+            // Resolve Library and system placeholder teacher IDs (same as full generation)
             const [libCheckD] = await connection.query(`SELECT id FROM subjects WHERE short_code = 'LIB'`);
             if (libCheckD.length > 0) context.librarySubjectId = libCheckD[0].id;
-            const [dummyCheckD] = await connection.query(`SELECT id FROM teachers WHERE full_name = 'Class Teacher' LIMIT 1`);
-            if (dummyCheckD.length > 0) context.dummyTeacherId = dummyCheckD[0].id;
+            const sysTeachersD = await ensureSystemTeachers(connection);
+            context.dummyTeacherId = sysTeachersD.classTeacherId;
+            context.onlineTeacherId = sysTeachersD.onlineTeacherId;
+            context.dummyTeacherIds = sysTeachersD.dummyTeacherIds;
 
             let scopedSectionIds = Array.from(context.sections.keys());
             let targetAllocations = context.allocationsList.filter(a => a.teacher_id !== null);
@@ -568,10 +571,10 @@ class TimetableEngine {
                             prefMismatch = true;
                         }
                     } else if (!prefMismatch) {
-                        const hasTheoryPref = applicableDayPrefs.some(p => p.preference_type === 'preferred_theory');
+                        const hasTheoryPref = applicableDayPrefs.some(p => p.preference_type === 'preferred_theory' || p.preference_type === 'preferred_theory_block');
                         const onLabSlot = cluster.some(e => applicableDayPrefs.some(p => p.time_slot_id === e.time_slot_id && (p.preference_type === 'preferred_lab' || p.preference_type === 'preferred_lab_1slot')));
                         if (hasTheoryPref) {
-                            const matchedTheory = applicableDayPrefs.some(p => p.time_slot_id === cluster[0].time_slot_id && p.preference_type === 'preferred_theory');
+                            const matchedTheory = applicableDayPrefs.some(p => p.time_slot_id === cluster[0].time_slot_id && (p.preference_type === 'preferred_theory' || p.preference_type === 'preferred_theory_block'));
                             if (!matchedTheory) prefMismatch = true;
                         } else if (onLabSlot) {
                             prefMismatch = true;
@@ -863,9 +866,11 @@ class TimetableEngine {
             if (sec.length > 0) options.targetId = sec[0].class_id;
         }
         const context = await this.loadContext(sessionId, options);
-        const [dummyCheck] = await this.db.query(`SELECT id FROM teachers WHERE full_name = 'Class Teacher' LIMIT 1`);
-        if (dummyCheck.length > 0) {
-            context.dummyTeacherId = dummyCheck[0].id;
+        if (!context.dummyTeacherId) {
+            const sysT = await ensureSystemTeachers(this.db);
+            context.dummyTeacherId = sysT.classTeacherId;
+            context.onlineTeacherId = sysT.onlineTeacherId;
+            context.dummyTeacherIds = sysT.dummyTeacherIds;
         }
         const subj = context.subjects.get(Number(proposal.subject_id));
         const subjCode = String(subj?.short_code || '').toUpperCase().trim();

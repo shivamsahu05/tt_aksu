@@ -793,7 +793,7 @@ const DailyTimetable = () => {
     const dailyScheduledTeacherIds = useMemo(() => {
         const ids = new Set();
         (timetable || []).forEach(slot => {
-            const isDummy = /class\s*teacher/i.test(slot.teacher_name || '') || /class\s*teacher/i.test(slot.teacher_short_name || '');
+            const isDummy = /^(class\s*teacher|online)$/i.test(String(slot.teacher_name || '').trim()) || /^(class\s*teacher|online)$/i.test(String(slot.teacher_short_name || '').trim());
             if (slot.teacher_id && !isDummy) ids.add(Number(slot.teacher_id));
             if (slot.replacement_teacher_id) ids.add(Number(slot.replacement_teacher_id));
         });
@@ -1151,8 +1151,9 @@ const DailyTimetable = () => {
                                                                                             const origTeacher = isRem ? 'Class Teacher' : (isSL || isLib) ? '' : (isLab ? (entry.teacher_name || entry.teacher_short_name || 'N/A') : (entry.teacher_short_name || 'N/A'));
                                                                                             const subTeacher = entry.replacement_teacher_name || entry.replacement_teacher_short_name || 'N/A';
 
+                                                                                            const isOnlineVirtual = String(entry.teacher_name || '').trim().toLowerCase() === 'online' || String(entry.teacher_short_name || '').trim().toUpperCase() === 'ONLINE';
                                                                                             const tags = [];
-                                                                                            if (!isLib && !isRem && !isSL && !isEngageSubj && Number(entry.is_online) === 1) tags.push('ONLINE');
+                                                                                            if (!isLib && !isRem && !isSL && !isEngageSubj && (Number(entry.is_online) === 1 || isOnlineVirtual)) tags.push('ONLINE');
                                                                                             if (!isLib && !isRem && !isSL && !isEngageSubj && isNptelSubject(entry)) tags.push('MOOC');
                                                                                             const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
 
@@ -1244,8 +1245,9 @@ const DailyTimetable = () => {
                                                                                     const origTeacher = isRem ? 'Class Teacher' : (isSL0 || isLib) ? '' : (isLab ? (e0.teacher_name || e0.teacher_short_name || 'N/A') : (e0.teacher_short_name || 'N/A'));
                                                                                     const subTeacher = e0.replacement_teacher_name || e0.replacement_teacher_short_name || 'N/A';
                                                                                     
+                                                                                    const isOnlineVirtual0 = String(e0.teacher_name || '').trim().toLowerCase() === 'online' || String(e0.teacher_short_name || '').trim().toUpperCase() === 'ONLINE';
                                                                                     const tags = [];
-                                                                                    if (Number(e0.is_online) === 1) tags.push('ONL');
+                                                                                    if (Number(e0.is_online) === 1 || isOnlineVirtual0) tags.push('ONL');
                                                                                     if (isNptelSubject(e0)) tags.push('MOOC');
                                                                                     if (grp.length < row.sections.length && !isLab) {
                                                                                         const bNames = grp.map(g => {

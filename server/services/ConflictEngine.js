@@ -1,5 +1,6 @@
-import { doesPrefTargetMatch } from '../utils/preferenceHelper.js';
+import { doesPrefTargetMatch, getSameDayTheoryBlockInfo } from '../utils/preferenceHelper.js';
 import { resolveElectiveForSection } from '../utils/electiveHelper.js';
+import { isSystemTeacher } from '../utils/systemTeachers.js';
 
 class ConflictEngine {
     constructor(context) {
@@ -17,9 +18,19 @@ class ConflictEngine {
         this.timeSlots = context.timeSlots || []; // Array of time slots
         this.settings = context.settings || {}; // Global settings
         this.teacherPreferences = context.teacherPreferences || new Map(); // Map of teacher_id -> [preferences]
-        // dummyTeacherId: the placeholder 'Class Teacher' used only for FK constraint satisfaction.
-        // This teacher is allowed to appear in any number of sections simultaneously.
+        // dummyTeacherIds: placeholders ('Class Teacher' and 'Online') allowed to appear in any number
+        // of sections simultaneously without double-booking conflicts or faculty workload limits.
         this.dummyTeacherId = context.dummyTeacherId || null;
+        this.onlineTeacherId = context.onlineTeacherId || null;
+        this.dummyTeacherIds = new Set(
+            [
+                ...(Array.isArray(context.dummyTeacherIds) ? context.dummyTeacherIds : []),
+                context.dummyTeacherId,
+                context.onlineTeacherId
+            ]
+                .filter(Boolean)
+                .map(Number)
+        );
         this.internalTests = context.internalTests || []; // List of internal tests for the target date
     }
 
@@ -44,21 +55,35 @@ class ConflictEngine {
             ? this.timetable
             : [...this.baseTimetable, ...this.timetable];
 
-        // Filter active timetable entries that are not the one being edited
+        // Filter active timetable entries that are not the one(s) being edited/replaced
         let activeEntries;
-        if (typeof ignoreTimetableId === 'object' && ignoreTimetableId !== null) {
+        if (Array.isArray(ignoreTimetableId)) {
+            const ignoreSet = new Set(
+                ignoreTimetableId.filter(x => x !== null && x !== undefined && typeof x !== 'object').map(Number)
+            );
+            const ignoreObjSet = new Set(
+                ignoreTimetableId.filter(x => x !== null && typeof x === 'object')
+            );
+            activeEntries = combinedTimetable.filter(
+                t => t.status === 'active' && !ignoreSet.has(Number(t.id)) && !ignoreObjSet.has(t)
+            );
+        } else if (typeof ignoreTimetableId === 'object' && ignoreTimetableId !== null) {
             activeEntries = combinedTimetable.filter(t => t.status === 'active' && t !== ignoreTimetableId);
+        } else if (ignoreTimetableId !== null && ignoreTimetableId !== undefined && ignoreTimetableId !== '') {
+            const ignoreNum = Number(ignoreTimetableId);
+            activeEntries = combinedTimetable.filter(t => t.status === 'active' && Number(t.id) !== ignoreNum);
         } else {
-            const ignoreIds = Array.isArray(ignoreTimetableId)
-                ? ignoreTimetableId.map(Number)
-                : (ignoreTimetableId !== null && ignoreTimetableId !== undefined ? [Number(ignoreTimetableId)] : []);
-            activeEntries = combinedTimetable.filter(t => t.status === 'active' && !ignoreIds.includes(t.id));
+            activeEntries = combinedTimetable.filter(t => t.status === 'active');
         }
 
         // 1. Teacher Conflict (Double Booking)
-        // Skip conflict check for the dummy 'Class Teacher' – it is a placeholder that can
-        // appear in any number of sections simultaneously without a real scheduling conflict.
-        const isDummyTeacher = this.dummyTeacherId && teacher_id === this.dummyTeacherId;
+        // Skip conflict, load, and constraint checks for system placeholder teachers ('Class Teacher' & 'Online')
+        // so multiple sections can run concurrently without blocking real faculty or counting workload credits.
+        const numericTeacherId = teacher_id !== null && teacher_id !== undefined ? Number(teacher_id) : null;
+        const teacherRecord = numericTeacherId ? (this.teachers.get(numericTeacherId) || this.teachers.get(teacher_id)) : null;
+        const isDummyTeacher = Boolean(
+            numericTeacherId && (this.dummyTeacherIds.has(numericTeacherId) || isSystemTeacher(teacherRecord))
+        );
         if (!proposal.ignoreTeacherConflict && !isDummyTeacher && teacher_id !== null && teacher_id !== undefined) {
             const teacherClash = activeEntries.find(t => 
                 t.teacher_id === teacher_id && 
@@ -183,8 +208,8 @@ class ConflictEngine {
             }
         }
 
-        // 6. Teacher Availability (Constraints / Preferences — general or matching subject/section)
-        if (teacher_id && !proposal.ignoreTeacherConflict && this.teacherPreferences) {
+        // 6. Teacher Availability (Constraints / Preferences — skip for system placeholders)
+        if (teacher_id && !isDummyTeacher && !proposal.ignoreTeacherConflict && this.teacherPreferences) {
             const prefs = this.teacherPreferences.get(teacher_id) || [];
             const isUnavailable = prefs.some(
                 p => p.day_id === day_id &&
@@ -270,16 +295,58 @@ class ConflictEngine {
                 const tr = this.rooms.get(t.room_id);
                 return Boolean(tr && tr.room_type === 'lab' && subject?.subject_type !== 'theory');
             };
-            const sameTheoryCountToday = activeEntries.filter(t =>
+            const sameTheoryEntriesToday = activeEntries.filter(t =>
                 t.section_id === section_id &&
                 t.day_id === day_id &&
                 t.subject_id === subject_id &&
                 t.time_slot_id !== time_slot_id &&
                 !isEntryLab(t)
-            ).length;
+            );
+            const sameTheoryCountToday = sameTheoryEntriesToday.length;
 
-            // Default max 1 theory session per subject per day; only 7+ credit fallback allows at most 2 on one day
-            const maxAllowedSameDayTheory = proposal.allowSecondTheorySameDay ? 1 : 0;
+            const allocFromMap = (this.allocations && typeof this.allocations.get === 'function')
+                ? this.allocations.get(`${section_id}_${subject_id}_theory`)
+                : (Array.isArray(this.allocations)
+                    ? this.allocations.find(a =>
+                        Number(a.section_id) === Number(section_id) &&
+                        Number(a.subject_id) === Number(subject_id) &&
+                        String(a.allocation_type || '').toLowerCase() !== 'lab'
+                    )
+                    : null);
+            const allocListByKey = (this.allocationsByKey && typeof this.allocationsByKey.get === 'function')
+                ? (this.allocationsByKey.get(`${section_id}_${subject_id}`) || [])
+                : [];
+            const allocRecord = allocFromMap || allocListByKey.find(a =>
+                Number(a.teacher_id) === Number(teacher_id) && String(a.allocation_type || '').toLowerCase() !== 'lab'
+            );
+            const allocCombinedCount = Number(allocRecord?.combined_theory_slots || proposal.combined_theory_slots || 0);
+            const allocExtraAllowed = allocCombinedCount >= 2 ? Math.max(0, Math.min(4, allocCombinedCount) - 1) : 0;
+
+            const sameDayBlockInfo = (teacher_id && !isDummyTeacher)
+                ? getSameDayTheoryBlockInfo(this.teacherPreferences?.get(teacher_id) || [], day_id, subject_id, section_id, this.timeSlots)
+                : { isBlockActive: false, count: 0, slotIds: new Set() };
+            const blockExtraAllowed = (sameDayBlockInfo.isBlockActive && (sameDayBlockInfo.slotIds.has(Number(time_slot_id)) || proposal.allowSameDayTheoryBlock))
+                ? Math.max(0, Math.min(4, sameDayBlockInfo.count) - 1)
+                : 0;
+            const explicitExtraAllowed = proposal.maxSameDayTheoryCount
+                ? Math.max(0, Number(proposal.maxSameDayTheoryCount) - 1)
+                : 0;
+
+            // Any-Day Combined mode must place slots consecutively (adjacent slot_order) on that day rather than scattered
+            if (sameTheoryCountToday > 0 && allocExtraAllowed > 0 && blockExtraAllowed === 0 && !proposal.allowNonAdjacentSameDay && this.timeSlots.length > 0) {
+                const proposedSlotObj = this.timeSlots.find(s => Number(s.id) === Number(time_slot_id));
+                const existingOrders = sameTheoryEntriesToday
+                    .map(t => this.timeSlots.find(s => Number(s.id) === Number(t.time_slot_id))?.slot_order)
+                    .filter(Boolean);
+                const isAdjacentToSameSubj = proposedSlotObj && existingOrders.some(o => Math.abs(o - proposedSlotObj.slot_order) === 1);
+                if (!isAdjacentToSameSubj) {
+                    return { valid: false, reason: `Combined same-day lectures for ${subject.subject_name || subject.subject_code} must be in consecutive slots.` };
+                }
+            }
+
+            // Default max 1 theory session per subject per day; 7+ credit fallback allows 2;
+            // explicit Same-Day Block OR Any-Day Combined allocation allows up to N consecutive lectures on one day
+            const maxAllowedSameDayTheory = Math.max(proposal.allowSecondTheorySameDay ? 1 : 0, blockExtraAllowed, allocExtraAllowed, explicitExtraAllowed);
             if (sameTheoryCountToday > maxAllowedSameDayTheory) {
                 return { valid: false, reason: `Theory subject ${subject.subject_name || subject.subject_code} is already scheduled today for this section.` };
             }

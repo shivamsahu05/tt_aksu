@@ -1,5 +1,6 @@
 import db from '../config/db.js';
 import ConflictEngine from '../services/ConflictEngine.js'; // Assuming ConflictEngine exists in services
+import { excludeSystemTeachersSql } from '../utils/systemTeachers.js';
 
 // Helper to notify
 const notify = async (userId, title, message, type) => {
@@ -133,9 +134,7 @@ export const suggestSubstitutes = async (req, res, next) => {
             FROM teachers t
             LEFT JOIN departments d ON t.department_id = d.id
             WHERE t.is_active = 1 AND t.id != ?
-              AND LOWER(t.full_name) NOT LIKE '%class teacher%'
-              AND LOWER(t.short_name) NOT LIKE '%class teacher%'
-              AND LOWER(IFNULL(t.designation, '')) NOT LIKE '%class teacher%'
+              AND ${excludeSystemTeachersSql('t')}
         `;
         const teacherParams = [absent_teacher_id || 0];
 
@@ -236,14 +235,18 @@ export const suggestSubstitutes = async (req, res, next) => {
                 const isPrimaryDept = effectiveDeptId ? Number(t.department_id) === Number(effectiveDeptId) : true;
                 const pTypes = (prefMap.get(tId) || []).filter(p => !p.subject_id).map(p => p.preference_type);
                 const exactType = isLabSlot ? 'preferred_lab' : 'preferred_theory';
-                const hasExactPref = pTypes.includes(exactType) || (isLabSlot && pTypes.includes('preferred_lab_1slot'));
+                const hasExactPref = pTypes.includes(exactType) || (isLabSlot ? pTypes.includes('preferred_lab_1slot') : pTypes.includes('preferred_theory_block'));
                 const hasGeneralPref = pTypes.includes('preferred');
                 return {
                     ...t,
                     is_primary_dept: isPrimaryDept,
                     is_secondary_dept: !isPrimaryDept,
                     is_preferred: hasExactPref || hasGeneralPref,
-                    preference_match: pTypes.includes(exactType) ? exactType : (isLabSlot && pTypes.includes('preferred_lab_1slot') ? 'preferred_lab_1slot' : (hasGeneralPref ? 'preferred' : null)),
+                    preference_match: pTypes.includes(exactType)
+                        ? exactType
+                        : (isLabSlot && pTypes.includes('preferred_lab_1slot')
+                            ? 'preferred_lab_1slot'
+                            : (!isLabSlot && pTypes.includes('preferred_theory_block') ? 'preferred_theory_block' : (hasGeneralPref ? 'preferred' : null))),
                     current_workload: workloadMap.get(tId) || 0
                 };
             });
@@ -251,8 +254,8 @@ export const suggestSubstitutes = async (req, res, next) => {
         // Sort: Primary department first -> Type-Preferred match -> Secondary department -> A-Z
         suggestions.sort((a, b) => {
             if (a.is_primary_dept !== b.is_primary_dept) return a.is_primary_dept ? -1 : 1;
-            const aRank = (a.preference_match === exactType || (isLabSlot && a.preference_match === 'preferred_lab_1slot')) ? 2 : (a.is_preferred ? 1 : 0);
-            const bRank = (b.preference_match === exactType || (isLabSlot && b.preference_match === 'preferred_lab_1slot')) ? 2 : (b.is_preferred ? 1 : 0);
+            const aRank = (a.preference_match === exactType || (isLabSlot && a.preference_match === 'preferred_lab_1slot') || (!isLabSlot && a.preference_match === 'preferred_theory_block')) ? 2 : (a.is_preferred ? 1 : 0);
+            const bRank = (b.preference_match === exactType || (isLabSlot && b.preference_match === 'preferred_lab_1slot') || (!isLabSlot && b.preference_match === 'preferred_theory_block')) ? 2 : (b.is_preferred ? 1 : 0);
             if (aRank !== bRank) return bRank - aRank;
             return String(a.full_name || '').localeCompare(String(b.full_name || ''));
         });
@@ -349,9 +352,7 @@ export const getDailySuggestions = async (req, res, next) => {
                         (SELECT COUNT(*) FROM timetable WHERE teacher_id = t.id AND status = 'active') as current_workload
                     FROM teachers t
                         WHERE t.is_active = 1 AND t.id != ?
-                          AND LOWER(t.full_name) NOT LIKE '%class teacher%'
-                          AND LOWER(t.short_name) NOT LIKE '%class teacher%'
-                          AND LOWER(IFNULL(t.designation, '')) NOT LIKE '%class teacher%'
+                          AND ${excludeSystemTeachersSql('t')}
                           AND t.id NOT IN (
                               SELECT teacher_id FROM teacher_leaves 
                               WHERE LOWER(status) IN ('approved', 'pending') AND DATE(leave_start) <= ? AND DATE(leave_end) >= ?

@@ -1,4 +1,5 @@
 import db from '../config/db.js';
+import { excludeSystemTeachersSql } from '../utils/systemTeachers.js';
 
 export const getDashboardStats = async (req, res, next) => {
     try {
@@ -19,7 +20,7 @@ export const getDashboardStats = async (req, res, next) => {
         }
 
         const [deptCount] = await db.query('SELECT COUNT(*) as count FROM departments WHERE is_active = 1' + deptId);
-        const [teacherCount] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE is_active = 1' + deptFilter);
+        const [teacherCount] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE is_active = 1 AND ${excludeSystemTeachersSql('teachers')}` + deptFilter);
         const [subjectCount] = await db.query('SELECT COUNT(*) as count FROM subjects WHERE is_active = 1' + deptFilter);
         const [roomCount] = await db.query('SELECT COUNT(*) as count FROM rooms WHERE is_active = 1' + roomDeptFilter);
 
@@ -171,7 +172,7 @@ export const getDashboardStats = async (req, res, next) => {
         const availableRoomsCount = availR[0].count;
 
         const [freeT] = await db.query(`
-            SELECT id, full_name, short_name, employee_code, department_id FROM teachers WHERE is_active = 1 ${deptFilter} AND id NOT IN (
+            SELECT id, full_name, short_name, employee_code, department_id FROM teachers WHERE is_active = 1 AND ${excludeSystemTeachersSql('teachers')} ${deptFilter} AND id NOT IN (
                 SELECT DISTINCT teacher_id FROM section_subjects WHERE teacher_id IS NOT NULL
             )
         `);

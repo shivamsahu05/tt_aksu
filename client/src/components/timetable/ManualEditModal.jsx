@@ -128,19 +128,27 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         const rSet = new Set(remoteOccupancy.occupiedRoomIds);
         const tSet = new Set(remoteOccupancy.occupiedTeacherIds);
 
+        const sysIdSet = new Set(
+            teachers
+                .filter(t => ['class teacher', 'online'].includes(String(t.full_name || '').trim().toLowerCase()))
+                .map(t => Number(t.id))
+        );
+
         if (show && primaryEntry && timetable) {
             const slotIdsToCheck = [targetSlotId, targetSlotId2].filter(Boolean);
             timetable.forEach(t => {
                 if (t.day_id === targetDayId && slotIdsToCheck.includes(t.time_slot_id)) {
                     if (!ignoreIds.includes(t.id)) {
                         if (t.room_id) rSet.add(Number(t.room_id));
-                        if (t.teacher_id) tSet.add(Number(t.teacher_id));
+                        if (t.teacher_id && !sysIdSet.has(Number(t.teacher_id))) {
+                            tSet.add(Number(t.teacher_id));
+                        }
                     }
                 }
             });
         }
         return { occupiedRoomIds: rSet, occupiedTeacherIds: tSet };
-    }, [show, primaryEntry, timetable, targetDayId, targetSlotId, targetSlotId2, ignoreIds, remoteOccupancy]);
+    }, [show, primaryEntry, timetable, teachers, targetDayId, targetSlotId, targetSlotId2, ignoreIds, remoteOccupancy]);
 
     const fetchInitialData = async () => {
         if (!primaryEntry) return;
@@ -152,7 +160,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             );
 
             const [teacherRes, roomRes, subjectRes, ...allocResults] = await Promise.all([
-                api.get('/teachers?limit=1000'),
+                api.get('/teachers?limit=1000&include_system=true'),
                 api.get('/rooms?limit=1000&for_timetable=true'),
                 api.get('/subjects?limit=1000'),
                 ...allocPromises
@@ -194,12 +202,24 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         setLoadingSuggestions(true);
         try {
             const selSubj = allSubjects.find(s => Number(s.id) === Number(subjId));
-            const allocForSubj = classAllocations.find(a => Number(a.subject_id) === Number(subjId));
-            const allocType = (
-                primaryEntry.lab_group_id ||
-                allocForSubj?.allocation_type === 'lab' ||
-                selSubj?.subject_type === 'lab'
-            ) ? 'lab' : 'theory';
+            const matchingSubjAllocs = classAllocations.filter(a => Number(a.subject_id) === Number(subjId));
+            const teacherAlloc = matchingSubjAllocs.find(a => Number(a.teacher_id) === Number(teachId));
+            const curRoomObj = rooms.find(r => Number(r.id) === Number(rmId || primaryEntry?.room_id));
+
+            let allocType = 'theory';
+            if (primaryEntry?.lab_group_id) {
+                allocType = 'lab';
+            } else if (!isNewMode && Number(subjId) === Number(primaryEntry?.subject_id) && curRoomObj?.room_type === 'lab') {
+                allocType = 'lab';
+            } else if (teacherAlloc?.allocation_type) {
+                allocType = teacherAlloc.allocation_type === 'lab' ? 'lab' : 'theory';
+            } else if (!isNewMode && Number(subjId) === Number(primaryEntry?.subject_id) && primaryEntry?.allocation_type) {
+                allocType = primaryEntry.allocation_type === 'lab' ? 'lab' : 'theory';
+            } else if (selSubj?.subject_type === 'lab') {
+                allocType = 'lab';
+            } else if (!matchingSubjAllocs.some(a => a.allocation_type === 'theory') && matchingSubjAllocs.some(a => a.allocation_type === 'lab')) {
+                allocType = 'lab';
+            }
 
             const sectionIdsParam = [...new Set(entries.map(e => e.section_id))].join(',');
             const ignoreParam = ignoreIds.join(',');
@@ -361,7 +381,10 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
 
         teachers.forEach(t => {
             const tid = Number(t.id);
-            const isClassTeacherDummy = String(t.full_name || '').trim().toLowerCase() === 'class teacher';
+            const tNameLower = String(t.full_name || '').trim().toLowerCase();
+            const isClassTeacherDummy = tNameLower === 'class teacher';
+            const isOnlineDummy = tNameLower === 'online';
+            const isSystemVirtual = isClassTeacherDummy || isOnlineDummy;
             const isOwnDept = classDeptId ? Number(t.department_id) === Number(classDeptId) : true;
             let secondaryDeptIds = [];
             try {
@@ -377,15 +400,15 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
             const isVisitingOwnDept = !isOwnDept && classDeptId && secondaryDeptIds.includes(Number(classDeptId));
             const isAssignedInClass = allClassTeacherIds.has(tid) || (primaryEntry?.teacher_id && Number(primaryEntry.teacher_id) === tid);
 
-            // Include Class Teacher dummy + department teachers + visiting/assigned teachers
-            if (!isClassTeacherDummy && classDeptId && !isOwnDept && !isVisitingOwnDept && !isAssignedInClass) {
+            // Include virtual placeholders ('Online', 'Class Teacher') + department teachers + visiting/assigned teachers
+            if (!isSystemVirtual && classDeptId && !isOwnDept && !isVisitingOwnDept && !isAssignedInClass) {
                 return;
             }
 
-            const desigCode = isClassTeacherDummy ? 'CT' : getDesignationShortCode(t.designation);
-            const isLabDesignation = isLabStaffDesignation(t.designation);
+            const desigCode = isOnlineDummy ? 'ONLINE' : (isClassTeacherDummy ? 'CT' : getDesignationShortCode(t.designation));
+            const isLabDesignation = !isSystemVirtual && isLabStaffDesignation(t.designation);
             const isAssignedToSubj = selectedSubjTeacherIds.has(tid);
-            const isBusy = isClassTeacherDummy ? false : occupiedTeacherIds.has(tid);
+            const isBusy = isSystemVirtual ? false : occupiedTeacherIds.has(tid);
             const labNames = teacherLabNamesMap.has(tid) ? Array.from(teacherLabNamesMap.get(tid)) : [];
 
             const option = {
@@ -398,16 +421,18 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                 isAssignedToSubj,
                 isBusy,
                 isClassTeacherDummy,
+                isOnlineDummy,
+                isSystemVirtual,
                 labNames,
                 label: `${t.short_name || ''} ${t.full_name} ${desigCode} ${t.designation || ''} ${t.department_code || ''} ${labNames.join(' ')}`
             };
 
             lookupMap.set(tid, option);
 
-            // Exclude busy/unavailable teachers from selectable dropdown options
+            // Exclude busy/unavailable real teachers from selectable dropdown options
             if (isBusy) return;
 
-            if (isClassTeacherDummy) specialTeacherOpts.push(option);
+            if (isSystemVirtual) specialTeacherOpts.push(option);
             else if (isOwnDept) ownDeptOpts.push(option);
             else visitingDeptOpts.push(option);
         });
@@ -434,7 +459,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         const groups = [];
         if (isSelectedSubjectSpecial && specialTeacherOpts.length > 0) {
             groups.push({
-                label: 'Default / No Specific Faculty (Recommended for Self Learning / Library)',
+                label: 'Virtual / Placeholder Faculty (No Workload Credit)',
                 options: specialTeacherOpts
             });
         }
@@ -452,7 +477,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         }
         if (!isSelectedSubjectSpecial && specialTeacherOpts.length > 0) {
             groups.push({
-                label: 'Special / Placeholder Faculty',
+                label: 'Virtual / Online & Placeholder (No Faculty Credit)',
                 options: specialTeacherOpts
             });
         }
@@ -462,12 +487,23 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
     // Build color-coded Room options grouped cleanly by Block (ONLY Free / Available rooms)
     const { roomGroups, roomLookupMap } = useMemo(() => {
         const selectedSubjObj = flatSubjectOptions.find(s => Number(s.value) === Number(formData.subject_id));
-        const isLabSlot = Boolean(
-            primaryEntry?.lab_group_id ||
-            primaryEntry?.allocation_type === 'lab' ||
-            selectedSubjObj?.subjectType === 'lab'
-        );
+        const matchingSubjAllocs = classAllocations.filter(a => Number(a.subject_id) === Number(formData.subject_id));
+        const teacherAlloc = matchingSubjAllocs.find(a => Number(a.teacher_id) === Number(formData.teacher_id));
         const currentRoomObj = rooms.find(r => Number(r.id) === Number(primaryEntry?.room_id || formData.room_id));
+        let isLabSlot = false;
+        if (primaryEntry?.lab_group_id) {
+            isLabSlot = true;
+        } else if (!isNewMode && Number(formData.subject_id) === Number(primaryEntry?.subject_id) && currentRoomObj?.room_type === 'lab') {
+            isLabSlot = true;
+        } else if (teacherAlloc?.allocation_type) {
+            isLabSlot = teacherAlloc.allocation_type === 'lab';
+        } else if (!isNewMode && Number(formData.subject_id) === Number(primaryEntry?.subject_id) && primaryEntry?.allocation_type) {
+            isLabSlot = primaryEntry.allocation_type === 'lab';
+        } else if (selectedSubjObj?.subjectType === 'lab') {
+            isLabSlot = true;
+        } else if (!matchingSubjAllocs.some(a => a.allocation_type === 'theory') && matchingSubjAllocs.some(a => a.allocation_type === 'lab')) {
+            isLabSlot = true;
+        }
         const expectedLabType = isLabSlot ? (currentRoomObj?.lab_type || null) : null;
         const isSpecialSubj = Boolean(
             selectedSubjObj &&
@@ -556,12 +592,36 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
         }
         if (otherBlockOpts.length > 0) {
             groups.push({
-                label: `Other Blocks — Available Labs & Shared Rooms (${otherBlockOpts.length})`,
+                label: isLabSlot
+                    ? `Other Blocks — Available Labs & Shared Rooms (${otherBlockOpts.length})`
+                    : `Other Blocks — Shared Classrooms (${otherBlockOpts.length})`,
                 options: otherBlockOpts
             });
         }
+        const selectedTeacherObj = teachers.find(t => Number(t.id) === Number(formData.teacher_id));
+        const isOnlineSelected = String(selectedTeacherObj?.full_name || '').trim().toLowerCase() === 'online';
+        if (isOnlineSelected || isSpecialSubj) {
+            const noRoomOpt = {
+                value: '',
+                room: { id: null, room_number: 'No Physical Room (Online / Virtual)', building: '', room_type: 'virtual', capacity: 0 },
+                isVirtualRoom: true,
+                isSameBlock: false,
+                isOccupied: false,
+                isShared: true,
+                isLabRoom: false,
+                isOfficeRoom: false,
+                isOwnDept: true,
+                label: 'No Physical Room Online Virtual'
+            };
+            lookupMap.set('', noRoomOpt);
+            lookupMap.set(null, noRoomOpt);
+            groups.unshift({
+                label: 'Virtual / Online Mode (Optional Physical Classroom)',
+                options: [noRoomOpt]
+            });
+        }
         return { roomGroups: groups, roomLookupMap: lookupMap };
-    }, [rooms, classBuildingId, classDeptId, occupiedRoomIds, flatSubjectOptions, formData.subject_id, primaryEntry]);
+    }, [rooms, teachers, classAllocations, formData.teacher_id, classBuildingId, classDeptId, occupiedRoomIds, flatSubjectOptions, formData.subject_id, formData.room_id, primaryEntry, isNewMode]);
 
     const applyQuickSpecialClass = (code) => {
         const matchSubj = flatSubjectOptions.find(o => String(o.code || '').toUpperCase().trim() === code);
@@ -584,8 +644,10 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
 
     const handleSubmit = async () => {
         const selectedSubjObj = flatSubjectOptions.find(o => Number(o.value) === Number(formData.subject_id));
+        const selectedTeacherObjSubmit = teachers.find(t => Number(t.id) === Number(formData.teacher_id));
         const isLibSelected = String(selectedSubjObj?.code || '').toUpperCase().trim() === 'LIB';
-        if (!formData.subject_id || !formData.teacher_id || (!formData.room_id && !isLibSelected)) {
+        const isOnlineTeacherSubmit = String(selectedTeacherObjSubmit?.full_name || '').trim().toLowerCase() === 'online';
+        if (!formData.subject_id || !formData.teacher_id || (!formData.room_id && !isLibSelected && !isOnlineTeacherSubmit)) {
             toast.warning('Please select subject, teacher, and room.');
             return;
         }
@@ -641,6 +703,11 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
     const performUpdate = async (force = false) => {
         setSaving(true);
         try {
+            const selectedT = teachers.find(t => Number(t.id) === Number(formData.teacher_id));
+            const isOnlineTeacherPicked = String(selectedT?.full_name || '').trim().toLowerCase() === 'online';
+            const effectiveRoomId = formData.room_id ? Number(formData.room_id) : null;
+            const effectiveIsOnline = isOnlineTeacherPicked && !effectiveRoomId ? 1 : (effectiveRoomId ? 0 : undefined);
+
             if (isNewMode) {
                 const sectionIds = [...new Set(entries.map(e => e.section_id).filter(Boolean))];
                 await api.post('/timetable', {
@@ -649,11 +716,13 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                     section_ids: sectionIds,
                     subject_id: formData.subject_id,
                     teacher_id: formData.teacher_id,
-                    room_id: formData.room_id || null,
+                    room_id: effectiveRoomId,
                     day_id: primaryEntry.day_id,
                     time_slot_id: primaryEntry.time_slot_id,
                     force,
-                    is_hidden: formData.is_hidden
+                    is_hidden: formData.is_hidden,
+                    ...(effectiveIsOnline !== undefined ? { is_online: effectiveIsOnline } : {}),
+                    replace_entry_ids: selectedMoveSlot?.replace_entry_ids || []
                 });
                 toast.success('Slot assigned successfully!');
             } else {
@@ -662,12 +731,15 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                     const payload = {
                         subject_id: formData.subject_id,
                         teacher_id: formData.teacher_id,
-                        room_id: formData.room_id,
+                        room_id: effectiveRoomId,
                         day_id: selectedMoveSlot ? selectedMoveSlot.day_id : entry.day_id,
                         time_slot_id: selectedMoveSlot ? selectedMoveSlot.time_slot_id : entry.time_slot_id,
+                        allow_same_day: Boolean(selectedMoveSlot?.is_same_day_repeat),
                         force: force,
                         is_hidden: formData.is_hidden,
-                        peer_ids: peerIds
+                        ...(effectiveIsOnline !== undefined ? { is_online: effectiveIsOnline } : {}),
+                        peer_ids: peerIds,
+                        replace_entry_ids: selectedMoveSlot?.replace_entry_ids || []
                     };
 
                     await api.put(`/timetable/${entry.id}`, payload);
@@ -702,7 +774,7 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
 
     const selectedSubjectOption = flatSubjectOptions.find(o => Number(o.value) === Number(formData.subject_id)) || null;
     const selectedTeacherOption = teacherLookupMap.get(Number(formData.teacher_id)) || null;
-    const selectedRoomOption = roomLookupMap.get(Number(formData.room_id)) || null;
+    const selectedRoomOption = roomLookupMap.get(formData.room_id ? Number(formData.room_id) : '') || null;
 
     return (
         <div className="modal fade show d-block" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}>
@@ -805,6 +877,8 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                                 <div className="d-flex gap-1">
                                                     {opt.isSpecial ? (
                                                         <span className="badge rounded-pill" style={{ backgroundColor: '#fef3c7', color: '#92400e', fontSize: '0.7rem' }}>Special</span>
+                                                    ) : (opt.allocTypesArr?.includes('theory') && opt.allocTypesArr?.includes('lab')) || opt.subjectType === 'both' ? (
+                                                        <span className="badge rounded-pill" style={{ backgroundColor: '#eef2ff', color: '#3730a3', border: '1px solid #c7d2fe', fontSize: '0.7rem' }}>Theory + Lab</span>
                                                     ) : opt.allocTypesArr?.includes('lab') || opt.subjectType === 'lab' ? (
                                                         <span className="badge rounded-pill" style={{ backgroundColor: '#f3e8ff', color: '#6b21a8', fontSize: '0.7rem' }}>Lab</span>
                                                     ) : (
@@ -909,6 +983,18 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                         menuPortalTarget={document.body}
                                         formatOptionLabel={(opt) => {
                                             const r = opt.room;
+                                            if (opt.isVirtualRoom) {
+                                                return (
+                                                    <div className="d-flex justify-content-between align-items-center gap-2">
+                                                        <span className="fw-bold text-primary">
+                                                            <i className="bi bi-wifi me-1"></i>{r.room_number}
+                                                        </span>
+                                                        <span className="badge rounded-pill bg-primary-subtle text-primary" style={{ fontSize: '0.68rem' }}>
+                                                            Online / No Physical Room
+                                                        </span>
+                                                    </div>
+                                                );
+                                            }
                                             return (
                                                 <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap">
                                                     <div className="d-flex align-items-center gap-2">
@@ -1066,30 +1152,51 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
                                                             <button
                                                                 key={idx}
                                                                 type="button"
-                                                                className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-white bg-white border'} d-flex align-items-center gap-1 shadow-sm`}
-                                                                onClick={() => {
+                                                                className={`btn btn-sm ${isSelected ? 'btn-primary' : (sugg.displaces_online ? 'btn-white bg-white border border-warning' : 'btn-white bg-white border')} d-flex align-items-center gap-1 shadow-sm`}
+                                                                onClick={async () => {
                                                                     if (isSelected) {
                                                                         setSelectedMoveSlot(null);
-                                                                    } else {
-                                                                        setSelectedMoveSlot({
-                                                                            day_id: sugg.day.id,
-                                                                            time_slot_id: sugg.slot1.id,
-                                                                            time_slot_id_2: sugg.slot2?.id || null,
-                                                                            room_id: sugg.room?.id || formData.room_id,
-                                                                            dayName: sugg.day.name,
-                                                                            slotName: slotLabel
+                                                                        return;
+                                                                    }
+                                                                    if (sugg.displaces_online) {
+                                                                        const conf = await Swal.fire({
+                                                                            title: 'Online Class Running Here!',
+                                                                            text: `"${sugg.displaces_online.subject_name} (${sugg.displaces_online.subject_code})" is scheduled as Online (Virtual) in this slot. Do you want to forcefully move here and remove that Online slot? It will return to Unassigned Workloads so you can reschedule it.`,
+                                                                            icon: 'warning',
+                                                                            showCancelButton: true,
+                                                                            confirmButtonColor: '#d97706',
+                                                                            confirmButtonText: 'Yes, Replace Online & Select Slot'
                                                                         });
-                                                                        if (sugg.room?.id) {
-                                                                            setFormData(prev => ({ ...prev, room_id: sugg.room.id }));
-                                                                        }
+                                                                        if (!conf.isConfirmed) return;
+                                                                    }
+                                                                    setSelectedMoveSlot({
+                                                                        day_id: sugg.day.id,
+                                                                        time_slot_id: sugg.slot1.id,
+                                                                        time_slot_id_2: sugg.slot2?.id || null,
+                                                                        room_id: sugg.room?.id || formData.room_id,
+                                                                        is_same_day_repeat: Boolean(sugg.is_same_day_repeat),
+                                                                        replace_entry_ids: sugg.displaces_online?.ids || [],
+                                                                        dayName: sugg.day.name,
+                                                                        slotName: slotLabel
+                                                                    });
+                                                                    if (sugg.room?.id) {
+                                                                        setFormData(prev => ({ ...prev, room_id: sugg.room.id }));
                                                                     }
                                                                 }}
                                                             >
                                                                 <i className="bi bi-calendar-event"></i>
                                                                 <strong>{sugg.day.name}:</strong>
                                                                 <span>{slotLabel}</span>
+                                                                {sugg.displaces_online && (
+                                                                    <span className="badge bg-warning text-dark" style={{ fontSize: '0.68rem' }} title="Online class running here — click to forcefully replace">
+                                                                        <i className="bi bi-wifi me-1"></i>Online: {sugg.displaces_online.subject_code} (Alert)
+                                                                    </span>
+                                                                )}
                                                                 {sugg.slot_position && (
-                                                                    <span className="badge bg-light text-secondary border" style={{ fontSize: '0.68rem' }}>
+                                                                    <span
+                                                                        className={`badge border ${sugg.replaces_utility ? 'bg-info-subtle text-info-emphasis border-info-subtle' : (sugg.is_same_day_repeat ? (sugg.is_same_day_consecutive ? 'text-white' : 'bg-secondary-subtle text-dark') : 'bg-light text-secondary')}`}
+                                                                        style={sugg.is_same_day_repeat && sugg.is_same_day_consecutive ? { backgroundColor: '#4f46e5', fontSize: '0.68rem' } : { fontSize: '0.68rem' }}
+                                                                    >
                                                                         {sugg.slot_position}
                                                                     </span>
                                                                 )}

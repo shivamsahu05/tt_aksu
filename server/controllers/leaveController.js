@@ -1,4 +1,5 @@
 import db from '../config/db.js';
+import { excludeSystemTeachersSql } from '../utils/systemTeachers.js';
 
 const notify = async (userId, title, message, type) => {
     try {
@@ -118,6 +119,7 @@ export const getLeaves = async (req, res, next) => {
             }
         }
 
+        conditions.push(excludeSystemTeachersSql('t'));
         if (conditions.length > 0) {
             query += ' WHERE ' + conditions.join(' AND ');
         }

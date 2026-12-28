@@ -5,14 +5,37 @@ import path from 'path';
 import * as xlsx from 'xlsx';
 import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
 import { generateUniqueShortName, getUsedShortNamesSet } from '../utils/shortNameUtils.js';
+import { ensureSystemTeachers, excludeSystemTeachersSql, isSystemTeacher } from '../utils/systemTeachers.js';
 xlsx.set_fs(fs);
+
+// @route   GET /api/teachers/system
+// Returns virtual/system placeholder accounts ('Online', 'Class Teacher') without exposing them in normal faculty lists
+export const getSystemTeachers = async (req, res, next) => {
+    try {
+        const sys = await ensureSystemTeachers(db);
+        const list = [sys.onlineTeacher, sys.classTeacher].filter(Boolean);
+        res.json({
+            success: true,
+            data: list,
+            meta: {
+                onlineTeacherId: sys.onlineTeacherId,
+                classTeacherId: sys.classTeacherId,
+                dummyTeacherIds: sys.dummyTeacherIds
+            }
+        });
+    } catch (error) {
+        next(error);
+    }
+};
 
 // @route   GET /api/teachers
 export const getTeachers = async (req, res, next) => {
     try {
+        await ensureSystemTeachers(db);
         const page = parseInt(req.query.page) || 1;
         const limit = parseInt(req.query.limit) || 10;
         const search = req.query.search || '';
+        const includeSystem = req.query.include_system === 'true';
         let department_id = req.query.department_id;
         if (req.departmentId) {
             department_id = req.departmentId;
@@ -68,6 +91,10 @@ export const getTeachers = async (req, res, next) => {
             whereConditions.push('t.id NOT IN (SELECT DISTINCT teacher_id FROM section_subjects WHERE teacher_id IS NOT NULL)');
         }
 
+        if (!includeSystem) {
+            whereConditions.push(excludeSystemTeachersSql('t'));
+        }
+
         if (whereConditions.length > 0) {
             const whereClause = ' WHERE ' + whereConditions.join(' AND ');
             query += whereClause;
@@ -106,13 +133,16 @@ export const getTeachers = async (req, res, next) => {
 // @route   GET /api/teachers/stats
 export const getTeacherStats = async (req, res, next) => {
     try {
+        await ensureSystemTeachers(db);
         let department_id = req.query.department_id;
         if (req.departmentId) {
             department_id = req.departmentId;
         }
 
-        // 1. Total University Teachers
-        const [uniResult] = await db.query('SELECT COUNT(*) as count FROM teachers');
+        const nonSysSql = excludeSystemTeachersSql('teachers');
+
+        // 1. Total University Teachers (excluding system placeholders like Class Teacher & Online)
+        const [uniResult] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE ${nonSysSql}`);
         const total_university = uniResult[0].count;
 
         let primary_count = 0;
@@ -122,32 +152,32 @@ export const getTeacherStats = async (req, res, next) => {
         let free_count = 0;
 
         if (department_id) {
-            const [prim] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE department_id = ?', [department_id]);
+            const [prim] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE department_id = ? AND ${nonSysSql}`, [department_id]);
             primary_count = prim[0].count;
 
-            const [sec] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE secondary_departments IS NOT NULL AND secondary_departments != "" AND (JSON_CONTAINS(secondary_departments, ?) OR JSON_CONTAINS(secondary_departments, ?)) AND department_id != ?', [department_id.toString(), `"${department_id}"`, department_id]);
+            const [sec] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE secondary_departments IS NOT NULL AND secondary_departments != "" AND (JSON_CONTAINS(secondary_departments, ?) OR JSON_CONTAINS(secondary_departments, ?)) AND (department_id IS NULL OR department_id != ?) AND ${nonSysSql}`, [department_id.toString(), `"${department_id}"`, department_id]);
             secondary_count = sec[0].count;
 
-            const [act] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE department_id = ? AND is_active = 1', [department_id]);
+            const [act] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE department_id = ? AND is_active = 1 AND ${nonSysSql}`, [department_id]);
             active_count = act[0].count;
 
-            const [inact] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE department_id = ? AND is_active = 0', [department_id]);
+            const [inact] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE department_id = ? AND is_active = 0 AND ${nonSysSql}`, [department_id]);
             inactive_count = inact[0].count;
             
-            const [free] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE department_id = ? AND is_active = 1 AND id NOT IN (SELECT DISTINCT teacher_id FROM section_subjects WHERE teacher_id IS NOT NULL)', [department_id]);
+            const [free] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE department_id = ? AND is_active = 1 AND ${nonSysSql} AND id NOT IN (SELECT DISTINCT teacher_id FROM section_subjects WHERE teacher_id IS NOT NULL)`, [department_id]);
             free_count = free[0].count;
         } else {
-            primary_count = total_university; // All teachers have a primary dept
-            const [sec] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE secondary_departments IS NOT NULL AND secondary_departments != "[]" AND secondary_departments != ""');
+            primary_count = total_university; // All real teachers have a primary dept
+            const [sec] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE secondary_departments IS NOT NULL AND secondary_departments != "[]" AND secondary_departments != "" AND ${nonSysSql}`);
             secondary_count = sec[0].count; // Teachers that have at least one secondary dept
 
-            const [act] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE is_active = 1');
+            const [act] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE is_active = 1 AND ${nonSysSql}`);
             active_count = act[0].count;
 
-            const [inact] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE is_active = 0');
+            const [inact] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE is_active = 0 AND ${nonSysSql}`);
             inactive_count = inact[0].count;
             
-            const [free] = await db.query('SELECT COUNT(*) as count FROM teachers WHERE is_active = 1 AND id NOT IN (SELECT DISTINCT teacher_id FROM section_subjects WHERE teacher_id IS NOT NULL)');
+            const [free] = await db.query(`SELECT COUNT(*) as count FROM teachers WHERE is_active = 1 AND ${nonSysSql} AND id NOT IN (SELECT DISTINCT teacher_id FROM section_subjects WHERE teacher_id IS NOT NULL)`);
             free_count = free[0].count;
         }
 
@@ -360,10 +390,14 @@ export const deleteTeacher = async (req, res, next) => {
     try {
         const { id } = req.params;
 
-        const [teacher] = await connection.query('SELECT photo, full_name FROM teachers WHERE id = ?', [id]);
+        const [teacher] = await connection.query('SELECT photo, full_name, short_name, employee_code FROM teachers WHERE id = ?', [id]);
         if (teacher.length === 0) {
             connection.release();
             return res.status(404).json({ success: false, message: 'Teacher not found' });
+        }
+        if (isSystemTeacher(teacher[0])) {
+            connection.release();
+            return res.status(400).json({ success: false, message: `"${teacher[0].full_name}" is a protected system placeholder used for timetable scheduling and cannot be deleted.` });
         }
 
         await connection.beginTransaction();
@@ -626,9 +660,9 @@ export const deleteTeachersByDepartment = async (req, res, next) => {
             return res.status(400).json({ success: false, message: 'At least one department must be selected.' });
         }
 
-        // Fetch all teacher IDs in those departments
+        // Fetch all real teacher IDs in those departments (never delete system placeholders)
         const [teacherRows] = await connection.query(
-            'SELECT id, photo FROM teachers WHERE department_id IN (?)',
+            `SELECT id, photo FROM teachers WHERE department_id IN (?) AND ${excludeSystemTeachersSql('teachers')}`,
             [targetDeptIds]
         );
 
@@ -683,9 +717,11 @@ export const verifyTeacher = async (req, res, next) => {
             SELECT t.id, t.full_name, t.employee_code, t.email, t.mobile, t.department_id, d.name as department_name 
             FROM teachers t 
             LEFT JOIN departments d ON t.department_id = d.id 
-            WHERE LOWER(REPLACE(t.employee_code, ' ', '')) = ?
-               OR LOWER(REPLACE(t.employee_code, ' ', '')) = CONCAT('e', ?)
-               OR LOWER(t.employee_code) LIKE CONCAT('%', ?, '%')
+            WHERE (
+                LOWER(REPLACE(t.employee_code, ' ', '')) = ?
+                OR LOWER(REPLACE(t.employee_code, ' ', '')) = CONCAT('e', ?)
+                OR LOWER(t.employee_code) LIKE CONCAT('%', ?, '%')
+            ) AND ${excludeSystemTeachersSql('t')}
             LIMIT 1
         `, [cleanCode, cleanCode, cleanCode]);
         

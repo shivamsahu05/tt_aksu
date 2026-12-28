@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { toast } from 'react-toastify';
+import Swal from 'sweetalert2';
 import api from '../../utils/api';
 
 const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepartment, onAssign }) => {
     const [workloads, setWorkloads] = useState([]);
     const [loading, setLoading] = useState(false);
     const [teachers, setTeachers] = useState([]);
+    const [systemTeachers, setSystemTeachers] = useState([]);
     const [allCampusTeachers, setAllCampusTeachers] = useState(false);
     const [teachersLoading, setTeachersLoading] = useState(false);
     const [selectedTeachers, setSelectedTeachers] = useState({});
@@ -59,12 +61,18 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
             if (!loadAllCampus && selectedDepartment && selectedDepartment !== 'all') {
                 params.set('department_id', selectedDepartment);
             }
-            const res = await api.get(`/allocations/teachers-workload?${params.toString()}`);
+            const [res, sysRes] = await Promise.all([
+                api.get(`/allocations/teachers-workload?${params.toString()}`),
+                api.get('/teachers/system').catch(() => ({ data: { success: false, data: [] } }))
+            ]);
             if (res.data.success) {
                 const list = (res.data.data || []).slice().sort((a, b) =>
                     String(a.full_name || '').localeCompare(String(b.full_name || ''))
                 );
                 setTeachers(list);
+            }
+            if (sysRes.data?.success) {
+                setSystemTeachers((sysRes.data.data || []).filter(t => String(t.full_name || '').trim().toLowerCase() === 'online'));
             }
         } catch (error) {
             console.error('Failed to fetch teachers list', error);
@@ -136,8 +144,21 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
     };
 
     const handleAssign = async (workload, suggestion) => {
+        if (suggestion.displaces_online) {
+            const conf = await Swal.fire({
+                title: 'Online Class Scheduled Here!',
+                text: `"${suggestion.displaces_online.subject_name} (${suggestion.displaces_online.subject_code})" is running as an Online (Virtual) class in this slot. Do you want to forcefully replace it? The replaced Online subject will return to Unassigned Workloads.`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d97706',
+                confirmButtonText: 'Yes, Force Replace & Schedule'
+            });
+            if (!conf.isConfirmed) return;
+        }
+
         const effectiveTeacherId = getEffectiveTeacherId(workload);
         const bookWithoutTeacher = !effectiveTeacherId;
+        const isOnlineVirtual = systemTeachers.some(st => Number(st.id) === Number(effectiveTeacherId));
 
         setAssigning(true);
         try {
@@ -155,13 +176,16 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
                 subject_id: workload.subject_id,
                 teacher_id: bookWithoutTeacher ? null : Number(effectiveTeacherId),
                 book_without_teacher: bookWithoutTeacher,
+                is_online: isOnlineVirtual && !suggestion.room?.id ? 1 : (workload.is_online || 0),
                 room_id: suggestion.room?.id || null,
                 day_id: suggestion.day.id,
                 time_slot_id: suggestion.slot1.id,
                 time_slot_ids: slotIds,
                 allocation_type: workload.allocation_type,
                 assign_allocation: needsAllocationUpdate,
-                replace_utility: Boolean(suggestion.replaces_utility)
+                replace_utility: Boolean(suggestion.replaces_utility),
+                replace_entry_ids: suggestion.displaces_online?.ids || [],
+                allow_same_day: Boolean(suggestion.is_same_day_repeat)
             });
 
             toast.success(
@@ -461,14 +485,25 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
                                                                     disabled={teachersLoading || assigning}
                                                                 >
                                                                     <option value="">— Book Without Faculty (Class Teacher / Assign Later via Edit) —</option>
-                                                                    {teachers.map(t => (
-                                                                        <option key={t.id} value={String(t.id)}>
-                                                                            {t.full_name} ({t.short_name})
-                                                                            {t.designation ? ` — ${t.designation}` : ''}
-                                                                            {allCampusTeachers && t.department_name ? ` [${t.department_name}]` : ''}
-                                                                            {` • ${Number(t.subject_count || 0)} subj (${Number(t.total_theory_credits || 0)}T/${Number(t.total_lab_credits || 0)}L)`}
-                                                                        </option>
-                                                                    ))}
+                                                                    {systemTeachers.length > 0 && (
+                                                                        <optgroup label="Virtual Mode (No Faculty Workload Credit)">
+                                                                            {systemTeachers.map(st => (
+                                                                                <option key={st.id} value={String(st.id)}>
+                                                                                    {st.full_name} — Virtual / Online Class (No Faculty Credit, Concurrent Slots Allowed)
+                                                                                </option>
+                                                                            ))}
+                                                                        </optgroup>
+                                                                    )}
+                                                                    <optgroup label="Faculty Members">
+                                                                        {teachers.map(t => (
+                                                                            <option key={t.id} value={String(t.id)}>
+                                                                                {t.full_name} ({t.short_name})
+                                                                                {t.designation ? ` — ${t.designation}` : ''}
+                                                                                {allCampusTeachers && t.department_name ? ` [${t.department_name}]` : ''}
+                                                                                {` • ${Number(t.subject_count || 0)} subj (${Number(t.total_theory_credits || 0)}T/${Number(t.total_lab_credits || 0)}L)`}
+                                                                            </option>
+                                                                        ))}
+                                                                    </optgroup>
                                                                 </select>
                                                             </div>
                                                         )}
@@ -540,8 +575,16 @@ const UnassignedWorkloadsModal = ({ show, onHide, selectedSession, selectedDepar
                                                                                 <div className="fw-bold text-dark d-flex align-items-center gap-2 flex-wrap">
                                                                                     <span><i className="bi bi-calendar-event me-2 text-primary"></i>{sug.day.name}</span>
                                                                                     {sug.slot_position && (
-                                                                                        <span className={`badge rounded-pill ${sug.replaces_utility ? 'bg-info text-dark' : 'bg-light text-secondary border'}`} style={{ fontSize: '0.7rem' }}>
+                                                                                        <span
+                                                                                            className={`badge rounded-pill ${sug.is_same_day_repeat ? (sug.is_same_day_consecutive ? 'text-white' : 'bg-warning-subtle text-dark') : (sug.replaces_utility ? 'bg-info text-dark' : 'bg-light text-secondary border')}`}
+                                                                                            style={sug.is_same_day_repeat && sug.is_same_day_consecutive ? { backgroundColor: '#4f46e5', fontSize: '0.7rem' } : { fontSize: '0.7rem' }}
+                                                                                        >
                                                                                             {sug.slot_position}
+                                                                                        </span>
+                                                                                    )}
+                                                                                    {sug.displaces_online && (
+                                                                                        <span className="badge bg-warning text-dark rounded-pill" style={{ fontSize: '0.7rem' }} title="Online class running here — will prompt to replace">
+                                                                                            <i className="bi bi-wifi me-1"></i>Online: {sug.displaces_online.subject_code} (Alert)
                                                                                         </span>
                                                                                     )}
                                                                                     {sug.preference_match && (

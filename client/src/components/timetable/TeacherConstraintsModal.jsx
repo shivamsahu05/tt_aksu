@@ -7,7 +7,7 @@ const PAINT_MODES = [
     {
         id: 'preferred_theory',
         label: 'Theory Preferred',
-        shortHint: '1-slot preference for Theory classes',
+        shortHint: 'Preference for Theory classes (1 Slot spread or 2–3 Slots Same-Day combined)',
         color: '#4f46e5',
         bgSoft: '#eef2ff',
         border: '#c7d2fe',
@@ -61,6 +61,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
     const [allocations, setAllocations] = useState([]); // Array of teacher's assigned subjects
     const [selectedTarget, setSelectedTarget] = useState(null); // null = General (All Subjects), or { subject_id, section_id, ... }
     const [paintMode, setPaintMode] = useState('preferred_theory');
+    const [theorySlotSpan, setTheorySlotSpan] = useState(1); // 1 = spread (normal), 2 or 3 = combined consecutive block on same day
     const [labSlotSpan, setLabSlotSpan] = useState(2); // 2 consecutive slots (default) OR 1 single slot
     const [hoveredCell, setHoveredCell] = useState(null); // { dayId, slotId }
     const [loading, setLoading] = useState(false);
@@ -68,7 +69,11 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
 
     const [viewHistory, setViewHistory] = useState(false);
     const [historyData, setHistoryData] = useState([]);
+    const [historyCombinedBlocks, setHistoryCombinedBlocks] = useState([]);
     const [historyLoading, setHistoryLoading] = useState(false);
+    const [historySearch, setHistorySearch] = useState('');
+    const [historyFilter, setHistoryFilter] = useState('all'); // 'all' | 'theory' | 'lab' | 'combined' | 'unavailable'
+    const [togglingCombined, setTogglingCombined] = useState(false);
 
     useEffect(() => {
         if (show) {
@@ -80,6 +85,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
 
     useEffect(() => {
         setHistoryData([]);
+        setHistoryCombinedBlocks([]);
         setViewHistory(false);
     }, [selectedDepartment]);
 
@@ -88,14 +94,25 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         try {
             const url = selectedDepartment ? `/teachers?limit=1000&department_id=${selectedDepartment}` : '/teachers?limit=1000';
             const schemaUrl = selectedDepartment ? `/timetable/schema?department_id=${selectedDepartment}` : '/timetable/schema';
-            const [teacherRes, schemaRes] = await Promise.all([
+            const [teacherRes, sysRes, schemaRes] = await Promise.all([
                 api.get(url),
+                api.get('/teachers/system').catch(() => ({ data: { success: false, data: [] } })),
                 api.get(schemaUrl)
             ]);
 
-            if (teacherRes.data.success) {
-                setTeachers(teacherRes.data.data.filter(t => t.is_active === 1 || t.is_active === true));
-            }
+            const regularTeachers = teacherRes.data.success
+                ? teacherRes.data.data.filter(t => t.is_active === 1 || t.is_active === true)
+                : [];
+            // Include the Virtual 'Online' placeholder teacher so Online / MOOC subjects assigned to Online can be given preferred slots (e.g. 09:30)
+            const sysOnline = (sysRes.data?.data || [])
+                .filter(st => st.employee_code === 'SYS_ONLINE' || String(st.short_name || '').toUpperCase() === 'ONLINE' || String(st.full_name || '').trim().toLowerCase() === 'online')
+                .map(st => ({ ...st, is_online_placeholder: true }));
+            const mergedTeachers = [
+                ...regularTeachers,
+                ...sysOnline.filter(st => !regularTeachers.some(rt => Number(rt.id) === Number(st.id)))
+            ];
+            setTeachers(mergedTeachers);
+
             if (schemaRes.data.success) {
                 const rawSlots = [...(schemaRes.data.data.slots || [])].sort((a, b) => a.slot_order - b.slot_order);
                 setDays(schemaRes.data.data.days || []);
@@ -201,6 +218,59 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         return null;
     };
 
+    // Resolve valid N-slot (2 or 3) consecutive Theory window on same side of any break
+    const getConsecutiveTheoryWindow = (slot, spanCount) => {
+        const idx = timeSlots.findIndex(s => s.id === slot.id);
+        if (idx === -1 || spanCount < 2) return [slot];
+
+        // Find contiguous non-break segment containing `idx`
+        let segStart = idx;
+        while (segStart > 0 && timeSlots[segStart].slot_order - timeSlots[segStart - 1].slot_order === 1) {
+            segStart--;
+        }
+        let segEnd = idx;
+        while (segEnd < timeSlots.length - 1 && timeSlots[segEnd + 1].slot_order - timeSlots[segEnd].slot_order === 1) {
+            segEnd++;
+        }
+        if (segEnd - segStart + 1 < spanCount) return null;
+
+        let winStart = idx;
+        if (winStart + spanCount - 1 > segEnd) {
+            winStart = segEnd - spanCount + 1;
+        }
+        return timeSlots.slice(winStart, winStart + spanCount);
+    };
+
+    // Find contiguous preferred_theory_block slot IDs on a day matching same subject+section
+    const getExistingTheoryBlockIds = (dayId, slotId) => {
+        const dayBlockPrefs = preferences.filter(p => p.day_id === dayId && p.preference_type === 'preferred_theory_block');
+        const prefBySlot = new Map(dayBlockPrefs.map(p => [p.time_slot_id, p]));
+        if (!prefBySlot.has(slotId)) return [slotId];
+
+        const anchor = prefBySlot.get(slotId);
+        const targetKey = (p) => `${p?.subject_id || 0}_${p?.section_id || 0}`;
+        const anchorKey = targetKey(anchor);
+        const idx = timeSlots.findIndex(s => s.id === slotId);
+        if (idx === -1) return [slotId];
+
+        const ids = [slotId];
+        let left = idx - 1;
+        while (left >= 0 && timeSlots[left + 1].slot_order - timeSlots[left].slot_order === 1) {
+            const p = prefBySlot.get(timeSlots[left].id);
+            if (!p || targetKey(p) !== anchorKey) break;
+            ids.unshift(timeSlots[left].id);
+            left--;
+        }
+        let right = idx + 1;
+        while (right < timeSlots.length && timeSlots[right].slot_order - timeSlots[right - 1].slot_order === 1) {
+            const p = prefBySlot.get(timeSlots[right].id);
+            if (!p || targetKey(p) !== anchorKey) break;
+            ids.push(timeSlots[right].id);
+            right++;
+        }
+        return ids;
+    };
+
     // Find the matching 2-slot partner if a cell is currently marked preferred_lab (matching same subject+section)
     const getExistingLabPairIds = (dayId, slotId) => {
         const dayLabPrefs = preferences.filter(p => p.day_id === dayId && p.preference_type === 'preferred_lab');
@@ -250,7 +320,8 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         if (!pref) return `${dayName} ${slot.start_time.slice(0, 5)}-${slot.end_time.slice(0, 5)}: Click to mark`;
         const fullTag = getPrefShortTag(pref, false);
         const typeMap = {
-            preferred_theory: 'Theory Preferred',
+            preferred_theory: 'Theory Preferred (1 Slot / Spread)',
+            preferred_theory_block: 'Theory Combined Block (Consecutive Same-Day)',
             preferred_lab: 'Lab Preferred (2-Slot)',
             preferred_lab_1slot: 'Lab Preferred (1-Slot)',
             preferred: 'Preferred (Any)',
@@ -269,7 +340,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         if (pref.preference_type === 'unavailable' || pref.preference_type === 'preferred') return true;
         const targetIsLab = String(selectedTarget.allocation_type || '').toLowerCase() === 'lab';
         const prefIsLab = ['preferred_lab', 'preferred_lab_1slot'].includes(pref.preference_type);
-        const prefIsTheory = pref.preference_type === 'preferred_theory';
+        const prefIsTheory = ['preferred_theory', 'preferred_theory_block'].includes(pref.preference_type);
         if (targetIsLab && prefIsTheory) return false;
         if (!targetIsLab && prefIsLab) return false;
         return true;
@@ -296,19 +367,31 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
     };
 
     const previewPairSlotIds = useMemo(() => {
-        if (!hoveredCell || paintMode !== 'preferred_lab') return new Set();
+        if (!hoveredCell) return new Set();
         const slot = timeSlots.find(s => s.id === hoveredCell.slotId);
         if (!slot) return new Set();
-        if (labSlotSpan === 1) {
-            return new Set([slot.id]);
+
+        if (paintMode === 'preferred_lab') {
+            if (labSlotSpan === 1) return new Set([slot.id]);
+            const existingPref = preferences.find(p => p.day_id === hoveredCell.dayId && p.time_slot_id === slot.id);
+            if (existingPref?.preference_type === 'preferred_lab') {
+                return new Set(getExistingLabPairIds(hoveredCell.dayId, slot.id));
+            }
+            const pair = getConsecutiveLabPair(slot);
+            return pair ? new Set([pair[0].id, pair[1].id]) : new Set();
         }
-        const existingPref = preferences.find(p => p.day_id === hoveredCell.dayId && p.time_slot_id === slot.id);
-        if (existingPref?.preference_type === 'preferred_lab') {
-            return new Set(getExistingLabPairIds(hoveredCell.dayId, slot.id));
+
+        if (paintMode === 'preferred_theory' && theorySlotSpan >= 2) {
+            const existingPref = preferences.find(p => p.day_id === hoveredCell.dayId && p.time_slot_id === slot.id);
+            if (existingPref?.preference_type === 'preferred_theory_block') {
+                return new Set(getExistingTheoryBlockIds(hoveredCell.dayId, slot.id));
+            }
+            const win = getConsecutiveTheoryWindow(slot, theorySlotSpan);
+            return win ? new Set(win.map(s => s.id)) : new Set();
         }
-        const pair = getConsecutiveLabPair(slot);
-        return pair ? new Set([pair[0].id, pair[1].id]) : new Set();
-    }, [hoveredCell, paintMode, labSlotSpan, timeSlots, preferences]);
+
+        return new Set();
+    }, [hoveredCell, paintMode, labSlotSpan, theorySlotSpan, timeSlots, preferences]);
 
     const handleCellClick = (dayId, slot) => {
         if (!selectedTeacher) {
@@ -321,9 +404,12 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
 
         if (paintMode === 'clear') {
             if (!existingPref) return;
-            const idsToClear = existingPref.preference_type === 'preferred_lab'
-                ? getExistingLabPairIds(dayId, slot.id)
-                : [slot.id];
+            let idsToClear = [slot.id];
+            if (existingPref.preference_type === 'preferred_lab') {
+                idsToClear = getExistingLabPairIds(dayId, slot.id);
+            } else if (existingPref.preference_type === 'preferred_theory_block') {
+                idsToClear = getExistingTheoryBlockIds(dayId, slot.id);
+            }
             newPrefs = newPrefs.filter(p => !(p.day_id === dayId && idsToClear.includes(p.time_slot_id)));
             setPreferences(newPrefs);
             return;
@@ -360,6 +446,28 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                 { day_id: dayId, time_slot_id: s1.id, preference_type: 'preferred_lab', ...targetMeta },
                 { day_id: dayId, time_slot_id: s2.id, preference_type: 'preferred_lab', ...targetMeta }
             );
+            setPreferences(newPrefs);
+            return;
+        }
+
+        if (paintMode === 'preferred_theory' && theorySlotSpan >= 2) {
+            const targetMeta = buildPrefMeta();
+            if (existingPref?.preference_type === 'preferred_theory_block' && isSameTargetAsSelected(existingPref)) {
+                const blockIds = getExistingTheoryBlockIds(dayId, slot.id);
+                newPrefs = newPrefs.filter(p => !(p.day_id === dayId && blockIds.includes(p.time_slot_id)));
+                setPreferences(newPrefs);
+                return;
+            }
+            const win = getConsecutiveTheoryWindow(slot, theorySlotSpan);
+            if (!win || win.length < theorySlotSpan) {
+                toast.warning(`Need ${theorySlotSpan} consecutive slots without a break in between. Pick another starting slot or adjust Theory Span.`);
+                return;
+            }
+            const winIds = new Set(win.map(s => s.id));
+            newPrefs = newPrefs.filter(p => !(p.day_id === dayId && winIds.has(p.time_slot_id)));
+            for (const s of win) {
+                newPrefs.push({ day_id: dayId, time_slot_id: s.id, preference_type: 'preferred_theory_block', ...targetMeta });
+            }
             setPreferences(newPrefs);
             return;
         }
@@ -433,6 +541,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
     const getCellStyle = (dayId, slotId) => {
         const pref = preferences.find(p => p.day_id === dayId && p.time_slot_id === slotId);
         const isHoveredPair = hoveredCell?.dayId === dayId && previewPairSlotIds.has(slotId);
+        const hoverColor = paintMode === 'preferred_theory' ? '#4f46e5' : '#7c3aed';
         const isDifferentSubjectSlot = Boolean(selectedTarget && pref && pref.subject_id && !isSameTargetAsSelected(pref));
         const base = {
             cursor: 'pointer',
@@ -442,13 +551,13 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
             padding: '6px 4px',
             height: '50px',
             verticalAlign: 'middle',
-            outline: isHoveredPair ? '2px dashed #7c3aed' : 'none',
+            outline: isHoveredPair ? `2px dashed ${hoverColor}` : 'none',
             outlineOffset: '-2px'
         };
         if (!pref) {
             return {
                 className: 'bg-white text-muted',
-                style: isHoveredPair ? { ...base, backgroundColor: '#f3e8ff', color: '#6b21a8' } : base
+                style: isHoveredPair ? { ...base, backgroundColor: paintMode === 'preferred_theory' ? '#e0e7ff' : '#f3e8ff', color: paintMode === 'preferred_theory' ? '#3730a3' : '#6b21a8' } : base
             };
         }
         if (isDifferentSubjectSlot) {
@@ -460,6 +569,12 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                     color: '#64748b',
                     border: '1px dashed #cbd5e1'
                 }
+            };
+        }
+        if (pref.preference_type === 'preferred_theory_block') {
+            return {
+                className: 'text-white fw-bold',
+                style: { ...base, backgroundColor: '#3730a3', border: '2px solid #c7d2fe' }
             };
         }
         if (pref.preference_type === 'preferred_theory') {
@@ -502,8 +617,14 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         if (selectedTarget && pref.subject_id && !isSameTargetAsSelected(pref)) {
             const kindWord = ['preferred_lab', 'preferred_lab_1slot'].includes(pref.preference_type)
                 ? 'Lab'
-                : (pref.preference_type === 'preferred_theory' ? 'Theory' : 'Reserved');
+                : (['preferred_theory', 'preferred_theory_block'].includes(pref.preference_type) ? 'Theory' : 'Reserved');
             return { isEmpty: false, isMuted: true, title: compactTag || 'Other', sub: kindWord, tag: null };
+        }
+        if (pref.preference_type === 'preferred_theory_block') {
+            const blkIds = getExistingTheoryBlockIds(dayId, slotId);
+            const idx = blkIds.indexOf(slotId);
+            const title = blkIds.length >= 2 && idx !== -1 ? `Theory (${idx + 1}/${blkIds.length})` : 'Theory Block';
+            return { isEmpty: false, title, sub: 'Same-Day', tag: selectedTarget ? null : compactTag };
         }
         if (pref.preference_type === 'preferred_theory') {
             return { isEmpty: false, title: 'Theory', sub: null, tag: selectedTarget ? null : compactTag };
@@ -525,7 +646,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         const scoped = dailyDayObj
             ? preferences.filter(p => Number(p.day_id) === Number(dailyDayObj.id))
             : preferences;
-        const theory = scoped.filter(p => p.preference_type === 'preferred_theory').length;
+        const theory = scoped.filter(p => p.preference_type === 'preferred_theory' || p.preference_type === 'preferred_theory_block').length;
         const labSlots = scoped.filter(p => p.preference_type === 'preferred_lab' || p.preference_type === 'preferred_lab_1slot').length;
         const general = scoped.filter(p => p.preference_type === 'preferred').length;
         const unavailable = scoped.filter(p => p.preference_type === 'unavailable').length;
@@ -539,19 +660,22 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         const deptNum = selectedDepartment ? Number(selectedDepartment) : null;
 
         const filtered = dailySet
-            ? teachers.filter(t => dailySet.has(Number(t.id)))
+            ? teachers.filter(t => dailySet.has(Number(t.id)) || t.is_online_placeholder)
             : teachers;
 
         return filtered
             .map(t => {
-                const isPrimary = deptNum ? Number(t.department_id) === deptNum : true;
+                const isVirtualOnline = Boolean(t.is_online_placeholder || t.employee_code === 'SYS_ONLINE' || String(t.short_name || '').toUpperCase() === 'ONLINE');
+                const isPrimary = !isVirtualOnline && (deptNum ? Number(t.department_id) === deptNum : true);
                 return {
                     ...t,
+                    is_virtual_online: isVirtualOnline,
                     is_primary_dept: isPrimary,
-                    is_secondary_dept: !isPrimary
+                    is_secondary_dept: !isVirtualOnline && !isPrimary
                 };
             })
             .sort((a, b) => {
+                if (a.is_virtual_online !== b.is_virtual_online) return a.is_virtual_online ? -1 : 1;
                 if (a.is_primary_dept !== b.is_primary_dept) return a.is_primary_dept ? -1 : 1;
                 return String(a.full_name || '').localeCompare(String(b.full_name || ''));
             });
@@ -564,26 +688,32 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
     }, [visibleTeachers, selectedTeacher]);
 
     const teacherSelectOptions = useMemo(() => {
+        const onlineOpts = visibleTeachers
+            .filter(t => t.is_virtual_online)
+            .map(t => ({
+                value: String(t.id),
+                label: 'Online (Virtual / MOOC Courses)',
+                teacher: t
+            }));
         const primaryOpts = visibleTeachers
-            .filter(t => t.is_primary_dept)
+            .filter(t => !t.is_virtual_online && t.is_primary_dept)
             .map(t => ({
                 value: String(t.id),
                 label: `${t.full_name} (${t.designation || 'Faculty'})`,
                 teacher: t
             }));
         const secondaryOpts = visibleTeachers
-            .filter(t => !t.is_primary_dept)
+            .filter(t => !t.is_virtual_online && !t.is_primary_dept)
             .map(t => ({
                 value: String(t.id),
                 label: `${t.full_name} (${t.department_code || t.department_name || 'Other Dept'})`,
                 teacher: t
             }));
-        if (secondaryOpts.length === 0) return primaryOpts;
-        if (primaryOpts.length === 0) return secondaryOpts;
-        return [
-            { label: 'Primary Department Faculty', options: primaryOpts },
-            { label: 'Other / Visiting Department Faculty', options: secondaryOpts }
-        ];
+        const groups = [];
+        if (onlineOpts.length > 0) groups.push({ label: 'Online / MOOC Placeholder', options: onlineOpts });
+        if (primaryOpts.length > 0) groups.push({ label: 'Primary Department Faculty', options: primaryOpts });
+        if (secondaryOpts.length > 0) groups.push({ label: 'Other / Visiting Department Faculty', options: secondaryOpts });
+        return groups;
     }, [visibleTeachers]);
 
     const selectedTeacherOption = useMemo(() => {
@@ -633,7 +763,8 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                 const url = selectedDepartment ? `/teachers/department/${selectedDepartment}/preferences` : '/teachers/department/all/preferences';
                 const res = await api.get(url);
                 if (res.data.success) {
-                    setHistoryData(res.data.data);
+                    setHistoryData(res.data.data || []);
+                    setHistoryCombinedBlocks(res.data.combinedBlocks || []);
                 }
             } catch (error) {
                 toast.error('Failed to load history');
@@ -644,76 +775,225 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         setViewHistory(!viewHistory);
     };
 
-    // Format grouped history rows (merges consecutive 2-slot preferred_lab entries into one readable badge)
+    const handleToggleAnyDayCombined = async (allocId, slotCount) => {
+        if (!allocId) return;
+        setTogglingCombined(true);
+        try {
+            const res = await api.patch(`/allocations/${allocId}/combined-block`, {
+                combined_theory_slots: slotCount
+            });
+            if (res.data.success) {
+                const savedVal = Number(res.data.combined_theory_slots || 0);
+                setAllocations(prev => prev.map(a =>
+                    Number(a.id) === Number(allocId) ? { ...a, combined_theory_slots: savedVal } : a
+                ));
+                setSelectedTarget(prev => (
+                    prev && Number(prev.allocation_id) === Number(allocId)
+                        ? { ...prev, combined_theory_slots: savedVal }
+                        : prev
+                ));
+                toast.success(res.data.message);
+            }
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Failed to update combined-slot setting');
+        } finally {
+            setTogglingCombined(false);
+        }
+    };
+
+    const handleToggleOnlineMode = async (allocId, nextOnline) => {
+        if (!allocId) return;
+        setTogglingCombined(true);
+        try {
+            const res = await api.patch(`/allocations/${allocId}/toggle-online`, {
+                is_online: nextOnline ? 1 : 0
+            });
+            if (res.data.success) {
+                const savedVal = Number(res.data.is_online || 0);
+                setAllocations(prev => prev.map(a =>
+                    Number(a.id) === Number(allocId) ? { ...a, is_online: savedVal } : a
+                ));
+                setSelectedTarget(prev => (
+                    prev && Number(prev.allocation_id) === Number(allocId)
+                        ? { ...prev, is_online: savedVal }
+                        : prev
+                ));
+                toast.success(res.data.message);
+            }
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Failed to update Online/Offline mode');
+        } finally {
+            setTogglingCombined(false);
+        }
+    };
+
+    // Format grouped history rows concisely by collapsing identical slots across days (e.g. "Mon–Sat • 11:10–12:00")
     const groupedHistoryRows = useMemo(() => {
         const deptNum = selectedDepartment ? Number(selectedDepartment) : null;
         const dailySet = Array.isArray(dailyTeacherIds) ? new Set(dailyTeacherIds.map(Number)) : null;
-        const byTeacher = {};
-        for (const curr of historyData) {
-            if (!byTeacher[curr.teacher_id]) {
-                const tDeptId = curr.teacher_department_id ? Number(curr.teacher_department_id) : null;
-                const isVisiting = Boolean(deptNum && tDeptId && tDeptId !== deptNum);
-                byTeacher[curr.teacher_id] = {
-                    name: curr.full_name,
-                    designation: curr.designation,
-                    isVisiting,
-                    deptCode: curr.teacher_department_code || curr.teacher_department_name || '',
-                    isScheduledToday: dailySet ? dailySet.has(Number(curr.teacher_id)) : false,
-                    preferredTheory: [],
-                    preferredLabRaw: [],
-                    preferredAny: [],
-                    unavailable: []
-                };
+        const sortedDaysList = [...days].sort((a, b) => Number(a.day_order || a.id) - Number(b.day_order || b.id));
+        const dayMetaById = new Map(
+            sortedDaysList.map((d, idx) => [
+                Number(d.id),
+                { idx, short: String(d.name || '').trim().slice(0, 3), name: d.name }
+            ])
+        );
+        const totalWorkingDaysCount = sortedDaysList.length || 6;
+
+        const formatDayListLabel = (dayIdSet) => {
+            const matched = Array.from(dayIdSet)
+                .map(id => dayMetaById.get(Number(id)))
+                .filter(Boolean)
+                .sort((a, b) => a.idx - b.idx);
+            if (matched.length === 0) return '';
+            if (matched.length >= totalWorkingDaysCount && totalWorkingDaysCount >= 5) {
+                return `All Days (${matched[0].short}–${matched[matched.length - 1].short})`;
             }
-            const dayName = days.find(d => d.id === curr.day_id)?.name || '';
-            const slot = timeSlots.find(s => s.id === curr.time_slot_id);
-            const slotLabel = slot ? `${slot.start_time.slice(0, 5)}-${slot.end_time.slice(0, 5)}` : '';
-            const subjTag = getPrefShortTag(curr, true);
-            const isTodayMatch = Boolean(dailyDayObj && Number(curr.day_id) === Number(dailyDayObj.id));
-            const entry = `${dayName} (${slotLabel})${subjTag ? ` • ${subjTag}` : ''}${isTodayMatch ? ' ★' : ''}`;
+            const parts = [];
+            let i = 0;
+            while (i < matched.length) {
+                let j = i;
+                while (j + 1 < matched.length && matched[j + 1].idx === matched[j].idx + 1) {
+                    j++;
+                }
+                if (j - i + 1 >= 3) {
+                    parts.push(`${matched[i].short}–${matched[j].short}`);
+                } else {
+                    for (let k = i; k <= j; k++) parts.push(matched[k].short);
+                }
+                i = j + 1;
+            }
+            return parts.join(', ');
+        };
 
-            if (curr.preference_type === 'preferred_theory') byTeacher[curr.teacher_id].preferredTheory.push(entry);
-            else if (curr.preference_type === 'preferred_lab' || curr.preference_type === 'preferred_lab_1slot') byTeacher[curr.teacher_id].preferredLabRaw.push(curr);
-            else if (curr.preference_type === 'preferred') byTeacher[curr.teacher_id].preferredAny.push(entry);
-            else if (curr.preference_type === 'unavailable') byTeacher[curr.teacher_id].unavailable.push(entry);
-        }
-
-        // Condense preferred_lab rows per day & subject/section into 2-slot windows vs explicit 1-slot lab tags
-        const rows = Object.entries(byTeacher).map(([teacherId, data]) => {
-            const labByGroup = {};
-            const preferredLab = [];
-            data.preferredLabRaw.forEach(item => {
-                const tag = getPrefShortTag(item, true);
+        // Step 1 per-day contiguous merge -> Step 2 cross-day grouping
+        const buildCompactEntries = (rawItems, mergeSameDayGeneral = false) => {
+            const byDayGroup = new Map();
+            for (const item of rawItems) {
+                const tag = getPrefShortTag(item, true) || '';
                 const isTodayMatch = Boolean(dailyDayObj && Number(item.day_id) === Number(dailyDayObj.id));
                 const todayStar = isTodayMatch ? ' ★' : '';
-                if (item.preference_type === 'preferred_lab_1slot') {
-                    const dName = days.find(d => d.id === Number(item.day_id))?.name || '';
-                    const sl = timeSlots.find(s => s.id === Number(item.time_slot_id));
-                    if (sl) preferredLab.push(`${dName} (${sl.start_time.slice(0, 5)}-${sl.end_time.slice(0, 5)}) [1-Slot]${tag ? ` • ${tag}` : ''}${todayStar}`);
-                } else {
-                    const gKey = `${item.day_id}_${item.subject_id || 0}_${item.section_id || 0}`;
-                    if (!labByGroup[gKey]) labByGroup[gKey] = { dayId: item.day_id, tag, todayStar, slotIds: [] };
-                    labByGroup[gKey].slotIds.push(item.time_slot_id);
+                const pType = item.preference_type;
+                const gKey = `${item.day_id}__${pType}__${tag}__${todayStar}`;
+                if (!byDayGroup.has(gKey)) {
+                    byDayGroup.set(gKey, { dayId: Number(item.day_id), pType, tag, todayStar, slotIds: [] });
                 }
-            });
-            Object.values(labByGroup).forEach(({ dayId, tag, todayStar, slotIds }) => {
-                const dayName = days.find(d => d.id === Number(dayId))?.name || '';
-                const matchedSlots = timeSlots.filter(s => slotIds.includes(s.id)).sort((a, b) => a.slot_order - b.slot_order);
+                byDayGroup.get(gKey).slotIds.push(Number(item.time_slot_id));
+            }
+
+            const dayRuns = [];
+            for (const { dayId, pType, tag, todayStar, slotIds } of byDayGroup.values()) {
+                const matchedSlots = timeSlots
+                    .filter(s => slotIds.includes(Number(s.id)))
+                    .sort((a, b) => a.slot_order - b.slot_order);
+
+                const shouldMergeContiguous =
+                    pType === 'preferred_theory_block' ||
+                    pType === 'preferred_lab' ||
+                    (pType === 'preferred_theory' && (Boolean(tag) || mergeSameDayGeneral)) ||
+                    pType === 'preferred' ||
+                    pType === 'unavailable';
+
                 let idx = 0;
                 while (idx < matchedSlots.length) {
-                    const s1 = matchedSlots[idx];
-                    const s2 = matchedSlots[idx + 1];
-                    const suffix = `${tag ? ` • ${tag}` : ''}${todayStar}`;
-                    if (s2 && s2.slot_order - s1.slot_order === 1) {
-                        preferredLab.push(`${dayName} (${s1.start_time.slice(0, 5)}-${s2.end_time.slice(0, 5)}) [2-Slot]${suffix}`);
-                        idx += 2;
-                    } else {
-                        preferredLab.push(`${dayName} (${s1.start_time.slice(0, 5)}-${s1.end_time.slice(0, 5)}) [1-Slot]${suffix}`);
-                        idx += 1;
+                    let endIdx = idx;
+                    if (shouldMergeContiguous) {
+                        while (
+                            endIdx + 1 < matchedSlots.length &&
+                            matchedSlots[endIdx + 1].slot_order - matchedSlots[endIdx].slot_order === 1
+                        ) {
+                            // For 2-slot lab pairs, keep chunked in pairs of 2 when possible
+                            if (pType === 'preferred_lab' && endIdx - idx + 1 >= 2) break;
+                            endIdx++;
+                        }
                     }
+                    const s1 = matchedSlots[idx];
+                    const s2 = matchedSlots[endIdx];
+                    const runLen = endIdx - idx + 1;
+                    const timeStr = `${s1.start_time.slice(0, 5)}–${s2.end_time.slice(0, 5)}`;
+
+                    let badgeTag = '';
+                    if (pType === 'preferred_lab_1slot') badgeTag = '[1-Slot]';
+                    else if (pType === 'preferred_lab') badgeTag = runLen >= 2 ? '[2-Slot]' : '[1-Slot]';
+                    else if (pType === 'preferred_theory_block') badgeTag = runLen >= 2 ? `[${runLen}-Slot Same-Day]` : '[Block]';
+                    else if (pType === 'preferred_theory' && Boolean(tag) && runLen >= 2) badgeTag = `[${runLen}-Slot Same-Day]`;
+
+                    dayRuns.push({ dayId, timeStr, badgeTag, tag, todayStar, pType });
+                    idx = endIdx + 1;
                 }
+            }
+
+            // Compress identical (timeStr + badgeTag + tag + todayStar) across multiple days
+            const groupedCrossDay = new Map();
+            for (const run of dayRuns) {
+                const cKey = `${run.timeStr}__${run.badgeTag}__${run.tag}__${run.todayStar}__${run.pType}`;
+                if (!groupedCrossDay.has(cKey)) {
+                    groupedCrossDay.set(cKey, { ...run, dayIds: new Set() });
+                }
+                groupedCrossDay.get(cKey).dayIds.add(run.dayId);
+            }
+
+            return Array.from(groupedCrossDay.values()).map(g => {
+                const dayLabel = formatDayListLabel(g.dayIds);
+                return {
+                    label: `${dayLabel} • ${g.timeStr}`,
+                    badgeTag: g.badgeTag,
+                    subjTag: g.tag,
+                    todayStar: g.todayStar,
+                    isBlock: g.pType === 'preferred_theory_block' || Boolean(g.badgeTag?.includes('Same-Day'))
+                };
             });
-            return [teacherId, { ...data, preferredLab }];
+        };
+
+        const byTeacher = {};
+        const ensureTeacherBucket = (row) => {
+            const tId = row.teacher_id;
+            if (!byTeacher[tId]) {
+                const tDeptId = row.teacher_department_id ? Number(row.teacher_department_id) : null;
+                const isVirtualOnline = Boolean(row.employee_code === 'SYS_ONLINE' || String(row.short_name || '').toUpperCase() === 'ONLINE');
+                const isVisiting = Boolean(!isVirtualOnline && deptNum && tDeptId && tDeptId !== deptNum);
+                byTeacher[tId] = {
+                    name: row.full_name,
+                    designation: row.designation,
+                    isVirtualOnline,
+                    isVisiting,
+                    deptCode: row.teacher_department_code || row.teacher_department_name || '',
+                    isScheduledToday: dailySet ? dailySet.has(Number(tId)) : false,
+                    preferredTheoryRaw: [],
+                    preferredLabRaw: [],
+                    preferredAnyRaw: [],
+                    unavailableRaw: [],
+                    anyDayCombined: []
+                };
+            }
+            return byTeacher[tId];
+        };
+
+        for (const curr of historyData) {
+            const bucket = ensureTeacherBucket(curr);
+            if (curr.preference_type === 'preferred_theory' || curr.preference_type === 'preferred_theory_block') bucket.preferredTheoryRaw.push(curr);
+            else if (curr.preference_type === 'preferred_lab' || curr.preference_type === 'preferred_lab_1slot') bucket.preferredLabRaw.push(curr);
+            else if (curr.preference_type === 'preferred') bucket.preferredAnyRaw.push(curr);
+            else if (curr.preference_type === 'unavailable') bucket.unavailableRaw.push(curr);
+        }
+
+        for (const cb of historyCombinedBlocks) {
+            const bucket = ensureTeacherBucket(cb);
+            const tag = getPrefShortTag(cb, true);
+            bucket.anyDayCombined.push({
+                slots: Number(cb.combined_theory_slots),
+                subjTag: tag || cb.subject_code || cb.subject_name
+            });
+        }
+
+        const rows = Object.entries(byTeacher).map(([teacherId, data]) => {
+            return [teacherId, {
+                ...data,
+                preferredTheory: buildCompactEntries(data.preferredTheoryRaw, true),
+                preferredLab: buildCompactEntries(data.preferredLabRaw, false),
+                preferredAny: buildCompactEntries(data.preferredAnyRaw, true),
+                unavailable: buildCompactEntries(data.unavailableRaw, true)
+            }];
         });
 
         rows.sort((a, b) => {
@@ -721,7 +1001,29 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
             return String(a[1].name || '').localeCompare(String(b[1].name || ''));
         });
         return rows;
-    }, [historyData, days, timeSlots, selectedDepartment, dailyTeacherIds, dailyDayObj]);
+    }, [historyData, historyCombinedBlocks, days, timeSlots, selectedDepartment, dailyTeacherIds, dailyDayObj]);
+
+    const filteredHistoryRows = useMemo(() => {
+        const q = historySearch.trim().toLowerCase();
+        return groupedHistoryRows.filter(([, data]) => {
+            if (historyFilter === 'theory' && data.preferredTheory.length === 0 && data.anyDayCombined.length === 0) return false;
+            if (historyFilter === 'lab' && data.preferredLab.length === 0) return false;
+            if (historyFilter === 'combined' && data.anyDayCombined.length === 0 && !data.preferredTheory.some(t => t.isBlock)) return false;
+            if (historyFilter === 'unavailable' && data.unavailable.length === 0 && data.preferredAny.length === 0) return false;
+
+            if (!q) return true;
+            const hay = [
+                data.name,
+                data.deptCode,
+                ...data.anyDayCombined.map(c => c.subjTag),
+                ...data.preferredTheory.map(p => `${p.label} ${p.subjTag}`),
+                ...data.preferredLab.map(p => `${p.label} ${p.subjTag}`),
+                ...data.preferredAny.map(p => `${p.label} ${p.subjTag}`),
+                ...data.unavailable.map(p => `${p.label} ${p.subjTag}`)
+            ].join(' ').toLowerCase();
+            return hay.includes(q);
+        });
+    }, [groupedHistoryRows, historySearch, historyFilter]);
 
     if (!show) return null;
 
@@ -750,91 +1052,178 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                 {historyLoading ? (
                                     <div className="text-center py-5"><div className="spinner-border text-primary" role="status"></div></div>
                                 ) : (
-                                    <div className="table-responsive">
-                                        <table className="table table-bordered table-striped align-middle">
-                                            <thead className="table-light">
-                                                <tr>
-                                                    <th>Teacher</th>
-                                                    <th>Designation</th>
-                                                    <th>Theory Preferred</th>
-                                                    <th>Lab Preferred</th>
-                                                    <th>Any / Unavailable Slots</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {groupedHistoryRows.map(([teacherId, data]) => (
-                                                    <tr key={teacherId}>
-                                                        <td>
-                                                            <button
-                                                                type="button"
-                                                                className="btn btn-link p-0 fw-bold text-primary text-decoration-none text-start"
-                                                                onClick={() => {
-                                                                    setSelectedTeacher(String(teacherId));
-                                                                    setViewHistory(false);
-                                                                }}
-                                                                title="Click to edit this teacher's constraints"
-                                                            >
-                                                                {data.name}
-                                                            </button>
-                                                            <div className="d-flex flex-wrap gap-1 mt-1">
-                                                                {data.isVisiting ? (
-                                                                    <span className="badge rounded-pill" style={{ backgroundColor: '#fff7ed', color: '#c2410c', border: '1px solid #fdba74', fontSize: '0.68rem' }}>
-                                                                        Visiting{data.deptCode ? ` • ${data.deptCode}` : ''}
-                                                                    </span>
-                                                                ) : (
-                                                                    <span className="badge rounded-pill" style={{ backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontSize: '0.68rem' }}>
-                                                                        Primary
-                                                                    </span>
-                                                                )}
-                                                                {data.isScheduledToday && dailyDayName && (
-                                                                    <span className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 rounded-pill" style={{ fontSize: '0.68rem' }}>
-                                                                        {dailyDayName} Class
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                        </td>
-                                                        <td>{data.designation || 'Faculty'}</td>
-                                                        <td>
-                                                            {data.preferredTheory.length > 0 ? (
-                                                                <div className="d-flex flex-wrap gap-1">
-                                                                    {data.preferredTheory.map((p, i) => (
-                                                                        <span key={i} className="badge text-white" style={{ backgroundColor: '#4f46e5' }}>{p}</span>
-                                                                    ))}
-                                                                </div>
-                                                            ) : <span className="text-muted small">None</span>}
-                                                        </td>
-                                                        <td>
-                                                            {data.preferredLab.length > 0 ? (
-                                                                <div className="d-flex flex-wrap gap-1">
-                                                                    {data.preferredLab.map((p, i) => (
-                                                                        <span key={i} className="badge text-white" style={{ backgroundColor: '#7c3aed' }}>{p}</span>
-                                                                    ))}
-                                                                </div>
-                                                            ) : <span className="text-muted small">None</span>}
-                                                        </td>
-                                                        <td>
-                                                            <div className="d-flex flex-wrap gap-1">
-                                                                {data.preferredAny.map((p, i) => (
-                                                                    <span key={`any-${i}`} className="badge bg-success bg-opacity-75 text-white">{p} (Any)</span>
-                                                                ))}
-                                                                {data.unavailable.map((p, i) => (
-                                                                    <span key={`unav-${i}`} className="badge bg-danger bg-opacity-75 text-white">{p} (Unavail)</span>
-                                                                ))}
-                                                                {data.preferredAny.length === 0 && data.unavailable.length === 0 && (
-                                                                    <span className="text-muted small">None</span>
-                                                                )}
-                                                            </div>
-                                                        </td>
-                                                    </tr>
+                                    <>
+                                        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 p-2 bg-light rounded border">
+                                            <div className="d-flex flex-wrap align-items-center gap-1">
+                                                {[
+                                                    { id: 'all', label: `All (${groupedHistoryRows.length})` },
+                                                    { id: 'theory', label: 'Theory' },
+                                                    { id: 'lab', label: 'Lab' },
+                                                    { id: 'combined', label: 'Combined / Same-Day' },
+                                                    { id: 'unavailable', label: 'Any / Unavail' }
+                                                ].map(tab => (
+                                                    <button
+                                                        key={tab.id}
+                                                        type="button"
+                                                        onClick={() => setHistoryFilter(tab.id)}
+                                                        className={`btn btn-sm py-1 px-2 fw-semibold ${historyFilter === tab.id ? 'btn-primary' : 'btn-white bg-white border text-secondary'}`}
+                                                        style={{ fontSize: '0.76rem' }}
+                                                    >
+                                                        {tab.label}
+                                                    </button>
                                                 ))}
-                                                {historyData.length === 0 && (
-                                                    <tr>
-                                                        <td colSpan="5" className="text-center py-4 text-muted">No constraints or preferences found in this department.</td>
-                                                    </tr>
+                                            </div>
+                                            <div className="input-group input-group-sm" style={{ maxWidth: '260px' }}>
+                                                <span className="input-group-text bg-white border-end-0 text-muted"><i className="bi bi-search"></i></span>
+                                                <input
+                                                    type="text"
+                                                    className="form-control border-start-0"
+                                                    placeholder="Search teacher or subject..."
+                                                    value={historySearch}
+                                                    onChange={(e) => setHistorySearch(e.target.value)}
+                                                />
+                                                {historySearch && (
+                                                    <button type="button" className="btn btn-outline-secondary" onClick={() => setHistorySearch('')}>
+                                                        <i className="bi bi-x"></i>
+                                                    </button>
                                                 )}
-                                            </tbody>
-                                        </table>
-                                    </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="table-responsive border rounded" style={{ maxHeight: '62vh' }}>
+                                            <table className="table table-hover align-middle mb-0" style={{ fontSize: '0.84rem' }}>
+                                                <thead className="table-light sticky-top" style={{ zIndex: 2 }}>
+                                                    <tr>
+                                                        <th style={{ width: '21%' }}>Teacher</th>
+                                                        <th style={{ width: '29%' }}>Theory &amp; Combined Blocks</th>
+                                                        <th style={{ width: '24%' }}>Lab Preferred</th>
+                                                        <th style={{ width: '26%' }}>Any / Unavailable</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {filteredHistoryRows.map(([teacherId, data]) => (
+                                                        <tr key={teacherId}>
+                                                            <td>
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-link p-0 fw-bold text-primary text-decoration-none text-start lh-sm"
+                                                                    onClick={() => {
+                                                                        setSelectedTeacher(String(teacherId));
+                                                                        setViewHistory(false);
+                                                                    }}
+                                                                    title="Click to edit this teacher's constraints"
+                                                                >
+                                                                    {data.name}
+                                                                </button>
+                                                                <div className="d-flex flex-wrap gap-1 mt-1">
+                                                                    {data.isVirtualOnline ? (
+                                                                        <span className="badge rounded-pill" style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #7dd3fc', fontSize: '0.67rem' }}>
+                                                                            <i className="bi bi-wifi me-1"></i>Online / Virtual
+                                                                        </span>
+                                                                    ) : data.isVisiting ? (
+                                                                        <span className="badge rounded-pill" style={{ backgroundColor: '#fff7ed', color: '#c2410c', border: '1px solid #fdba74', fontSize: '0.67rem' }}>
+                                                                            Visiting{data.deptCode ? ` • ${data.deptCode}` : ''}
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="badge rounded-pill" style={{ backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontSize: '0.67rem' }}>
+                                                                            Primary
+                                                                        </span>
+                                                                    )}
+                                                                    {data.designation && (
+                                                                        <span className="badge rounded-pill bg-light text-secondary border" style={{ fontSize: '0.67rem' }}>
+                                                                            {data.designation}
+                                                                        </span>
+                                                                    )}
+                                                                    {data.isScheduledToday && dailyDayName && (
+                                                                        <span className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 rounded-pill" style={{ fontSize: '0.67rem' }}>
+                                                                            {dailyDayName}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </td>
+                                                            <td>
+                                                                <div className="d-flex flex-wrap gap-1">
+                                                                    {data.anyDayCombined.map((cb, idx) => (
+                                                                        <span
+                                                                            key={`cb-${idx}`}
+                                                                            className="badge d-inline-flex align-items-center gap-1 fw-semibold"
+                                                                            style={{ backgroundColor: '#ccfbf1', color: '#0f766e', border: '1px solid #5eead4', fontSize: '0.72rem' }}
+                                                                        >
+                                                                            <i className="bi bi-layers-fill"></i>
+                                                                            Any Day {cb.slots}-Slot • {cb.subjTag}
+                                                                        </span>
+                                                                    ))}
+                                                                    {data.preferredTheory.map((p, i) => (
+                                                                        <span
+                                                                            key={`th-${i}`}
+                                                                            className="badge fw-semibold"
+                                                                            style={p.isBlock
+                                                                                ? { backgroundColor: '#3730a3', color: '#ffffff', fontSize: '0.72rem' }
+                                                                                : { backgroundColor: '#eef2ff', color: '#3730a3', border: '1px solid #c7d2fe', fontSize: '0.72rem' }}
+                                                                        >
+                                                                            {p.label}{p.badgeTag ? ` ${p.badgeTag}` : ''}{p.subjTag ? ` • ${p.subjTag}` : ''}{p.todayStar}
+                                                                        </span>
+                                                                    ))}
+                                                                    {data.anyDayCombined.length === 0 && data.preferredTheory.length === 0 && (
+                                                                        <span className="text-muted small">—</span>
+                                                                    )}
+                                                                </div>
+                                                            </td>
+                                                            <td>
+                                                                {data.preferredLab.length > 0 ? (
+                                                                    <div className="d-flex flex-wrap gap-1">
+                                                                        {data.preferredLab.map((p, i) => (
+                                                                            <span
+                                                                                key={i}
+                                                                                className="badge fw-semibold"
+                                                                                style={{ backgroundColor: '#f3e8ff', color: '#6b21a8', border: '1px solid #d8b4fe', fontSize: '0.72rem' }}
+                                                                            >
+                                                                                {p.label}{p.badgeTag ? ` ${p.badgeTag}` : ''}{p.subjTag ? ` • ${p.subjTag}` : ''}{p.todayStar}
+                                                                            </span>
+                                                                        ))}
+                                                                    </div>
+                                                                ) : <span className="text-muted small">—</span>}
+                                                            </td>
+                                                            <td>
+                                                                <div className="d-flex flex-wrap gap-1">
+                                                                    {data.preferredAny.map((p, i) => (
+                                                                        <span
+                                                                            key={`any-${i}`}
+                                                                            className="badge fw-semibold"
+                                                                            style={{ backgroundColor: '#dcfce7', color: '#166534', border: '1px solid #86efac', fontSize: '0.72rem' }}
+                                                                        >
+                                                                            {p.label} (Any){p.subjTag ? ` • ${p.subjTag}` : ''}{p.todayStar}
+                                                                        </span>
+                                                                    ))}
+                                                                    {data.unavailable.map((p, i) => (
+                                                                        <span
+                                                                            key={`unav-${i}`}
+                                                                            className="badge fw-semibold"
+                                                                            style={{ backgroundColor: '#fee2e2', color: '#991b1b', border: '1px solid #fca5a5', fontSize: '0.72rem' }}
+                                                                        >
+                                                                            {p.label} (Unavail){p.subjTag ? ` • ${p.subjTag}` : ''}{p.todayStar}
+                                                                        </span>
+                                                                    ))}
+                                                                    {data.preferredAny.length === 0 && data.unavailable.length === 0 && (
+                                                                        <span className="text-muted small">—</span>
+                                                                    )}
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                    {filteredHistoryRows.length === 0 && (
+                                                        <tr>
+                                                            <td colSpan="4" className="text-center py-4 text-muted">
+                                                                {groupedHistoryRows.length === 0
+                                                                    ? 'No constraints or preferences found in this department.'
+                                                                    : 'No teachers match your search/filter.'}
+                                                            </td>
+                                                        </tr>
+                                                    )}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </>
                                 )}
                             </div>
                         ) : (
@@ -870,39 +1259,46 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                 menuPortal: (base) => ({ ...base, zIndex: 1090 }),
                                                 menu: (base) => ({ ...base, zIndex: 1090 }),
                                                 option: (base, state) => {
-                                                    const isPrim = state.data?.teacher?.is_primary_dept !== false;
+                                                    const tObj = state.data?.teacher;
+                                                    const isOnlinePh = Boolean(tObj?.is_virtual_online);
+                                                    const isPrim = tObj?.is_primary_dept !== false;
                                                     return {
                                                         ...base,
                                                         backgroundColor: state.isSelected
-                                                            ? (isPrim ? '#dcfce7' : '#ffedd5')
+                                                            ? (isOnlinePh ? '#dbeafe' : (isPrim ? '#dcfce7' : '#ffedd5'))
                                                             : state.isFocused
-                                                                ? (isPrim ? '#f0fdf4' : '#fff7ed')
-                                                                : (isPrim ? '#ffffff' : '#fffaf5'),
+                                                                ? (isOnlinePh ? '#eff6ff' : (isPrim ? '#f0fdf4' : '#fff7ed'))
+                                                                : (isOnlinePh ? '#f8fafc' : (isPrim ? '#ffffff' : '#fffaf5')),
                                                         color: '#0f172a',
-                                                        borderLeft: isPrim ? '4px solid #16a34a' : '4px solid #ea580c',
+                                                        borderLeft: isOnlinePh ? '4px solid #0284c7' : (isPrim ? '4px solid #16a34a' : '4px solid #ea580c'),
                                                         padding: '8px 12px'
                                                     };
                                                 }
                                             }}
                                             formatOptionLabel={({ teacher: t }) => {
+                                                const isOnlinePh = Boolean(t.is_virtual_online);
                                                 const isPrim = t.is_primary_dept !== false;
                                                 return (
                                                     <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
                                                         <div>
-                                                            <span className="fw-semibold" style={{ color: isPrim ? '#065f46' : '#9a3412' }}>{t.full_name}</span>
-                                                            {t.short_name && <span className="text-muted small ms-1">({t.short_name})</span>}
+                                                            <span className="fw-semibold" style={{ color: isOnlinePh ? '#0369a1' : (isPrim ? '#065f46' : '#9a3412') }}>
+                                                                {isOnlinePh ? 'Online (Virtual / MOOC Courses)' : t.full_name}
+                                                            </span>
+                                                            {!isOnlinePh && t.short_name && <span className="text-muted small ms-1">({t.short_name})</span>}
                                                         </div>
                                                         <div className="d-flex align-items-center gap-1">
                                                             <span
                                                                 className="badge rounded-pill"
                                                                 style={{
-                                                                    backgroundColor: isPrim ? '#ecfdf5' : '#fff7ed',
-                                                                    color: isPrim ? '#047857' : '#c2410c',
-                                                                    border: isPrim ? '1px solid #a7f3d0' : '1px solid #fdba74',
+                                                                    backgroundColor: isOnlinePh ? '#e0f2fe' : (isPrim ? '#ecfdf5' : '#fff7ed'),
+                                                                    color: isOnlinePh ? '#0369a1' : (isPrim ? '#047857' : '#c2410c'),
+                                                                    border: isOnlinePh ? '1px solid #7dd3fc' : (isPrim ? '1px solid #a7f3d0' : '1px solid #fdba74'),
                                                                     fontSize: '0.68rem'
                                                                 }}
                                                             >
-                                                                {isPrim ? `Primary${t.department_code ? ` • ${t.department_code}` : ''}` : `Visiting • ${t.department_code || t.department_name || 'Other Dept'}`}
+                                                                {isOnlinePh
+                                                                    ? 'Virtual / MOOC'
+                                                                    : (isPrim ? `Primary${t.department_code ? ` • ${t.department_code}` : ''}` : `Visiting • ${t.department_code || t.department_name || 'Other Dept'}`)}
                                                             </span>
                                                             <span className="badge bg-light text-secondary border" style={{ fontSize: '0.68rem' }}>
                                                                 {t.designation || 'Faculty'}
@@ -912,9 +1308,10 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                 );
                                             }}
                                         />
-                                        <div className="d-flex gap-3 mt-1 small" style={{ fontSize: '0.73rem' }}>
-                                            <span><span className="badge rounded-pill" style={{ backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' }}>Primary</span> This Department</span>
-                                            <span><span className="badge rounded-pill" style={{ backgroundColor: '#fff7ed', color: '#c2410c', border: '1px solid #fdba74' }}>Visiting</span> Other Department</span>
+                                        <div className="d-flex flex-wrap gap-3 mt-1 small" style={{ fontSize: '0.73rem' }}>
+                                            <span><span className="badge rounded-pill" style={{ backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' }}>Primary</span> This Dept</span>
+                                            <span><span className="badge rounded-pill" style={{ backgroundColor: '#fff7ed', color: '#c2410c', border: '1px solid #fdba74' }}>Visiting</span> Other Dept</span>
+                                            <span><span className="badge rounded-pill" style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #7dd3fc' }}>Online</span> MOOC / Virtual</span>
                                         </div>
                                     </div>
                                     {selectedTeacher && (
@@ -1029,6 +1426,16 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                         const badgeBg = isLabType ? '#7c3aed' : (aType === 'theory' ? '#4f46e5' : '#0f766e');
                                                         const secStr = String(alloc.section_name || '').trim();
                                                         const showSec = secStr && !(Number(alloc.total_sections) === 1 && secStr.toUpperCase() === 'A');
+                                                        const isMoocSubj = Boolean(
+                                                            Number(alloc.is_nptel) === 1 ||
+                                                            (alloc.nptel_mode && alloc.nptel_mode !== 'NONE') ||
+                                                            /nptel|mooc|swayam/i.test(`${alloc.subject_name || ''} ${alloc.subject_code || ''}`)
+                                                        );
+                                                        const isCardOnline = Boolean(
+                                                            selectedTeacherOption?.teacher?.is_virtual_online ||
+                                                            Number(alloc.is_online) === 1 ||
+                                                            String(alloc.section_mode || '').toLowerCase() === 'online'
+                                                        );
                                                         const isSelectedCard = selectedTarget &&
                                                             Number(selectedTarget.subject_id) === Number(alloc.subject_id) &&
                                                             Number(selectedTarget.section_id) === Number(alloc.section_id) &&
@@ -1039,7 +1446,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                                 Number(p.section_id || 0) === Number(alloc.section_id);
                                                             if (!sameSec) return false;
                                                             if (isLabType) return ['preferred_lab', 'preferred_lab_1slot', 'unavailable'].includes(p.preference_type);
-                                                            return ['preferred_theory', 'preferred', 'unavailable'].includes(p.preference_type);
+                                                            return ['preferred_theory', 'preferred_theory_block', 'preferred', 'unavailable'].includes(p.preference_type);
                                                         }).length;
 
                                                         return (
@@ -1051,6 +1458,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                                         setSelectedTarget(null);
                                                                     } else {
                                                                         setSelectedTarget({
+                                                                            allocation_id: alloc.id,
                                                                             subject_id: alloc.subject_id,
                                                                             section_id: alloc.section_id,
                                                                             subject_code: alloc.subject_code,
@@ -1058,7 +1466,12 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                                             program_name: alloc.program_name,
                                                                             semester: alloc.semester,
                                                                             section_name: alloc.section_name,
+                                                                            section_mode: alloc.section_mode,
                                                                             total_sections: alloc.total_sections,
+                                                                            weekly_lectures: Number(alloc.weekly_lectures || alloc.l_credit || 0),
+                                                                            combined_theory_slots: Number(alloc.combined_theory_slots || 0),
+                                                                            is_online: Number(alloc.is_online || 0),
+                                                                            is_mooc: isMoocSubj,
                                                                             allocation_type: aType
                                                                         });
                                                                         setPaintMode(isLabType ? 'preferred_lab' : 'preferred_theory');
@@ -1079,19 +1492,128 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                                     <i className="bi bi-mortarboard me-1"></i>
                                                                     {alloc.program_name} ({alloc.semester}){showSec ? ` - Sec ${secStr}` : ''}
                                                                 </div>
-                                                                <div className="small text-muted mt-1 d-flex align-items-center justify-content-between gap-2">
-                                                                    <span className="badge text-white" style={{ backgroundColor: badgeBg }}>
-                                                                        {aType === 'lab' ? 'LAB' : (alloc.allocation_type || '').toUpperCase()}
-                                                                    </span>
-                                                                    {cardPrefCount > 0 && (
-                                                                        <span className="badge rounded-pill" style={{ backgroundColor: badgeBg, color: '#fff', fontSize: '0.66rem' }}>
-                                                                            {cardPrefCount} custom slot{cardPrefCount > 1 ? 's' : ''}
+                                                                <div className="small text-muted mt-1 d-flex align-items-center justify-content-between gap-1 flex-wrap">
+                                                                    <div className="d-flex align-items-center gap-1 flex-wrap">
+                                                                        <span className="badge text-white" style={{ backgroundColor: badgeBg }}>
+                                                                            {aType === 'lab' ? 'LAB' : (alloc.allocation_type || '').toUpperCase()}
                                                                         </span>
-                                                                    )}
+                                                                        {isCardOnline && (
+                                                                            <span className="badge rounded-pill" style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #7dd3fc', fontSize: '0.64rem' }}>
+                                                                                <i className="bi bi-wifi me-1"></i>ONLINE
+                                                                            </span>
+                                                                        )}
+                                                                        {isMoocSubj && (
+                                                                            <span className="badge rounded-pill" style={{ backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', fontSize: '0.64rem' }}>
+                                                                                MOOC/NPTEL
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <div className="d-flex align-items-center gap-1">
+                                                                        {!isLabType && Number(alloc.combined_theory_slots || 0) >= 2 && (
+                                                                            <span
+                                                                                className="badge rounded-pill"
+                                                                                style={{ backgroundColor: '#ccfbf1', color: '#0f766e', border: '1px solid #5eead4', fontSize: '0.65rem' }}
+                                                                            >
+                                                                                Any-Day {alloc.combined_theory_slots}-Slot
+                                                                            </span>
+                                                                        )}
+                                                                        {cardPrefCount > 0 && (
+                                                                            <span className="badge rounded-pill" style={{ backgroundColor: badgeBg, color: '#fff', fontSize: '0.66rem' }}>
+                                                                                {cardPrefCount} slot{cardPrefCount > 1 ? 's' : ''}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
                                                                 </div>
                                                             </button>
                                                         );
                                                     })}
+                                                </div>
+                                            )}
+
+                                            {/* Quick "Online Mode & Run Together (Any Day)" bar for selected Subject */}
+                                            {selectedTarget && selectedTarget.allocation_id && (
+                                                <div className="mt-2 pt-2 border-top d-flex flex-column gap-2">
+                                                    {(!selectedTeacherOption?.teacher?.is_virtual_online || selectedTarget.is_mooc || String(selectedTarget.section_mode || '').toLowerCase() === 'online' || Number(selectedTarget.is_online) === 1) && (
+                                                        <div
+                                                            className="d-flex flex-wrap align-items-center justify-content-between gap-2 px-2 py-2 rounded"
+                                                            style={{ backgroundColor: '#f0f9ff', border: '1px solid #bae6fd' }}
+                                                        >
+                                                            <div className="d-flex align-items-center gap-2 small flex-wrap">
+                                                                <span className="badge rounded-pill" style={{ backgroundColor: '#0284c7', color: '#fff' }}>
+                                                                    <i className="bi bi-wifi me-1"></i>Online / MOOC Timing
+                                                                </span>
+                                                                <span className="text-dark fw-semibold">{selectedTarget.subject_code}:</span>
+                                                                <span className="text-muted" style={{ fontSize: '0.76rem' }}>
+                                                                    Click any slot in the grid below (e.g. <strong>09:30–10:20</strong>) to schedule this Online/MOOC class at your exact preferred time instead of afternoon.
+                                                                </span>
+                                                            </div>
+                                                            {!selectedTeacherOption?.teacher?.is_virtual_online && String(selectedTarget.section_mode || '').toLowerCase() !== 'online' && (
+                                                                <div className="d-inline-flex align-items-center gap-1">
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={togglingCombined}
+                                                                        onClick={() => handleToggleOnlineMode(selectedTarget.allocation_id, 0)}
+                                                                        className={`btn btn-sm py-1 px-2 fw-semibold ${Number(selectedTarget.is_online) !== 1 ? 'text-white shadow-sm' : 'bg-white text-dark border'}`}
+                                                                        style={Number(selectedTarget.is_online) !== 1 ? { backgroundColor: '#475569', fontSize: '0.74rem' } : { fontSize: '0.74rem' }}
+                                                                    >
+                                                                        Offline (Room)
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={togglingCombined}
+                                                                        onClick={() => handleToggleOnlineMode(selectedTarget.allocation_id, 1)}
+                                                                        className={`btn btn-sm py-1 px-2 fw-semibold ${Number(selectedTarget.is_online) === 1 ? 'text-white shadow-sm' : 'bg-white text-dark border'}`}
+                                                                        style={Number(selectedTarget.is_online) === 1 ? { backgroundColor: '#0284c7', fontSize: '0.74rem' } : { fontSize: '0.74rem' }}
+                                                                    >
+                                                                        <i className="bi bi-wifi me-1"></i>Online (No Room)
+                                                                    </button>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                    {String(selectedTarget.allocation_type || '').toLowerCase() !== 'lab' && (
+                                                        <div
+                                                            className="d-flex flex-wrap align-items-center justify-content-between gap-2 px-2 py-2 rounded"
+                                                            style={{ backgroundColor: '#f0fdfa', border: '1px solid #99f6e4' }}
+                                                        >
+                                                            <div className="d-flex align-items-center gap-2 small">
+                                                                <span className="badge rounded-pill" style={{ backgroundColor: '#0f766e', color: '#fff' }}>
+                                                                    <i className="bi bi-layers-fill me-1"></i>Run Together (Any Day)
+                                                                </span>
+                                                                <span className="text-dark fw-semibold">
+                                                                    {selectedTarget.subject_code}:
+                                                                </span>
+                                                                <span className="text-muted" style={{ fontSize: '0.76rem' }}>
+                                                                    Schedule consecutive slots on whichever day is best free (no fixed day/slot needed).
+                                                                </span>
+                                                            </div>
+                                                            <div className="d-inline-flex align-items-center gap-1">
+                                                                {[
+                                                                    { val: 0, label: 'Off (1/Day Spread)' },
+                                                                    { val: 2, label: '2 Slots Together (Any Day)' },
+                                                                    { val: 3, label: '3 Slots Together (Any Day)' }
+                                                                ].map(opt => {
+                                                                    const curCombined = Number(selectedTarget.combined_theory_slots || 0);
+                                                                    const isActive = curCombined === opt.val;
+                                                                    return (
+                                                                        <button
+                                                                            key={opt.val}
+                                                                            type="button"
+                                                                            disabled={togglingCombined}
+                                                                            onClick={() => handleToggleAnyDayCombined(selectedTarget.allocation_id, opt.val)}
+                                                                            className={`btn btn-sm py-1 px-2 fw-semibold ${isActive ? 'text-white shadow-sm' : 'bg-white text-dark border'}`}
+                                                                            style={isActive
+                                                                                ? { backgroundColor: opt.val === 0 ? '#475569' : '#0f766e', fontSize: '0.75rem' }
+                                                                                : { fontSize: '0.75rem' }}
+                                                                        >
+                                                                            {isActive && opt.val >= 2 && <i className="bi bi-check-circle-fill me-1"></i>}
+                                                                            {opt.label}
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             )}
                                         </div>
@@ -1136,6 +1658,31 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                         );
                                                     })}
                                                 </div>
+                                                {paintMode === 'preferred_theory' && (
+                                                    <div className="d-inline-flex align-items-center gap-1 bg-light border rounded px-2 py-1">
+                                                        <span className="small fw-semibold text-muted me-1">Theory Span:</span>
+                                                        {[
+                                                            { val: 1, label: '1 Slot (Spread)' },
+                                                            { val: 2, label: '2 Slots Together' },
+                                                            { val: 3, label: '3 Slots Together' }
+                                                        ].map(opt => {
+                                                            const isSpanActive = theorySlotSpan === opt.val;
+                                                            const isCreditMatch = selectedTarget?.weekly_lectures === opt.val && opt.val >= 2;
+                                                            return (
+                                                                <button
+                                                                    key={opt.val}
+                                                                    type="button"
+                                                                    onClick={() => setTheorySlotSpan(opt.val)}
+                                                                    className={`btn btn-xs py-0 px-2 fw-semibold ${isSpanActive ? 'text-white' : 'text-dark bg-white border'}`}
+                                                                    style={isSpanActive ? { backgroundColor: opt.val >= 2 ? '#3730a3' : '#4f46e5', fontSize: '0.75rem' } : { fontSize: '0.75rem' }}
+                                                                    title={opt.val === 1 ? 'Normal 1 lecture per day across different days' : `Schedule ${opt.val} consecutive lectures of this subject together on the SAME day`}
+                                                                >
+                                                                    {opt.label}{isCreditMatch ? ' ★' : ''}
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
                                                 {paintMode === 'preferred_lab' && (
                                                     <div className="d-inline-flex align-items-center gap-1 bg-light border rounded px-2 py-1">
                                                         <span className="small fw-semibold text-muted me-1">Lab Span:</span>
@@ -1158,6 +1705,14 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                     </div>
                                                 )}
                                             </div>
+                                            {paintMode === 'preferred_theory' && theorySlotSpan >= 2 && (
+                                                <div className="mt-2 pt-2 border-top small text-primary d-flex align-items-center gap-2" style={{ fontSize: '0.76rem' }}>
+                                                    <i className="bi bi-layers-fill"></i>
+                                                    <span>
+                                                        <strong>Combined Same-Day Mode ({theorySlotSpan} Slots):</strong> Clicking any slot selects {theorySlotSpan} consecutive periods on that same day so all credits run in one sitting instead of separate days.
+                                                    </span>
+                                                </div>
+                                            )}
                                         </div>
 
                                         <div className="table-responsive border rounded shadow-sm" style={{ overflowX: 'auto', width: '100%' }}>

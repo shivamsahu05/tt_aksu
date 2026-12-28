@@ -42,6 +42,7 @@ const Allocations = () => {
     const [showMergedAnalysisModal, setShowMergedAnalysisModal] = useState(false);
     const [workloadSortBy, setWorkloadSortBy] = useState('total_desc');
     const [teachers, setTeachers] = useState([]);
+    const [systemTeachers, setSystemTeachers] = useState([]);
     const [viewTeacherAllocations, setViewTeacherAllocations] = useState(null);
     const [teacherAllocationsData, setTeacherAllocationsData] = useState([]);
 
@@ -180,9 +181,15 @@ const Allocations = () => {
 
     const fetchTeachers = async () => {
         try {
-            const teachRes = await api.get(`/allocations/teachers-workload?session_id=${selectedSession}&department_id=${selectedDepartment}`);
+            const [teachRes, sysRes] = await Promise.all([
+                api.get(`/allocations/teachers-workload?session_id=${selectedSession}&department_id=${selectedDepartment}`),
+                api.get('/teachers/system').catch(() => ({ data: { success: false, data: [] } }))
+            ]);
             if (teachRes.data.success) {
                 setTeachers(teachRes.data.data);
+            }
+            if (sysRes.data?.success) {
+                setSystemTeachers((sysRes.data.data || []).filter(t => String(t.full_name || '').trim().toLowerCase() === 'online'));
             }
         } catch (error) {
             toast.error('Failed to load teachers');
@@ -502,7 +509,7 @@ const Allocations = () => {
         
         setModalMode('add');
         setEditItem(null);
-        reset({ teacher_id: '', is_class_teacher: false, is_online: false, conduct_in_teacher_dept: false });
+        reset({ teacher_id: '', is_class_teacher: false, is_online: false, conduct_in_teacher_dept: false, combined_theory_slots: 0 });
         setShowModal(true);
     };
 
@@ -522,7 +529,8 @@ const Allocations = () => {
             teacher_id: allocation.teacher_id || '', 
             is_class_teacher: isClassTeacher, 
             is_online: Number(allocation.is_online) === 1,
-            conduct_in_teacher_dept: Number(allocation.conduct_in_teacher_dept) === 1
+            conduct_in_teacher_dept: Number(allocation.conduct_in_teacher_dept) === 1,
+            combined_theory_slots: Number(allocation.combined_theory_slots || 0)
         });
         setShowModal(true);
     };
@@ -546,6 +554,7 @@ const Allocations = () => {
             const isMarkingAsClassTeacher = data.is_class_teacher || false;
             const isOnlineSubject = data.is_online || false;
             const isConductInTeacherDept = data.conduct_in_teacher_dept || false;
+            const combinedTheorySlots = activeAllocType === 'theory' ? Number(data.combined_theory_slots || 0) : 0;
 
             // Check if they are marking as class teacher and someone else is already the class teacher
             if (isMarkingAsClassTeacher && activeClassItem && activeClassItem.class_teacher_id && activeClassItem.class_teacher_id !== selectedTeacherId) {
@@ -572,7 +581,8 @@ const Allocations = () => {
                     allocation_type: activeAllocType,
                     is_class_teacher: isMarkingAsClassTeacher,
                     is_online: isOnlineSubject ? 1 : 0,
-                    conduct_in_teacher_dept: isConductInTeacherDept ? 1 : 0
+                    conduct_in_teacher_dept: isConductInTeacherDept ? 1 : 0,
+                    combined_theory_slots: combinedTheorySlots
                 };
                 await api.post('/allocations', payload);
                 showSuccess('Teacher assigned successfully');
@@ -581,7 +591,8 @@ const Allocations = () => {
                     teacher_id: selectedTeacherId,
                     is_class_teacher: isMarkingAsClassTeacher,
                     is_online: isOnlineSubject ? 1 : 0,
-                    conduct_in_teacher_dept: isConductInTeacherDept ? 1 : 0
+                    conduct_in_teacher_dept: isConductInTeacherDept ? 1 : 0,
+                    combined_theory_slots: combinedTheorySlots
                 });
                 showSuccess('Assignment updated');
             }
@@ -1067,7 +1078,7 @@ const Allocations = () => {
                                                                                 <div className="fw-bold text-success small text-truncate w-100 mb-1" title={allocation.teacher_name}>
                                                                                     {allocation.teacher_name}
                                                                                 </div>
-                                                                                <div className="my-1">
+                                                                                <div className="my-1 d-flex flex-wrap justify-content-center gap-1">
                                                                                     <span 
                                                                                         className={`badge rounded-pill ${Number(allocation.is_online) === 1 ? 'bg-primary text-white shadow-sm' : 'bg-light text-muted border'}`} 
                                                                                         style={{ cursor: 'pointer', fontSize: '11px', transition: 'all 0.2s' }}
@@ -1080,6 +1091,15 @@ const Allocations = () => {
                                                                                         <i className={`bi ${Number(allocation.is_online) === 1 ? 'bi-wifi' : 'bi-wifi-off'} me-1`}></i>
                                                                                         {Number(allocation.is_online) === 1 ? 'Online' : 'Offline'}
                                                                                     </span>
+                                                                                    {allocType === 'theory' && Number(allocation.combined_theory_slots || 0) >= 2 && (
+                                                                                        <span
+                                                                                            className="badge rounded-pill"
+                                                                                            style={{ backgroundColor: '#ccfbf1', color: '#0f766e', border: '1px solid #5eead4', fontSize: '10px' }}
+                                                                                            title={`Generator schedules ${allocation.combined_theory_slots} consecutive slots together on Any Day`}
+                                                                                        >
+                                                                                            <i className="bi bi-layers-fill me-1"></i>{allocation.combined_theory_slots}-Slot Any-Day
+                                                                                        </span>
+                                                                                    )}
                                                                                 </div>
                                                                                 <div className="d-flex gap-3 mt-1">
                                                                                     <button className="btn btn-sm text-primary p-0 text-decoration-none shadow-none" onClick={() => openEditModal(allocation, sec, subject, allocType, classItem)} title="Edit">
@@ -1241,33 +1261,53 @@ const Allocations = () => {
                         {...register('teacher_id', { required: 'Teacher is required' })}
                     >
                         <option value="">Select a teacher...</option>
-                        {teachers.map(t => {
-                            const isLabFaculty = t.designation?.toLowerCase().includes('lab');
-                            let optionColor = '';
-                            if (activeAllocType === 'theory') {
-                                optionColor = isLabFaculty ? '#999999' : '#0d6efd'; // Gray for lab, Blue for theory
-                            } else {
-                                optionColor = isLabFaculty ? '#198754' : '#999999'; // Green for lab, Gray for theory
-                            }
-                            return (
-                                <option key={t.id} value={t.id} style={{ color: optionColor, fontWeight: 500 }}>
-                                    {t.full_name} ({t.designation || 'Faculty'}) - {(Number(t.total_theory_credits) + Number(t.total_lab_credits)).toFixed(2)} cr assigned
-                                </option>
-                            );
-                        })}
+                        {systemTeachers.length > 0 && (
+                            <optgroup label="Virtual / Online Mode (No Faculty Workload Credit)">
+                                {systemTeachers.map(st => (
+                                    <option key={st.id} value={st.id} style={{ color: '#0284c7', fontWeight: 700 }}>
+                                        Online (Virtual Class) — No Faculty Credit Applied
+                                    </option>
+                                ))}
+                            </optgroup>
+                        )}
+                        <optgroup label="Faculty Members">
+                            {teachers.map(t => {
+                                const isLabFaculty = t.designation?.toLowerCase().includes('lab');
+                                let optionColor = '';
+                                if (activeAllocType === 'theory') {
+                                    optionColor = isLabFaculty ? '#999999' : '#0d6efd'; // Gray for lab, Blue for theory
+                                } else {
+                                    optionColor = isLabFaculty ? '#198754' : '#999999'; // Green for lab, Gray for theory
+                                }
+                                return (
+                                    <option key={t.id} value={t.id} style={{ color: optionColor, fontWeight: 500 }}>
+                                        {t.full_name} ({t.designation || 'Faculty'}) - {(Number(t.total_theory_credits) + Number(t.total_lab_credits)).toFixed(2)} cr assigned
+                                    </option>
+                                );
+                            })}
+                        </optgroup>
                     </select>
                     {errors.teacher_id && <div className="invalid-feedback">{errors.teacher_id.message}</div>}
                 </div>
                 
-                <div className="form-check mb-2">
-                    <input className="form-check-input" type="checkbox" id="is_class_teacher" {...register('is_class_teacher')} />
-                    <label className="form-check-label text-dark fw-semibold" htmlFor="is_class_teacher">
-                        Mark as Class Teacher
-                    </label>
-                    <div className="form-text text-muted small">
-                        This will set the selected teacher as the main Class Teacher for the entire class. Each class can only have ONE Class Teacher. The latest selection will overwrite any existing Class Teacher. Please be careful.
+                {!systemTeachers.some(st => Number(st.id) === parseInt(watch('teacher_id'))) && (
+                    <div className="form-check mb-2">
+                        <input className="form-check-input" type="checkbox" id="is_class_teacher" {...register('is_class_teacher')} />
+                        <label className="form-check-label text-dark fw-semibold" htmlFor="is_class_teacher">
+                            Mark as Class Teacher
+                        </label>
+                        <div className="form-text text-muted small">
+                            This will set the selected teacher as the main Class Teacher for the entire class. Each class can only have ONE Class Teacher. The latest selection will overwrite any existing Class Teacher. Please be careful.
+                        </div>
                     </div>
-                </div>
+                )}
+
+                {systemTeachers.some(st => Number(st.id) === parseInt(watch('teacher_id'))) && (
+                    <div className="alert alert-info py-2 px-3 small mb-2">
+                        <i className="bi bi-wifi me-1"></i>
+                        <strong>Virtual Online Slot:</strong> Timetable reflects <strong>Online</strong> with zero faculty credit counted, and multiple concurrent Online slots can run at the same time. Uncheck <em>Conduct Online</em> below if this will use a physical classroom (e.g. projector / smart board).
+                    </div>
+                )}
 
                 <div className="form-check mb-2">
                     <input className="form-check-input" type="checkbox" id="is_online" {...register('is_online')} />
@@ -1278,6 +1318,22 @@ const Allocations = () => {
                         If checked, this subject will be scheduled for this teacher without requiring a physical classroom. Both timetable and allocations will clearly show it as Online.
                     </div>
                 </div>
+
+                {activeAllocType === 'theory' && (
+                    <div className="mb-3 p-2 rounded border" style={{ backgroundColor: '#f0fdfa', borderColor: '#99f6e4' }}>
+                        <label className="form-label fw-semibold small text-dark mb-1" htmlFor="combined_theory_slots">
+                            <i className="bi bi-layers-fill me-1 text-success"></i> Run Lectures Together (Any Day)
+                        </label>
+                        <select className="form-select form-select-sm" id="combined_theory_slots" {...register('combined_theory_slots')}>
+                            <option value={0}>Normal (1 lecture per day spread across days)</option>
+                            <option value={2}>2 Slots Together on Any Best Free Day (No Break Crossing)</option>
+                            <option value={3}>3 Slots Together on Any Best Free Day (No Break Crossing)</option>
+                        </select>
+                        <div className="form-text text-muted small">
+                            Kisi fixed din/time ko pin kiye bina generator poore week me best consecutive slots me ek sath schedule karega (preferences &amp; unavailable slots ka dhyan rakhte hue).
+                        </div>
+                    </div>
+                )}
 
                 {(() => {
                     const selectedTeacherId = watch('teacher_id');

@@ -4,19 +4,22 @@ import fs from 'fs';
 import csv from 'csv-parser';
 import * as xlsx from 'xlsx';
 import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+import { excludeSystemTeachersSql, isSystemTeacher } from '../utils/systemTeachers.js';
+import { ensureCombinedTheoryColumn, normalizeCombinedTheorySlots } from '../utils/allocationSchemaHelper.js';
 xlsx.set_fs(fs);
 
 // @route   GET /api/allocations
 // Get all allocations, optionally filtered by session_id, class_id, section_id
 export const getAllocations = async (req, res, next) => {
     try {
+        await ensureCombinedTheoryColumn(db);
         const { session_id, class_id, section_id, teacher_id } = req.query;
 
         let query = `
             SELECT ss.*, 
                    s.full_name as subject_name, s.short_code as subject_code, s.subject_type, s.total_credits, s.l_credit, s.t_credit, s.p_credit, s.is_nptel, s.nptel_mode, s.department_id as subject_department_id,
                    t.full_name as teacher_name, t.employee_code, t.photo,
-                   sec.section_name,
+                   sec.section_name, sec.mode as section_mode,
                    (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
                    c.program_name, c.semester, c.term_type,
                    sess.name as session_name
@@ -172,9 +175,10 @@ export const getAllocationMatrix = async (req, res, next) => {
         `, [department_id]);
 
         // 3. Fetch all current allocations for these sections
+        await ensureCombinedTheoryColumn(db);
         const sectionIds = sectionsData.map(s => s.section_id);
         const [allocationsData] = await db.query(`
-            SELECT ss.id as allocation_id, ss.section_id, ss.subject_id, ss.teacher_id, ss.allocation_type, ss.room_id, ss.is_online, ss.conduct_in_teacher_dept,
+            SELECT ss.id as allocation_id, ss.section_id, ss.subject_id, ss.teacher_id, ss.allocation_type, ss.room_id, ss.is_online, ss.conduct_in_teacher_dept, ss.combined_theory_slots,
                    t.full_name as teacher_name, t.short_name as teacher_short_name
             FROM section_subjects ss
             LEFT JOIN teachers t ON ss.teacher_id = t.id
@@ -279,9 +283,7 @@ export const getTeachersWorkload = async (req, res, next) => {
             LEFT JOIN sections sec ON ss.section_id = sec.id
             LEFT JOIN classes c ON sec.class_id = c.id ${session_id ? 'AND c.session_id = ?' : ''}
             WHERE t.is_active = 1
-              AND LOWER(t.full_name) NOT LIKE '%class teacher%' 
-              AND LOWER(t.short_name) NOT LIKE '%class teacher%'
-              AND LOWER(IFNULL(t.designation, '')) NOT LIKE '%class teacher%'
+              AND ${excludeSystemTeachersSql('t')}
         `;
         const params = [];
         if (session_id) params.push(session_id);
@@ -304,12 +306,14 @@ export const getTeachersWorkload = async (req, res, next) => {
 // @route   POST /api/allocations
 export const createAllocation = async (req, res, next) => {
     try {
+        await ensureCombinedTheoryColumn(db);
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
             return res.status(400).json({ success: false, errors: errors.array() });
         }
 
-        const { section_id, subject_id, teacher_id, allocation_type = 'theory', is_class_teacher, room_id = null, is_online = 0, conduct_in_teacher_dept = 0 } = req.body;
+        const { section_id, subject_id, teacher_id, allocation_type = 'theory', is_class_teacher, room_id = null, is_online = 0, conduct_in_teacher_dept = 0, combined_theory_slots = 0 } = req.body;
+        const normalizedCombined = normalizeCombinedTheorySlots(combined_theory_slots, allocation_type);
 
         // Check scope
         if (req.departmentId) {
@@ -328,22 +332,25 @@ export const createAllocation = async (req, res, next) => {
             const preservedRoomId = req.body.room_id !== undefined ? req.body.room_id : existing[0].room_id;
             // Self-heal: If an orphaned or hidden allocation exists, update it instead of failing
             await db.query(
-                'UPDATE section_subjects SET teacher_id = ?, room_id = ?, is_online = ?, conduct_in_teacher_dept = ? WHERE id = ?',
-                [teacher_id, preservedRoomId, is_online ? 1 : 0, conduct_in_teacher_dept ? 1 : 0, existing[0].id]
+                'UPDATE section_subjects SET teacher_id = ?, room_id = ?, is_online = ?, conduct_in_teacher_dept = ?, combined_theory_slots = ? WHERE id = ?',
+                [teacher_id, preservedRoomId, is_online ? 1 : 0, conduct_in_teacher_dept ? 1 : 0, normalizedCombined, existing[0].id]
             );
             
             if (is_class_teacher) {
-                const [secRows] = await db.query('SELECT class_id FROM sections WHERE id = ?', [section_id]);
-                if (secRows.length > 0) {
-                    await db.query('UPDATE classes SET class_teacher_id = ? WHERE id = ?', [teacher_id, secRows[0].class_id]);
+                const [tCheck] = await db.query('SELECT id, full_name, short_name, employee_code FROM teachers WHERE id = ? LIMIT 1', [teacher_id]);
+                if (tCheck.length > 0 && !isSystemTeacher(tCheck[0])) {
+                    const [secRows] = await db.query('SELECT class_id FROM sections WHERE id = ?', [section_id]);
+                    if (secRows.length > 0) {
+                        await db.query('UPDATE classes SET class_teacher_id = ? WHERE id = ?', [teacher_id, secRows[0].class_id]);
+                    }
                 }
             }
             return res.status(200).json({ success: true, message: 'Allocation updated successfully (self-healed)', id: existing[0].id });
         }
 
         const [result] = await db.query(
-            'INSERT INTO section_subjects (section_id, subject_id, teacher_id, allocation_type, room_id, is_online, conduct_in_teacher_dept) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [section_id, subject_id, teacher_id, allocation_type, room_id, is_online ? 1 : 0, conduct_in_teacher_dept ? 1 : 0]
+            'INSERT INTO section_subjects (section_id, subject_id, teacher_id, allocation_type, room_id, is_online, conduct_in_teacher_dept, combined_theory_slots) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [section_id, subject_id, teacher_id, allocation_type, room_id, is_online ? 1 : 0, conduct_in_teacher_dept ? 1 : 0, normalizedCombined]
         );
 
         if (is_class_teacher) {
@@ -362,17 +369,18 @@ export const createAllocation = async (req, res, next) => {
 // @route   PUT /api/allocations/:id
 export const updateAllocation = async (req, res, next) => {
     try {
+        await ensureCombinedTheoryColumn(db);
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
             return res.status(400).json({ success: false, errors: errors.array() });
         }
 
         const { id } = req.params;
-        const { teacher_id, is_class_teacher, is_online = 0, conduct_in_teacher_dept = 0 } = req.body;
+        const { teacher_id, is_class_teacher, is_online = 0, conduct_in_teacher_dept = 0, combined_theory_slots } = req.body;
         
         // Check scope
         const [allocRows] = await db.query(
-            'SELECT ss.id, ss.room_id, c.department_id FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE ss.id = ?',
+            'SELECT ss.id, ss.room_id, ss.allocation_type, ss.combined_theory_slots, c.department_id FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE ss.id = ?',
             [id]
         );
         if (allocRows.length === 0) {
@@ -383,10 +391,13 @@ export const updateAllocation = async (req, res, next) => {
         }
 
         const finalRoomId = req.body.room_id !== undefined ? req.body.room_id : allocRows[0].room_id;
+        const finalCombined = combined_theory_slots !== undefined
+            ? normalizeCombinedTheorySlots(combined_theory_slots, allocRows[0].allocation_type)
+            : Number(allocRows[0].combined_theory_slots || 0);
 
         const [result] = await db.query(
-            'UPDATE section_subjects SET teacher_id = ?, room_id = ?, is_online = ?, conduct_in_teacher_dept = ? WHERE id = ?',
-            [teacher_id, finalRoomId, is_online ? 1 : 0, conduct_in_teacher_dept ? 1 : 0, id]
+            'UPDATE section_subjects SET teacher_id = ?, room_id = ?, is_online = ?, conduct_in_teacher_dept = ?, combined_theory_slots = ? WHERE id = ?',
+            [teacher_id, finalRoomId, is_online ? 1 : 0, conduct_in_teacher_dept ? 1 : 0, finalCombined, id]
         );
 
         if (result.affectedRows === 0) {
@@ -394,16 +405,19 @@ export const updateAllocation = async (req, res, next) => {
         }
 
         if (is_class_teacher) {
-            // Get the class_id from the allocation
-            const [allocRows] = await db.query(`
-                SELECT sec.class_id 
-                FROM section_subjects ss
-                JOIN sections sec ON ss.section_id = sec.id
-                WHERE ss.id = ?
-            `, [id]);
-            
-            if (allocRows.length > 0) {
-                await db.query('UPDATE classes SET class_teacher_id = ? WHERE id = ?', [teacher_id, allocRows[0].class_id]);
+            const [tCheck] = await db.query('SELECT id, full_name, short_name, employee_code FROM teachers WHERE id = ? LIMIT 1', [teacher_id]);
+            if (tCheck.length > 0 && !isSystemTeacher(tCheck[0])) {
+                // Get the class_id from the allocation
+                const [allocRows] = await db.query(`
+                    SELECT sec.class_id 
+                    FROM section_subjects ss
+                    JOIN sections sec ON ss.section_id = sec.id
+                    WHERE ss.id = ?
+                `, [id]);
+                
+                if (allocRows.length > 0) {
+                    await db.query('UPDATE classes SET class_teacher_id = ? WHERE id = ?', [teacher_id, allocRows[0].class_id]);
+                }
             }
         }
 
@@ -436,6 +450,43 @@ export const toggleOnlineStatus = async (req, res, next) => {
         }
 
         res.json({ success: true, message: `Allocation marked as ${is_online ? 'Online' : 'Offline'} successfully`, is_online: is_online ? 1 : 0 });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   PATCH /api/allocations/:id/combined-block
+// Toggles "Run 2 / 3 Slots Together (Any Day)" for a Theory allocation
+export const toggleCombinedBlock = async (req, res, next) => {
+    try {
+        await ensureCombinedTheoryColumn(db);
+        const { id } = req.params;
+        const { combined_theory_slots } = req.body;
+
+        const [allocRows] = await db.query(
+            'SELECT ss.id, ss.allocation_type, c.department_id FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE ss.id = ?',
+            [id]
+        );
+        if (allocRows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Allocation not found' });
+        }
+        if (req.departmentId && allocRows[0].department_id !== req.departmentId) {
+            return res.status(403).json({ success: false, message: 'Forbidden' });
+        }
+        if (String(allocRows[0].allocation_type || '').toLowerCase() === 'lab') {
+            return res.status(400).json({ success: false, message: 'Combined theory block applies to Theory allocations only.' });
+        }
+
+        const normalized = normalizeCombinedTheorySlots(combined_theory_slots, allocRows[0].allocation_type);
+        await db.query('UPDATE section_subjects SET combined_theory_slots = ? WHERE id = ?', [normalized, id]);
+
+        res.json({
+            success: true,
+            combined_theory_slots: normalized,
+            message: normalized >= 2
+                ? `Any-Day ${normalized}-Slot Combined mode enabled`
+                : 'Any-Day Combined mode turned off (normal 1/day spread)'
+        });
     } catch (error) {
         next(error);
     }

@@ -8,6 +8,7 @@ import {
     createAllocation, 
     updateAllocation, 
     toggleOnlineStatus,
+    toggleCombinedBlock,
     deleteAllocation,
     bulkTemplate,
     bulkUpload,
@@ -42,7 +43,8 @@ router.get('/teachers-workload', getTeachersWorkload);
 
 router.post('/', hasPermission('manage_allocations'), validateAllocation, createAllocation);
 router.put('/:id', hasPermission('manage_allocations'), validateUpdate, updateAllocation);
-router.patch('/:id/toggle-online', hasPermission('manage_allocations'), toggleOnlineStatus);
+router.patch('/:id/toggle-online', hasPermission('manage_allocations', 'manage_timetable'), toggleOnlineStatus);
+router.patch('/:id/combined-block', hasPermission('manage_allocations', 'manage_timetable'), toggleCombinedBlock);
 router.delete('/clear/all', hasPermission('manage_allocations'), clearAllocations);
 router.delete('/:id', hasPermission('manage_allocations'), deleteAllocation);
 
