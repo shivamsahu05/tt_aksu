@@ -59,6 +59,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
     const [selectedTeacher, setSelectedTeacher] = useState('');
     const [preferences, setPreferences] = useState([]); // Array of {day_id, time_slot_id, preference_type, subject_id?, section_id?}
     const [allocations, setAllocations] = useState([]); // Array of teacher's assigned subjects
+    const [deptOnlineAllocs, setDeptOnlineAllocs] = useState([]); // Other Online/MOOC subjects in dept assigned to specific faculty
     const [selectedTarget, setSelectedTarget] = useState(null); // null = General (All Subjects), or { subject_id, section_id, ... }
     const [paintMode, setPaintMode] = useState('preferred_theory');
     const [theorySlotSpan, setTheorySlotSpan] = useState(1); // 1 = spread (normal), 2 or 3 = combined consecutive block on same day
@@ -105,7 +106,12 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                 : [];
             // Include the Virtual 'Online' placeholder teacher so Online / MOOC subjects assigned to Online can be given preferred slots (e.g. 09:30)
             const sysOnline = (sysRes.data?.data || [])
-                .filter(st => st.employee_code === 'SYS_ONLINE' || String(st.short_name || '').toUpperCase() === 'ONLINE' || String(st.full_name || '').trim().toLowerCase() === 'online')
+                .filter(st => {
+                    const code = String(st.employee_code || '').trim().toUpperCase();
+                    const shortN = String(st.short_name || '').trim().toUpperCase();
+                    const fullN = String(st.full_name || '').trim().toLowerCase();
+                    return code === 'SYS_ONLINE' || shortN === 'ONLINE' || fullN === 'online' || fullN === 'online virtual class';
+                })
                 .map(st => ({ ...st, is_online_placeholder: true }));
             const mergedTeachers = [
                 ...regularTeachers,
@@ -132,8 +138,9 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         } else {
             setPreferences([]);
             setAllocations([]);
+            setDeptOnlineAllocs([]);
         }
-    }, [selectedTeacher, selectedSession]);
+    }, [selectedTeacher, selectedSession, selectedDepartment]);
 
     const isDailyMode = Boolean(dailyDayName) || Array.isArray(dailyTeacherIds);
     const dailyDayObj = useMemo(() => {
@@ -184,21 +191,48 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
 
     const fetchPreferencesAndAllocations = async () => {
         try {
+            const pickedTeacher = visibleTeachers.find(t => String(t.id) === String(selectedTeacher)) ||
+                teachers.find(t => String(t.id) === String(selectedTeacher));
+            const isVirtualOnlinePicked = Boolean(
+                pickedTeacher?.is_virtual_online ||
+                pickedTeacher?.is_online_placeholder ||
+                String(pickedTeacher?.employee_code || '').toUpperCase() === 'SYS_ONLINE' ||
+                String(pickedTeacher?.short_name || '').toUpperCase() === 'ONLINE' ||
+                ['online', 'online virtual class'].includes(String(pickedTeacher?.full_name || '').trim().toLowerCase())
+            );
             const allocUrl = selectedSession
                 ? `/allocations?teacher_id=${selectedTeacher}&session_id=${selectedSession}`
                 : `/allocations?teacher_id=${selectedTeacher}`;
-            const [prefRes, allocRes] = await Promise.all([
+            const deptAllocUrl = isVirtualOnlinePicked && selectedSession
+                ? `/allocations?session_id=${selectedSession}${selectedDepartment ? `&department_id=${selectedDepartment}` : ''}`
+                : null;
+            const [prefRes, allocRes, deptAllocRes] = await Promise.all([
                 api.get(`/teachers/preferences/${selectedTeacher}`),
-                api.get(allocUrl)
+                api.get(allocUrl),
+                deptAllocUrl ? api.get(deptAllocUrl).catch(() => ({ data: { success: false, data: [] } })) : Promise.resolve(null)
             ]);
             if (prefRes.data.success) setPreferences(prefRes.data.data);
             if (allocRes.data.success) {
-                const allocData = allocRes.data.data || [];
+                let allocData = allocRes.data.data || [];
+                if (isVirtualOnlinePicked && selectedDepartment) {
+                    const deptScoped = allocData.filter(a => !a.department_id || Number(a.department_id) === Number(selectedDepartment));
+                    if (deptScoped.length > 0) allocData = deptScoped;
+                }
                 setAllocations(allocData);
                 const hasTh = allocData.some(a => ['theory', 'both'].includes(String(a.allocation_type || '').toLowerCase()) || Number(a.weekly_lectures || 0) > 0);
                 const hasLb = allocData.some(a => ['lab', 'both'].includes(String(a.allocation_type || '').toLowerCase()) || Number(a.weekly_practicals || 0) > 0);
                 if (!hasTh && hasLb) setPaintMode('preferred_lab');
                 else setPaintMode('preferred_theory');
+            }
+            if (deptAllocRes?.data?.success) {
+                const otherOnline = (deptAllocRes.data.data || []).filter(a => {
+                    if (Number(a.teacher_id) === Number(selectedTeacher)) return false;
+                    const isMooc = Number(a.is_nptel) === 1 || (a.nptel_mode && a.nptel_mode !== 'NONE') || /nptel|mooc|swayam/i.test(`${a.subject_name || ''} ${a.subject_code || ''}`);
+                    return Number(a.is_online) === 1 || String(a.section_mode || '').toLowerCase() === 'online' || isMooc;
+                });
+                setDeptOnlineAllocs(otherOnline);
+            } else {
+                setDeptOnlineAllocs([]);
             }
         } catch (error) {
             toast.error('Failed to load teacher data');
@@ -665,7 +699,14 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
 
         return filtered
             .map(t => {
-                const isVirtualOnline = Boolean(t.is_online_placeholder || t.employee_code === 'SYS_ONLINE' || String(t.short_name || '').toUpperCase() === 'ONLINE');
+                const fullLower = String(t.full_name || '').trim().toLowerCase();
+                const isVirtualOnline = Boolean(
+                    t.is_online_placeholder ||
+                    String(t.employee_code || '').toUpperCase() === 'SYS_ONLINE' ||
+                    String(t.short_name || '').toUpperCase() === 'ONLINE' ||
+                    fullLower === 'online' ||
+                    fullLower === 'online virtual class'
+                );
                 const isPrimary = !isVirtualOnline && (deptNum ? Number(t.department_id) === deptNum : true);
                 return {
                     ...t,
@@ -722,7 +763,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         if (!found) return null;
         return {
             value: String(found.id),
-            label: `${found.full_name} (${found.designation || 'Faculty'})`,
+            label: found.is_virtual_online ? 'Online (Virtual / MOOC Courses)' : `${found.full_name} (${found.designation || 'Faculty'})`,
             teacher: found
         };
     }, [selectedTeacher, visibleTeachers]);
@@ -950,7 +991,13 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
             const tId = row.teacher_id;
             if (!byTeacher[tId]) {
                 const tDeptId = row.teacher_department_id ? Number(row.teacher_department_id) : null;
-                const isVirtualOnline = Boolean(row.employee_code === 'SYS_ONLINE' || String(row.short_name || '').toUpperCase() === 'ONLINE');
+                const fullLower = String(row.full_name || '').trim().toLowerCase();
+                const isVirtualOnline = Boolean(
+                    String(row.employee_code || '').toUpperCase() === 'SYS_ONLINE' ||
+                    String(row.short_name || '').toUpperCase() === 'ONLINE' ||
+                    fullLower === 'online' ||
+                    fullLower === 'online virtual class'
+                );
                 const isVisiting = Boolean(!isVirtualOnline && deptNum && tDeptId && tDeptId !== deptNum);
                 byTeacher[tId] = {
                     name: row.full_name,
@@ -1397,7 +1444,10 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                 )}
                                             </div>
                                             {visibleAllocations.length === 0 ? (
-                                                <div className="text-muted small">No subjects assigned to this teacher{dailyDayObj ? ` on ${dailyDayObj.name}` : ' yet'}.</div>
+                                                <div className="text-muted small">
+                                                    No subjects directly assigned to {selectedTeacherOption?.teacher?.is_virtual_online ? 'Online placeholder' : 'this teacher'}{dailyDayObj ? ` on ${dailyDayObj.name}` : ' yet'}.
+                                                    {selectedTeacherOption?.teacher?.is_virtual_online && ' You can set general timing below via All Subjects, or pick a faculty-assigned Online/MOOC subject below.'}
+                                                </div>
                                             ) : (
                                                 <div className="d-flex flex-wrap gap-2">
                                                     <button
@@ -1527,6 +1577,32 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                             </button>
                                                         );
                                                     })}
+                                                </div>
+                                            )}
+
+                                            {selectedTeacherOption?.teacher?.is_virtual_online && deptOnlineAllocs.length > 0 && (
+                                                <div className="mt-2 pt-2 border-top">
+                                                    <div className="small fw-semibold text-info-emphasis mb-1">
+                                                        <i className="bi bi-wifi me-1"></i>Other Faculty Online / MOOC Subjects in Department ({deptOnlineAllocs.length}) — click to configure that teacher&apos;s slot:
+                                                    </div>
+                                                    <div className="d-flex flex-wrap gap-1">
+                                                        {deptOnlineAllocs.map(oa => (
+                                                            <button
+                                                                key={`oa-${oa.id}`}
+                                                                type="button"
+                                                                className="btn btn-sm py-1 px-2 border bg-white text-start"
+                                                                style={{ fontSize: '0.73rem', borderColor: '#7dd3fc' }}
+                                                                onClick={() => {
+                                                                    setSelectedTeacher(String(oa.teacher_id));
+                                                                }}
+                                                                title={`Jump to ${oa.teacher_name} (${oa.subject_code})`}
+                                                            >
+                                                                <span className="fw-bold text-dark">{oa.subject_code}</span>
+                                                                <span className="text-muted ms-1">• {oa.program_name} ({oa.semester})</span>
+                                                                <span className="badge ms-1" style={{ backgroundColor: '#e0f2fe', color: '#0369a1' }}>{oa.teacher_name}</span>
+                                                            </button>
+                                                        ))}
+                                                    </div>
                                                 </div>
                                             )}
 

@@ -65,7 +65,7 @@ export const getDepartmentTeacherPreferences = async (req, res, next) => {
             LEFT JOIN classes cls ON sec.class_id = cls.id
         `;
         const params = [];
-        const includeRegularOrOnlineSql = `((${excludeSystemTeachersSql('t')}) OR t.employee_code = 'SYS_ONLINE' OR UPPER(TRIM(t.short_name)) = 'ONLINE')`;
+        const includeRegularOrOnlineSql = `((${excludeSystemTeachersSql('t')}) OR t.employee_code = 'SYS_ONLINE' OR UPPER(TRIM(COALESCE(t.short_name, ''))) = 'ONLINE' OR LOWER(TRIM(COALESCE(t.full_name, ''))) IN ('online', 'online virtual class'))`;
         if (deptId && deptId !== 'all') {
             const deptNum = Number(deptId);
             const deptStrJson = JSON.stringify(String(deptId));
@@ -73,8 +73,9 @@ export const getDepartmentTeacherPreferences = async (req, res, next) => {
             query += `
                 WHERE ${includeRegularOrOnlineSql} AND (
                     (
-                        t.employee_code != 'SYS_ONLINE'
+                        COALESCE(t.employee_code, '') != 'SYS_ONLINE'
                         AND UPPER(TRIM(COALESCE(t.short_name, ''))) != 'ONLINE'
+                        AND LOWER(TRIM(COALESCE(t.full_name, ''))) NOT IN ('online', 'online virtual class')
                         AND t.department_id = ?
                     )
                     OR (

@@ -13,7 +13,7 @@ xlsx.set_fs(fs);
 export const getAllocations = async (req, res, next) => {
     try {
         await ensureCombinedTheoryColumn(db);
-        const { session_id, class_id, section_id, teacher_id } = req.query;
+        const { session_id, class_id, section_id, teacher_id, department_id } = req.query;
 
         let query = `
             SELECT ss.*, 
@@ -21,6 +21,7 @@ export const getAllocations = async (req, res, next) => {
                    t.full_name as teacher_name, t.employee_code, t.photo,
                    sec.section_name, sec.mode as section_mode,
                    (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
+                   c.department_id as department_id,
                    c.program_name, c.semester, c.term_type,
                    sess.name as session_name
             FROM section_subjects ss
@@ -49,6 +50,11 @@ export const getAllocations = async (req, res, next) => {
         if (teacher_id) {
             whereConditions.push('ss.teacher_id = ?');
             params.push(teacher_id);
+        }
+
+        if (department_id && !req.departmentId) {
+            whereConditions.push('c.department_id = ?');
+            params.push(department_id);
         }
 
         if (whereConditions.length > 0) {

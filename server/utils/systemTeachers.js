@@ -23,7 +23,7 @@ export const isOnlinePlaceholderTeacher = (row) => {
     const name = String(row.full_name || row.teacher_name || '').trim().toLowerCase();
     const short = String(row.short_name || row.teacher_short_name || '').trim().toLowerCase();
     const code = String(row.employee_code || '').trim().toLowerCase();
-    return name === 'online' || short === 'online' || code === 'sys_online';
+    return name === 'online' || name === 'online virtual class' || short === 'online' || code === 'sys_online';
 };
 
 export const isSystemTeacher = (row) => isClassTeacherPlaceholder(row) || isOnlinePlaceholderTeacher(row);
@@ -36,7 +36,7 @@ export const isSystemTeacher = (row) => isClassTeacherPlaceholder(row) || isOnli
 export const excludeSystemTeachersSql = (alias = 't') => {
     const col = (name) => (alias ? `${alias}.${name}` : name);
     return `(
-        LOWER(TRIM(COALESCE(${col('full_name')}, ''))) NOT IN ('class teacher', 'online')
+        LOWER(TRIM(COALESCE(${col('full_name')}, ''))) NOT IN ('class teacher', 'online', 'online virtual class')
         AND LOWER(TRIM(COALESCE(${col('short_name')}, ''))) NOT IN ('class teacher', 'online')
         AND LOWER(TRIM(COALESCE(${col('employee_code')}, ''))) NOT IN ('sys_ct', 'sys_online')
     )`;
