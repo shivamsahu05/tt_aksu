@@ -130,9 +130,31 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     if (uniqueSections.size === sectionIds.length && allocs.length === sectionIds.length) {
                         const uniqueTeachers = new Set(allocs.map(a => a.teacher_id));
                         if (uniqueSections.size > 1 && uniqueTeachers.size === 1) {
+                            const repType = String(allocs[0]?.allocation_type || '').toLowerCase();
+                            if (repType !== 'lab') {
+                                const counts = allocs.map(a => Number(a.weekly_lectures || 0));
+                                const minL = Math.min(...counts);
+                                const maxL = Math.max(...counts);
+                                if (minL !== maxL) {
+                                    if (minL > 0) {
+                                        blocks.push({ isShared: true, allocations: allocs, explicitLectureCount: minL });
+                                    }
+                                    allocs.forEach(a => {
+                                        const c = Number(a.weekly_lectures || 0);
+                                        if (c > minL) {
+                                            blocks.push({ isShared: false, allocations: [a], explicitLectureCount: c - minL });
+                                        }
+                                    });
+                                    continue;
+                                }
+                            }
                             blocks.push({ isShared: true, allocations: allocs });
                         } else {
-                            blocks.push({ isShared: false, allocations: allocs });
+                            // Different teachers assigned across merged sections: emit separate per-section blocks
+                            // so each teacher schedules freely without blocking partner sections (and pairs via post-pass when possible).
+                            allocs.forEach(alloc => {
+                                blocks.push({ isShared: false, allocations: [alloc] });
+                            });
                         }
                     } else {
                         allocs.forEach(alloc => {
@@ -477,6 +499,18 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
             if (preferredRoomId && !isBusy(preferredRoomId)) return preferredRoomId;
 
+            const sameDayUsedRooms = new Set();
+            if (Array.isArray(context.sections) || context.sections instanceof Map) {
+                for (const e of newEntries) {
+                    if (e.day_id === dayId && e.room_id && !e.lab_group_id && !e.isLibrary && !e.isSelfLearning) {
+                        const eSec = context.sections.get(e.section_id);
+                        if (eSec && eSec.home_room_id === preferredRoomId) {
+                            sameDayUsedRooms.add(e.room_id);
+                        }
+                    }
+                }
+            }
+
             let effDeptId = targetDeptId ? Number(targetDeptId) : null;
             if (!effDeptId && preferredRoomId) {
                 const prefRoom = context.rooms.get(preferredRoomId);
@@ -500,6 +534,9 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 return true;
             });
             candidates.sort((a, b) => {
+                const usedA = sameDayUsedRooms.has(a.id) ? 0 : 1;
+                const usedB = sameDayUsedRooms.has(b.id) ? 0 : 1;
+                if (usedA !== usedB) return usedA - usedB;
                 if (effDeptId) {
                     const aDepts = Array.isArray(a.department_ids) && a.department_ids.length > 0 ? a.department_ids.map(Number) : (a.department_id ? [Number(a.department_id)] : []);
                     const bDepts = Array.isArray(b.department_ids) && b.department_ids.length > 0 ? b.department_ids.map(Number) : (b.department_id ? [Number(b.department_id)] : []);
@@ -952,6 +989,31 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             };
 
             const getLabUsageCount = (roomId) => newEntries.filter(e => e.room_id === roomId).length;
+            const slotObjByIdForRoom = new Map(validSlots.map(s => [s.id, s]));
+            const targetSlotOrdForRoom = slotObjByIdForRoom.get(slotId)?.slot_order || -1;
+            const sameDayRoomFreq = new Map();
+            const adjacentSameDayRooms = new Set();
+            if (subjectType === 'theory' && sectionId && dayId) {
+                for (const e of newEntries) {
+                    if (e.section_id === sectionId && e.day_id === dayId && e.room_id && !e.lab_group_id && !e.isLibrary && !e.isSelfLearning) {
+                        sameDayRoomFreq.set(e.room_id, (sameDayRoomFreq.get(e.room_id) || 0) + 1);
+                        const eOrd = slotObjByIdForRoom.get(e.time_slot_id)?.slot_order || -1;
+                        if (targetSlotOrdForRoom > 0 && eOrd > 0 && Math.abs(eOrd - targetSlotOrdForRoom) === 1) {
+                            adjacentSameDayRooms.add(e.room_id);
+                        }
+                    }
+                }
+            }
+            const compareSameDayRoomAffinity = (roomA, roomB) => {
+                if (subjectType !== 'theory') return 0;
+                const adjA = adjacentSameDayRooms.has(roomA.id) ? 1 : 0;
+                const adjB = adjacentSameDayRooms.has(roomB.id) ? 1 : 0;
+                if (adjA !== adjB) return adjB - adjA;
+                const fA = sameDayRoomFreq.get(roomA.id) || 0;
+                const fB = sameDayRoomFreq.get(roomB.id) || 0;
+                if (fA !== fB) return fB - fA;
+                return 0;
+            };
 
             // Pass 1: Matching room type & building (or cross-building domain lab when missing in building), dept/shared preferred, capacity >= requiredCapacity, not home room
             const pass1 = [];
@@ -971,6 +1033,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     const bldgB = (!requiredBuildingId || Number(b.room.building_id) === Number(requiredBuildingId)) ? 0 : 1;
                     if (bldgA !== bldgB) return bldgA - bldgB;
                     if (a.compat.isDomainMatch !== b.compat.isDomainMatch) return a.compat.isDomainMatch ? -1 : 1;
+                    const affDiff = compareSameDayRoomAffinity(a.room, b.room);
+                    if (affDiff !== 0) return affDiff;
                     const rDiff = rankBuildingRoom(a.room) - rankBuildingRoom(b.room);
                     if (rDiff !== 0) return rDiff;
                     const sfDiff = compareSmartAndFloor(a.room, b.room);
@@ -999,7 +1063,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             };
 
             // Pass 2: Matching room type & building, dept/shared preferred, capacity >= requiredCapacity
-            // Prioritize home rooms whose owner class is currently in a Lab / elsewhere before idle home rooms!
+            // Prioritize same-day sticky room & home rooms whose owner class is currently in a Lab / elsewhere!
             const pass2 = [];
             for (const [roomId, room] of context.rooms.entries()) {
                 if (!isRoomEligibleForType(room)) continue;
@@ -1013,13 +1077,15 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             }
             if (pass2.length > 0) {
                 pass2.sort((a, b) => {
-                    const vacA = isHomeRoomSafelyVacant(a.room.id, dayId, slotId) ? 0 : 1;
-                    const vacB = isHomeRoomSafelyVacant(b.room.id, dayId, slotId) ? 0 : 1;
-                    if (vacA !== vacB) return vacA - vacB;
                     const bldgA = (!requiredBuildingId || Number(a.room.building_id) === Number(requiredBuildingId)) ? 0 : 1;
                     const bldgB = (!requiredBuildingId || Number(b.room.building_id) === Number(requiredBuildingId)) ? 0 : 1;
                     if (bldgA !== bldgB) return bldgA - bldgB;
                     if (a.compat.isDomainMatch !== b.compat.isDomainMatch) return a.compat.isDomainMatch ? -1 : 1;
+                    const affDiff = compareSameDayRoomAffinity(a.room, b.room);
+                    if (affDiff !== 0) return affDiff;
+                    const vacA = isHomeRoomSafelyVacant(a.room.id, dayId, slotId) ? 0 : 1;
+                    const vacB = isHomeRoomSafelyVacant(b.room.id, dayId, slotId) ? 0 : 1;
+                    if (vacA !== vacB) return vacA - vacB;
                     const rDiff = rankBuildingRoom(a.room) - rankBuildingRoom(b.room);
                     if (rDiff !== 0) return rDiff;
                     const sfDiff = compareSmartAndFloor(a.room, b.room);
@@ -1104,161 +1170,161 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
         // 0 & 1. Theory scheduling helper (runs right AFTER scarce Labs claim standard windows)
         const scheduleAllTheory = () => {
-        // 0. Schedule Parallel Theory Elective Bundles (2+ electives in the same elective_group share the SAME time slot with distinct rooms & teachers)
-        const unplacedSingleTheoryFallback = [];
-        for (const pBundle of parallelTheoryBundles) {
-            const getTrackReq = (tr) => {
-                if (isNptelCourse(tr)) return 1;
-                return tr.allocations[0]?.weekly_lectures || 0;
-            };
-            const maxReq = Math.max(...pBundle.tracks.map(getTrackReq));
+            // 0. Schedule Parallel Theory Elective Bundles (2+ electives in the same elective_group share the SAME time slot with distinct rooms & teachers)
+            const unplacedSingleTheoryFallback = [];
+            for (const pBundle of parallelTheoryBundles) {
+                const getTrackReq = (tr) => {
+                    if (isNptelCourse(tr)) return 1;
+                    return tr.allocations[0]?.weekly_lectures || 0;
+                };
+                const maxReq = Math.max(...pBundle.tracks.map(getTrackReq));
 
-            for (let i = 0; i < maxReq; i++) {
-                const activeTracks = pBundle.tracks.filter((tr) => i < getTrackReq(tr));
-                if (activeTracks.length === 0) continue;
+                for (let i = 0; i < maxReq; i++) {
+                    const activeTracks = pBundle.tracks.filter((tr) => i < getTrackReq(tr));
+                    if (activeTracks.length === 0) continue;
 
-                const jointAllocs = activeTracks.flatMap((t) => t.allocations);
-                const jointIsOnline = activeTracks.every((t) => t.allocations.some((a) => isOnlineAlloc(a)) || isNptelCourse(t));
-                let scheduled = false;
+                    const jointAllocs = activeTracks.flatMap((t) => t.allocations);
+                    const jointIsOnline = activeTracks.every((t) => t.allocations.some((a) => isOnlineAlloc(a)) || isNptelCourse(t));
+                    let scheduled = false;
 
-                const validSlotsForBundle = [];
-                for (const day of validDays) {
-                    const hasAnyToday = jointAllocs.some((alloc) =>
-                        newEntries.some((e) => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id)
-                    );
-                    if (hasAnyToday) continue;
+                    const validSlotsForBundle = [];
+                    for (const day of validDays) {
+                        const hasAnyToday = jointAllocs.some((alloc) =>
+                            newEntries.some((e) => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id)
+                        );
+                        if (hasAnyToday) continue;
 
-                    const secId = jointAllocs[0].section_id;
-                    const secDailySlots = new Set(
-                        newEntries.filter((e) => e.section_id === secId && e.day_id === day.id && !e.isLibrary).map((e) => e.time_slot_id)
-                    ).size;
-                    const teacherIds = [...new Set(jointAllocs.map((a) => a.teacher_id))];
-                    const teacherDailySlots = newEntries.filter((e) => teacherIds.includes(e.teacher_id) && e.day_id === day.id).length;
-
-                    for (const slot of validSlots) {
-                        let anyUnavailable = false;
-                        let prefCount = 0;
-                        let exactPrefCount = 0;
-                        let anyLabReserved = false;
-
-                        for (const alloc of jointAllocs) {
-                            const tPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
-                            const ev = evaluateTeacherSlotPref(tPrefs, day.id, slot.id, alloc.subject_id, alloc.section_id, 'theory');
-                            if (ev.isUnavailable) anyUnavailable = true;
-                            if (ev.isPreferredExact) exactPrefCount++;
-                            if (ev.isPreferredExact || ev.isPreferredGeneral) prefCount++;
-                            if (ev.isWrongType) anyLabReserved = true;
-                        }
-                        if (anyUnavailable) continue;
-
-                        const [startHour] = slot.start_time.split(':').map(Number);
-                        validSlotsForBundle.push({
-                            day,
-                            slot,
-                            exactPrefCount,
-                            prefCount,
-                            anyLabReserved,
-                            secDailySlots,
-                            teacherDailySlots,
-                            startHour
-                        });
-                    }
-                }
-
-                validSlotsForBundle.sort((a, b) => {
-                    const score = (item) => {
-                        let s = 0;
-                        const hasPref = item.exactPrefCount > 0 || item.prefCount > 0;
-                        s += item.exactPrefCount * (jointIsOnline ? 65000 : 35000);
-                        s += item.prefCount * (jointIsOnline ? 40000 : 20000);
-                        if (item.anyLabReserved) s -= 15000;
-                        if (jointIsOnline && !hasPref) {
-                            if (isOnlineSlot(item.slot)) s += 50000; else s -= 30000;
-                        }
                         const secId = jointAllocs[0].section_id;
-                        s += getContinuityScore(secId, item.day.id, item.slot.slot_order);
-                        const secTotalDaily = new Set(
-                            newEntries.filter((e) => e.section_id === secId && e.day_id === item.day.id && !e.isLibrary).map((e) => e.time_slot_id)
+                        const secDailySlots = new Set(
+                            newEntries.filter((e) => e.section_id === secId && e.day_id === day.id && !e.isLibrary).map((e) => e.time_slot_id)
                         ).size;
-                        if (secTotalDaily >= 6) s -= 100000;
-                        if (item.secDailySlots === 0) s += 10000;
-                        else if (item.secDailySlots === 1) s += 14000;
-                        else s += 5000;
-                        s += getDayBalanceScore(item.teacherDailySlots) * 0.5;
-                        return s;
-                    };
-                    return score(b) - score(a);
-                });
+                        const teacherIds = [...new Set(jointAllocs.map((a) => a.teacher_id))];
+                        const teacherDailySlots = newEntries.filter((e) => teacherIds.includes(e.teacher_id) && e.day_id === day.id).length;
 
-                for (const strictPass of [2, 1, 0]) {
-                    if (scheduled) break;
-                    for (const { day, slot } of validSlotsForBundle) {
-                        if (scheduled) break;
+                        for (const slot of validSlots) {
+                            let anyUnavailable = false;
+                            let prefCount = 0;
+                            let exactPrefCount = 0;
+                            let anyLabReserved = false;
 
-                        let allTracksValid = true;
-                        let totalPushed = 0;
-                        const usedRoomsInSlot = new Set();
-
-                        for (const tr of activeTracks) {
-                            const trIsOnline = tr.allocations.some((a) => isOnlineAlloc(a)) || isNptelCourse(tr);
-                            const reqCapShared = tr.allocations.reduce((sum, a) => sum + getEffectiveSectionStrength(a), 0);
-
-                            let sharedRoomId = null;
-                            if (tr.isShared && !trIsOnline) {
-                                sharedRoomId = findRoom(tr.allocations, 'theory', day.id, slot.id, reqCapShared, trIsOnline, null, strictPass, usedRoomsInSlot);
-                                if (!sharedRoomId) { allTracksValid = false; break; }
-                                usedRoomsInSlot.add(sharedRoomId);
+                            for (const alloc of jointAllocs) {
+                                const tPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
+                                const ev = evaluateTeacherSlotPref(tPrefs, day.id, slot.id, alloc.subject_id, alloc.section_id, 'theory');
+                                if (ev.isUnavailable) anyUnavailable = true;
+                                if (ev.isPreferredExact) exactPrefCount++;
+                                if (ev.isPreferredExact || ev.isPreferredGeneral) prefCount++;
+                                if (ev.isWrongType) anyLabReserved = true;
                             }
+                            if (anyUnavailable) continue;
 
-                            for (const alloc of tr.allocations) {
-                                const reqCapSplit = getEffectiveSectionStrength(alloc);
-                                let roomId = sharedRoomId;
-                                if (!tr.isShared && !trIsOnline) {
-                                    roomId = findRoom(alloc, 'theory', day.id, slot.id, reqCapSplit, trIsOnline, null, strictPass, usedRoomsInSlot);
-                                    if (!roomId) { allTracksValid = false; break; }
-                                    usedRoomsInSlot.add(roomId);
-                                }
-
-                                const prop = {
-                                    session_id: alloc.session_id,
-                                    section_id: alloc.section_id,
-                                    subject_id: alloc.subject_id,
-                                    teacher_id: alloc.teacher_id,
-                                    room_id: trIsOnline ? null : roomId,
-                                    day_id: day.id,
-                                    time_slot_id: slot.id,
-                                    status: 'active',
-                                    isShared: tr.isShared,
-                                    isParallelElective: activeTracks.length > 1,
-                                    is_online: trIsOnline ? 1 : 0
-                                };
-
-                                const val = this.conflictEngine.validateAssignment(prop);
-                                if (val.valid) {
-                                    newEntries.push(prop);
-                                    totalPushed++;
-                                } else {
-                                    allTracksValid = false;
-                                    break;
-                                }
-                            }
-                            if (!allTracksValid) break;
-                        }
-
-                        if (allTracksValid) {
-                            scheduled = true;
-                        } else {
-                            for (let p = 0; p < totalPushed; p++) newEntries.pop();
+                            const [startHour] = slot.start_time.split(':').map(Number);
+                            validSlotsForBundle.push({
+                                day,
+                                slot,
+                                exactPrefCount,
+                                prefCount,
+                                anyLabReserved,
+                                secDailySlots,
+                                teacherDailySlots,
+                                startHour
+                            });
                         }
                     }
-                }
 
-                // Fallback: if teachers had zero joint free slots across the whole week, try placing remaining tracks individually
-                if (!scheduled) {
-                    activeTracks.forEach((tr) => unplacedSingleTheoryFallback.push({ block: tr, lectures: 1 }));
+                    validSlotsForBundle.sort((a, b) => {
+                        const score = (item) => {
+                            let s = 0;
+                            const hasPref = item.exactPrefCount > 0 || item.prefCount > 0;
+                            s += item.exactPrefCount * (jointIsOnline ? 65000 : 35000);
+                            s += item.prefCount * (jointIsOnline ? 40000 : 20000);
+                            if (item.anyLabReserved) s -= 15000;
+                            if (jointIsOnline && !hasPref) {
+                                if (isOnlineSlot(item.slot)) s += 50000; else s -= 30000;
+                            }
+                            const secId = jointAllocs[0].section_id;
+                            s += getContinuityScore(secId, item.day.id, item.slot.slot_order);
+                            const secTotalDaily = new Set(
+                                newEntries.filter((e) => e.section_id === secId && e.day_id === item.day.id && !e.isLibrary).map((e) => e.time_slot_id)
+                            ).size;
+                            if (secTotalDaily >= 6) s -= 100000;
+                            if (item.secDailySlots === 0) s += 10000;
+                            else if (item.secDailySlots === 1) s += 14000;
+                            else s += 5000;
+                            s += getDayBalanceScore(item.teacherDailySlots) * 0.5;
+                            return s;
+                        };
+                        return score(b) - score(a);
+                    });
+
+                    for (const strictPass of [2, 1, 0]) {
+                        if (scheduled) break;
+                        for (const { day, slot } of validSlotsForBundle) {
+                            if (scheduled) break;
+
+                            let allTracksValid = true;
+                            let totalPushed = 0;
+                            const usedRoomsInSlot = new Set();
+
+                            for (const tr of activeTracks) {
+                                const trIsOnline = tr.allocations.some((a) => isOnlineAlloc(a)) || isNptelCourse(tr);
+                                const reqCapShared = tr.allocations.reduce((sum, a) => sum + getEffectiveSectionStrength(a), 0);
+
+                                let sharedRoomId = null;
+                                if (tr.isShared && !trIsOnline) {
+                                    sharedRoomId = findRoom(tr.allocations, 'theory', day.id, slot.id, reqCapShared, trIsOnline, null, strictPass, usedRoomsInSlot);
+                                    if (!sharedRoomId) { allTracksValid = false; break; }
+                                    usedRoomsInSlot.add(sharedRoomId);
+                                }
+
+                                for (const alloc of tr.allocations) {
+                                    const reqCapSplit = getEffectiveSectionStrength(alloc);
+                                    let roomId = sharedRoomId;
+                                    if (!tr.isShared && !trIsOnline) {
+                                        roomId = findRoom(alloc, 'theory', day.id, slot.id, reqCapSplit, trIsOnline, null, strictPass, usedRoomsInSlot);
+                                        if (!roomId) { allTracksValid = false; break; }
+                                        usedRoomsInSlot.add(roomId);
+                                    }
+
+                                    const prop = {
+                                        session_id: alloc.session_id,
+                                        section_id: alloc.section_id,
+                                        subject_id: alloc.subject_id,
+                                        teacher_id: alloc.teacher_id,
+                                        room_id: trIsOnline ? null : roomId,
+                                        day_id: day.id,
+                                        time_slot_id: slot.id,
+                                        status: 'active',
+                                        isShared: tr.isShared,
+                                        isParallelElective: activeTracks.length > 1,
+                                        is_online: trIsOnline ? 1 : 0
+                                    };
+
+                                    const val = this.conflictEngine.validateAssignment(prop);
+                                    if (val.valid) {
+                                        newEntries.push(prop);
+                                        totalPushed++;
+                                    } else {
+                                        allTracksValid = false;
+                                        break;
+                                    }
+                                }
+                                if (!allTracksValid) break;
+                            }
+
+                            if (allTracksValid) {
+                                scheduled = true;
+                            } else {
+                                for (let p = 0; p < totalPushed; p++) newEntries.pop();
+                            }
+                        }
+                    }
+
+                    // Fallback: if teachers had zero joint free slots across the whole week, try placing remaining tracks individually
+                    if (!scheduled) {
+                        activeTracks.forEach((tr) => unplacedSingleTheoryFallback.push({ block: tr, lectures: 1 }));
+                    }
                 }
             }
-        }
 
         // 1. Allocate Regular Theory Lectures (First Priority - ensure daily theory placement)
         const theoryQueue = [
@@ -1267,7 +1333,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
         ];
         const unplacedTheoryItems = [];
         for (const { block, overrideReq } of theoryQueue) {
-            let requiredLectures = overrideReq !== null ? overrideReq : (block.allocations[0].weekly_lectures || 0);
+            let requiredLectures = overrideReq !== null ? overrideReq : (block.explicitLectureCount ?? (block.allocations[0].weekly_lectures || 0));
             const isNptel = isNptelCourse(block);
             if (isNptel && overrideReq === null) {
                 requiredLectures = 1; // All NPTEL/MOOC/SWAYAM subjects (including M.Tech online courses and research MOOCs) get exactly 1 single slot per week
@@ -1279,874 +1345,306 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 ? Math.min(requiredLectures, allocCombinedCount)
                 : 0;
 
-            for (let i = 0; i < requiredLectures; i++) {
-                let scheduled = false;
-                const validSlotsForBlock = [];
-                const allowRepeatDay = requiredLectures > validDays.length;
-                const secId0 = block.allocations[0].section_id;
+                for (let i = 0; i < requiredLectures; i++) {
+                    let scheduled = false;
+                    const validSlotsForBlock = [];
+                    const allowRepeatDay = requiredLectures > validDays.length;
+                    const secId0 = block.allocations[0].section_id;
 
-                // Track how many times any day ALREADY has a repeat theory lecture for this block (allow at most 1 day for 7-credit courses)
-                const alreadyRepeatedAnyDay = validDays.some(d =>
-                    newEntries.filter(e => e.section_id === secId0 && e.day_id === d.id && e.subject_id === block.allocations[0].subject_id && !e.lab_group_id).length >= 2
-                );
-
-                const isHighStrengthClass = block.allocations.some(a => {
-                    const s = context.sections.get(a.section_id);
-                    return (s?.student_strength || 0) >= 40;
-                });
-
-                for (const day of validDays) {
-                    const sameSubjEntriesToday = newEntries.filter(e =>
-                        e.section_id === block.allocations[0].section_id &&
-                        e.subject_id === block.allocations[0].subject_id &&
-                        e.day_id === day.id &&
-                        !e.lab_group_id
-                    );
-                    const sameSubjTheoryCount = block.allocations.reduce((maxCnt, alloc) => {
-                        const cnt = newEntries.filter(e => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id && !e.lab_group_id).length;
-                        return Math.max(maxCnt, cnt);
-                    }, 0);
-                    const dayBlockInfo = getBlockTheoryAllowanceForDay(block.allocations, day.id);
-                    const maxSameDayAllowed = dayBlockInfo.isBlockActive
-                        ? Math.min(requiredLectures, dayBlockInfo.count)
-                        : (combinedDayTarget >= 2 ? combinedDayTarget : ((allowRepeatDay && !alreadyRepeatedAnyDay) ? 2 : 1));
-                    if (sameSubjTheoryCount >= maxSameDayAllowed) continue;
-
-                    const sameSubjOrdersOnDay = sameSubjEntriesToday
-                        .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
-                        .filter(Boolean);
-                    const freeBlockSlotsCount = dayBlockInfo.isBlockActive
-                        ? Array.from(dayBlockInfo.slotIds).filter(sid =>
-                            !block.allocations.some(a =>
-                                newEntries.some(e =>
-                                    e.day_id === day.id &&
-                                    e.time_slot_id === sid &&
-                                    (e.section_id === a.section_id || (a.teacher_id && e.teacher_id === a.teacher_id))
-                                )
-                            )
-                        ).length
-                        : 0;
-
-                    // Precompute free contiguous non-break run lengths for Any-Day Combined blocks
-                    let getAnyDayContiguousRun = null;
-                    if (combinedDayTarget >= 2 && !dayBlockInfo.isBlockActive) {
-                        const freeOrderSet = new Set();
-                        for (const ts of validSlots) {
-                            const busy = block.allocations.some(a => {
-                                const secBusy = newEntries.some(e => e.section_id === a.section_id && e.day_id === day.id && e.time_slot_id === ts.id);
-                                if (secBusy) return true;
-                                const tBusy = a.teacher_id && !isOnlineAlloc(a) && newEntries.some(e => e.teacher_id === a.teacher_id && e.day_id === day.id && e.time_slot_id === ts.id);
-                                if (tBusy) return true;
-                                const tPrefs = context.teacherPreferences?.get(a.teacher_id) || [];
-                                const ev = evaluateTeacherSlotPref(tPrefs, day.id, ts.id, a.subject_id, a.section_id, 'theory');
-                                return ev.isUnavailable;
-                            });
-                            if (!busy) freeOrderSet.add(Number(ts.slot_order));
-                        }
-                        getAnyDayContiguousRun = (ord) => {
-                            if (!freeOrderSet.has(ord)) return 0;
-                            let run = 1;
-                            let l = ord - 1;
-                            while (freeOrderSet.has(l) && !isBreakOrder(l)) { run++; l--; }
-                            let r = ord + 1;
-                            while (freeOrderSet.has(r) && !isBreakOrder(r)) { run++; r++; }
-                            return run;
-                        };
-                    }
-
-                    const secDailySlots = newEntries.filter(
-                        e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning
-                    ).length;
-                    const secHasLabToday = newEntries.some(
-                        e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && Boolean(e.lab_group_id)
+                    // Track how many times any day ALREADY has a repeat theory lecture for this block (allow at most 1 day for 7-credit courses)
+                    const alreadyRepeatedAnyDay = validDays.some(d =>
+                        newEntries.filter(e => e.section_id === secId0 && e.day_id === d.id && e.subject_id === block.allocations[0].subject_id && !e.lab_group_id).length >= 2
                     );
 
-                    const sysDummySet = new Set(
-                        [
-                            ...(Array.isArray(context.dummyTeacherIds) ? context.dummyTeacherIds : []),
-                            context.dummyTeacherId,
-                            context.onlineTeacherId
-                        ].filter(Boolean).map(Number)
-                    );
-                    const realTeacherIds = [...new Set(block.allocations.map(a => a.teacher_id))].filter(
-                        tid => tid && !sysDummySet.has(Number(tid))
-                    );
-                    const teacherDailySlots = realTeacherIds.length > 0
-                        ? newEntries.filter(e => realTeacherIds.includes(e.teacher_id) && e.day_id === day.id).length
-                        : 0;
+                    const isHighStrengthClass = block.allocations.some(a => {
+                        const s = context.sections.get(a.section_id);
+                        return (s?.student_strength || 0) >= 40;
+                    });
 
-                    for (const slot of validSlots) {
-                        let blockUnavailable = false;
-                        let blockPreferredExact = false;
-                        let blockPreferred = false;
-                        let blockLabReserved = false;
-                        let blockReservedForOther = false;
-                        for (const alloc of block.allocations) {
-                            const teacherPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
-                            const ev = evaluateTeacherSlotPref(teacherPrefs, day.id, slot.id, alloc.subject_id, alloc.section_id, 'theory');
-                            if (ev.isUnavailable) blockUnavailable = true;
-                            if (ev.isPreferredExact) blockPreferredExact = true;
-                            if (ev.isPreferredExact || ev.isPreferredGeneral) blockPreferred = true;
-                            if (ev.isReservedForOther) blockReservedForOther = true;
-                            if (ev.isWrongType) blockLabReserved = true;
-                        }
-
-                        if (blockUnavailable) continue;
-                        const isSameDayBlockSlot = dayBlockInfo.isBlockActive && dayBlockInfo.slotIds.has(Number(slot.id));
-                        if (sameSubjTheoryCount >= 1 && dayBlockInfo.isBlockActive && !isSameDayBlockSlot) {
-                            continue; // Keep remaining same-day lectures strictly inside the marked Same-Day Theory Block slots
-                        }
-                        const isAnyDayCombined = !dayBlockInfo.isBlockActive && combinedDayTarget >= 2;
-                        const isAdjacentSameSubjOrder = sameSubjTheoryCount >= 1 && sameSubjOrdersOnDay.some(o => Math.abs(o - slot.slot_order) === 1);
-                        if (isAnyDayCombined && sameSubjTheoryCount >= 1 && !isAdjacentSameSubjOrder) {
-                            continue; // Any-Day Combined lectures on the same day must sit in consecutive adjacent slots
-                        }
-                        const anyDayFreeRun = getAnyDayContiguousRun ? getAnyDayContiguousRun(Number(slot.slot_order)) : 0;
-                        const adjacentSameSubject = isSameDayBlockSlot && isAdjacentSameSubjOrder;
-                        const [startHour] = slot.start_time.split(':').map(Number);
-                        const reservedByOtherClassAlloc = !blockPreferred && isReservedByAnotherAllocInSection(block.allocations, day.id, slot.id);
-                        validSlotsForBlock.push({
-                            day,
-                            slot,
-                            isPreferredExact: blockPreferredExact,
-                            isPreferred: blockPreferred,
-                            isSameDayBlockSlot,
-                            isAnyDayCombined,
-                            combinedDayTarget,
-                            anyDayFreeRun,
-                            sameSubjTheoryCount,
-                            adjacentSameSubject,
-                            freeBlockSlotsCount,
-                            dayBlockTargetCount: dayBlockInfo.isBlockActive
-                                ? Math.min(requiredLectures, dayBlockInfo.count)
-                                : (combinedDayTarget >= 2 ? combinedDayTarget : 0),
-                            isReservedForOther: blockReservedForOther,
-                            reservedByOtherClassAlloc,
-                            isLabReserved: blockLabReserved,
-                            secDailySlots,
-                            secHasLabToday,
-                            teacherDailySlots,
-                            startHour
-                        });
-                    }
-                }
-
-                validSlotsForBlock.sort((a, b) => {
-                    const score = (item) => {
-                        let s = 0;
-                        if (item.isSameDayBlockSlot) {
-                            s += 65000;
-                            if (item.sameSubjTheoryCount >= 1) {
-                                s += 180000; // Keep remaining credits on the SAME day inside the marked block
-                                if (item.adjacentSameSubject) s += 55000; // Keep them strictly consecutive with no internal gap
-                            } else if (item.freeBlockSlotsCount >= item.dayBlockTargetCount) {
-                                s += 35000; // Prefer day where the entire block fits contiguously
-                            }
-                        } else if (item.isAnyDayCombined) {
-                            if (item.sameSubjTheoryCount >= 1) {
-                                s += 240000; // Complete the consecutive same-day block immediately before opening another day
-                            } else if (item.anyDayFreeRun >= item.combinedDayTarget) {
-                                s += 95000; // Pick a day+slot where all 2 or 3 consecutive slots fit cleanly without crossing break
-                            } else {
-                                s -= 500000; // Avoid isolated single holes when a contiguous 2/3-slot window is needed
-                            }
-                            if (item.isPreferredExact) s += 35000;
-                            else if (item.isPreferred) s += 25000;
-                        } else if (item.isPreferredExact) s += 35000;
-                        else if (item.isPreferred) s += 25000;
-                        if (item.isReservedForOther && !item.isPreferred) s -= 30000; // Leave slot free for the subject that claimed it
-                        if (item.reservedByOtherClassAlloc && !item.isPreferred) s -= 35000; // Do not steal a slot explicitly reserved by another subject/teacher of this section
-                        if (item.isLabReserved && !item.isPreferred) s -= 25000; // Keep Lab-preferred windows (incl. 1-slot lab) free for Labs
-
-                        // Full-Online sections & NPTEL/MOOC → strongly prefer post-lunch (>=14:00) ONLY when NO explicit preference is set.
-                        // When a faculty or Online placeholder sets a preferred slot (e.g. 09:30), honor that timing!
-                        if (isSectionOnline || isNptel || isOnline) {
-                            if (item.isPreferred || item.isSameDayBlockSlot) {
-                                s += 60000;
-                            } else if (isSectionOnline || isNptel) {
-                                if (isOnlineSlot(item.slot)) s += 50000; else s -= 30000;
-                            }
-                        }
-
-                        const cont = getContinuityScore(block.allocations[0].section_id, item.day.id, item.slot.slot_order);
-                        s += cont;
-
-                        // Cross-building boundary rule:
-                        // If this class/day has an other-building room (e.g. Chemistry Lab in B Block for an E Block dept)
-                        // and slot is not explicitly pinned by teacher preference, keep cross-building rooms at First or Last slot!
-                        const secIdForCross = block.allocations[0].section_id;
-                        if (!item.isPreferred) {
-                            const dayCrossOrders = newEntries
-                                .filter(e => e.section_id === secIdForCross && e.day_id === item.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning && isCrossBuildingEntry(e))
-                                .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
-                                .filter(Boolean);
-                            if (dayCrossOrders.length > 0) {
-                                const minCross = Math.min(...dayCrossOrders);
-                                const maxCross = Math.max(...dayCrossOrders);
-                                if (minCross <= 2 && item.slot.slot_order < minCross) s -= 85000;
-                                if (maxCross >= 6 && item.slot.slot_order > maxCross) s -= 85000;
-                            }
-                            if (isCrossBuildingAllocBlock(block.allocations, false)) {
-                                const regOrders = newEntries
-                                    .filter(e => e.section_id === secIdForCross && e.day_id === item.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
-                                    .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
-                                    .filter(Boolean);
-                                if (regOrders.length === 0) {
-                                    if (item.slot.slot_order === 1 || item.slot.slot_order >= 6) s += 12000;
-                                } else {
-                                    const minReg = Math.min(...regOrders);
-                                    const maxReg = Math.max(...regOrders);
-                                    if (item.slot.slot_order < minReg || item.slot.slot_order > maxReg) s += 35000;
-                                    else s -= 70000;
-                                }
-                            }
-                        }
-
-                        // Prevent theory from stealing primary lab windows if labs remain unscheduled
-                        const sectionHasLabs = labBlocks.some(lb => lb.allocations.some(a => a.section_id === block.allocations[0].section_id));
-                        if (sectionHasLabs && preferredLabStartsSet.has(item.slot.slot_order)) {
-                            s -= 5000; // Mild penalty: keep these slots open for potential labs!
-                        }
-
-                        // --- Credit-budget day distribution & Min/Max Classes ---
-                        const secId = block.allocations[0].section_id;
-                        const dailyCap = sectionDailyBudgetMap.get(secId) || 5;
-                        const secTotalDailySlots = newEntries.filter(e => e.section_id === secId && e.day_id === item.day.id).length;
-
-                        if (secTotalDailySlots >= 7) {
-                            s -= 250000; // Avoid 8/8 full-day burnout
-                        } else if (secTotalDailySlots >= 6) {
-                            s -= 150000; // HARD MAX: Never exceed 6 regular classes per day (avoid 8/8 burnout)
-                        } else if (secTotalDailySlots >= 5) {
-                            s -= 35000; // Soft cap at 5 regular classes to leave room for 1 Lab or breathing room
-                        }
-
-                        const prefDaysSet = preferredActiveDayIdsMap.get(secId);
-                        if (prefDaysSet) {
-                            if (prefDaysSet.has(item.day.id)) s += 6000;
-                            else s -= 6000;
-                        }
-
-                        if (item.secHasLabToday) {
-                            if (item.secDailySlots === 0) s += 42000;
-                            else if (item.secDailySlots === 1) s += 38000;
-                            else if (item.secDailySlots >= dailyCap) s -= 12000 * (item.secDailySlots - dailyCap + 1);
-                            else s += 5000;
-                        } else if (item.secDailySlots >= dailyCap) {
-                            s -= 12000 * (item.secDailySlots - dailyCap + 1); // Progressive penalty to avoid 5-6 theory days starving light days
-                        } else if (item.secDailySlots === 0) {
-                            const activeDaysUsed = validDays.filter(d => newEntries.some(e => e.section_id === secId && e.day_id === d.id && !e.isLibrary)).length;
-                            const maxActiveDays = targetActiveDaysMap.get(secId) || 6;
-
-                            if (activeDaysUsed >= maxActiveDays) {
-                                s -= 90000; // Do not open a new day! Forces clustering to hit min 3 theory or 2 theory + 1 lab.
-                            } else {
-                                s += 10000; // Bonus for utilizing allowed active days
-                            }
-                        } else if (item.secDailySlots === 1) {
-                            s += 18000; // High priority: never leave an isolated 1-theory day
-                        } else if (item.secDailySlots === 2) {
-                            // Encourage reaching 3 theory classes (or 2 theory + 1 lab) cleanly
-                            const totalLabsForSec = sectionLabSessionsMap.get(secId) || 0;
-                            const targetDays = targetActiveDaysMap.get(secId) || validDays.length;
-                            s += (totalLabsForSec < targetDays) ? 11000 : 6000;
-                        } else {
-                            s += 4000; // Day is already active and under budget
-                        }
-
-                        s += getDayBalanceScore(item.teacherDailySlots) * 0.5;
-
-                        // Timing preference: strongly start offline classes in Morning Shift:
-                        // P1 (09:30) highest (~80%), then P2 (10:20), then P3 (11:10), P4 (12:00) only as fallback, avoid starting/spilling after lunch.
-                        const isMorning = firstBreakOrder > 0 ? item.slot.slot_order < firstBreakOrder : item.startHour < 13;
-                        if (!isOnline && !isSectionOnline && !isNptel && !item.isPreferred && !item.isSameDayBlockSlot) {
-                            if (item.slot.slot_order === 1) s += 16000;
-                            else if (item.slot.slot_order === 2) s += 11000;
-                            else if (item.slot.slot_order === 3) s += 6000;
-                            else if (item.slot.slot_order === 4) s += 1500;
-                            else s -= 8000;
-                            if (isHighStrengthClass && isMorning) s += 2000;
-                        }
-
-                        return s;
-                    };
-                    return score(b) - score(a);
-                });
-
-
-                for (const strictPass of [2, 1, 0]) {
-                    if (scheduled) break;
-                    for (const { day, slot, isSameDayBlockSlot, dayBlockTargetCount } of validSlotsForBlock) {
-                        if (scheduled) break;
-
-                        let blockValid = true;
-                        let pushedCount = 0;
-
-                        const reqCapacityShared = block.allocations.reduce((sum, a) => {
-                            const s = context.sections.get(a.section_id);
-                            return sum + (s ? s.student_strength : 0);
-                        }, 0);
-
-                        let sharedRoomId = null;
-                        if (block.isShared) {
-                            if (!isOnline) sharedRoomId = findRoom(block.allocations, 'theory', day.id, slot.id, reqCapacityShared, isOnline, null, strictPass);
-                            if (!sharedRoomId && !isOnline) blockValid = false;
-                        }
-
-                        if (blockValid) {
-                            for (const alloc of block.allocations) {
-                                const sec = context.sections.get(alloc.section_id);
-                                const reqCapSplit = sec ? sec.student_strength : 0;
-
-                                let roomId = sharedRoomId;
-                                if (!block.isShared) {
-                                    if (!isOnline) roomId = findRoom(alloc, 'theory', day.id, slot.id, reqCapSplit, isOnline, null, strictPass);
-                                }
-
-                                if (!roomId && !isOnline) { blockValid = false; break; }
-
-                                const prop = {
-                                    session_id: alloc.session_id, section_id: alloc.section_id, subject_id: alloc.subject_id,
-                                    teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId, day_id: day.id, time_slot_id: slot.id, status: 'active',
-                                    isShared: block.isShared,
-                                    is_online: isOnline ? 1 : 0,
-                                    allowSecondTheorySameDay: Boolean(allowRepeatDay && !alreadyRepeatedAnyDay),
-                                    allowSameDayTheoryBlock: dayBlockTargetCount > 0 && Boolean(isSameDayBlockSlot),
-                                    combined_theory_slots: allocCombinedCount || undefined,
-                                    maxSameDayTheoryCount: dayBlockTargetCount || undefined
-                                };
-
-                                const val = this.conflictEngine.validateAssignment(prop);
-                                if (val.valid) {
-                                    newEntries.push(prop);
-                                    pushedCount++;
-                                } else {
-                                    blockValid = false;
-                                    break;
-                                }
-                            }
-                        }
-
-                        if (blockValid) {
-                            scheduled = true;
-                        } else {
-                            // Rollback
-                            for (let p = 0; p < pushedCount; p++) {
-                                newEntries.pop();
-                            }
-                        }
-                    }
-                }
-
-                if (!scheduled) {
-                    unplacedTheoryItems.push({ block, isSectionOnline, isOnline, isNptel });
-                }
-            }
-        }
-
-        // Last-Resort Missing Theory Rescue:
-        // 1) First try ANY conflict-free day with 0 classes of that subject (including moving an unpinned blocking class)
-        // 2) ONLY if impossible on any other day, allow a 2nd lecture on a day that already has 1 (consecutive first, else any free time)
-        if (unplacedTheoryItems.length > 0) {
-            const tryPlaceOnDaySlot = (item, day, slot, allowSameDayRepeat, strictPass) => {
-                const { block, isOnline } = item;
-                let blockValid = true;
-                let pushedCount = 0;
-
-                const reqCapacityShared = block.allocations.reduce((sum, a) => {
-                    const s = context.sections.get(a.section_id);
-                    return sum + (s ? s.student_strength : 0);
-                }, 0);
-
-                let sharedRoomId = null;
-                if (block.isShared && !isOnline) {
-                    sharedRoomId = findRoom(block.allocations, 'theory', day.id, slot.id, reqCapacityShared, isOnline, null, strictPass);
-                    if (!sharedRoomId) blockValid = false;
-                }
-
-                if (blockValid) {
-                    for (const alloc of block.allocations) {
-                        const sec = context.sections.get(alloc.section_id);
-                        const reqCapSplit = sec ? sec.student_strength : 0;
-                        let roomId = sharedRoomId;
-                        if (!block.isShared && !isOnline) {
-                            roomId = findRoom(alloc, 'theory', day.id, slot.id, reqCapSplit, isOnline, null, strictPass);
-                        }
-                        if (!roomId && !isOnline) { blockValid = false; break; }
-
-                        const existingOnDayCount = newEntries.filter(
-                            e => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id && !e.lab_group_id
-                        ).length;
-
-                        const prop = {
-                            session_id: alloc.session_id,
-                            section_id: alloc.section_id,
-                            subject_id: alloc.subject_id,
-                            teacher_id: alloc.teacher_id,
-                            room_id: isOnline ? null : roomId,
-                            day_id: day.id,
-                            time_slot_id: slot.id,
-                            status: 'active',
-                            isShared: block.isShared,
-                            is_online: isOnline ? 1 : 0,
-                            allowSecondTheorySameDay: allowSameDayRepeat,
-                            allowNonAdjacentSameDay: allowSameDayRepeat,
-                            maxSameDayTheoryCount: allowSameDayRepeat ? (existingOnDayCount + 1) : undefined,
-                            isLastResortSameDay: allowSameDayRepeat
-                        };
-
-                        const val = this.conflictEngine.validateAssignment(prop);
-                        if (val.valid) {
-                            newEntries.push(prop);
-                            pushedCount++;
-                        } else {
-                            blockValid = false;
-                            break;
-                        }
-                    }
-                }
-
-                if (blockValid) return true;
-                for (let p = 0; p < pushedCount; p++) newEntries.pop();
-                return false;
-            };
-
-            const tryRelocateBlockingAndPlace = (item, day, slot, allowSameDayRepeat) => {
-                const { block, isSectionOnline } = item;
-                if (block.allocations.length !== 1) return false;
-                const alloc = block.allocations[0];
-                if (isSectionOnline && !isOnlineSlot(slot)) return false;
-
-                // Ensure this teacher is actually free (not double-booked & not Unavailable) at (day, slot)
-                const tPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
-                const evT = evaluateTeacherSlotPref(tPrefs, day.id, slot.id, alloc.subject_id, alloc.section_id, 'theory');
-                if (evT.isUnavailable) return false;
-                if (!isOnlineAlloc(alloc) && newEntries.some(e => e.teacher_id === alloc.teacher_id && e.day_id === day.id && e.time_slot_id === slot.id)) {
-                    return false;
-                }
-
-                const blocking = newEntries.find(e =>
-                    e.section_id === alloc.section_id &&
-                    e.day_id === day.id &&
-                    e.time_slot_id === slot.id &&
-                    !e.lab_group_id &&
-                    !e.isShared &&
-                    !e.isParallelElective &&
-                    !e.isLibrary &&
-                    !e.isRemedial &&
-                    !e.isSelfLearning &&
-                    !isEntryPinnedByPreference(e)
-                );
-                if (!blocking) return false;
-
-                const bIdx = newEntries.indexOf(blocking);
-                const origD = blocking.day_id;
-                const origS = blocking.time_slot_id;
-                const origR = blocking.room_id;
-
-                newEntries.splice(bIdx, 1);
-                this.conflictEngine.updateContext(newEntries);
-
-                let movedBlocker = false;
-                const blockerSec = context.sections.get(blocking.section_id);
-                const destDays = [...validDays].sort((a, b) => (a.id === day.id ? -1 : b.id === day.id ? 1 : 0));
-
-                for (const d2 of destDays) {
-                    if (movedBlocker) break;
-                    if (d2.id !== day.id && newEntries.some(e => e.section_id === blocking.section_id && e.subject_id === blocking.subject_id && e.day_id === d2.id && !e.lab_group_id)) {
-                        continue; // Never create a same-day repeat for blocking subject while moving it
-                    }
-                    for (const s2 of validSlots) {
-                        if (d2.id === day.id && s2.id === slot.id) continue;
-                        if (isOnlineSection(blocking.section_id) && !isOnlineSlot(s2)) continue;
-                        const bRoom = blocking.is_online === 1
-                            ? null
-                            : findRoom(
-                                { section_id: blocking.section_id, subject_id: blocking.subject_id, teacher_id: blocking.teacher_id },
-                                'theory', d2.id, s2.id, blockerSec?.student_strength || 30, false, null, 0
-                            );
-                        if (blocking.is_online !== 1 && !bRoom) continue;
-
-                        const candMove = { ...blocking, day_id: d2.id, time_slot_id: s2.id, room_id: bRoom };
-                        if (this.conflictEngine.validateAssignment(candMove).valid) {
-                            newEntries.push(candMove);
-                            this.conflictEngine.updateContext(newEntries);
-                            movedBlocker = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (movedBlocker) {
-                    for (const sp of [2, 1, 0]) {
-                        if (tryPlaceOnDaySlot(item, day, slot, allowSameDayRepeat, sp)) {
-                            return true;
-                        }
-                    }
-                    // Could not place even after moving blocker; rollback blocker move
-                    newEntries.pop();
-                }
-                blocking.day_id = origD;
-                blocking.time_slot_id = origS;
-                blocking.room_id = origR;
-                newEntries.splice(bIdx, 0, blocking);
-                this.conflictEngine.updateContext(newEntries);
-                return false;
-            };
-
-            let rescuedSeparate = 0;
-            let rescuedSameDay = 0;
-            for (const item of unplacedTheoryItems) {
-                const { block, isSectionOnline, isNptel } = item;
-                let placed = false;
-
-                // Tier 1: Strictly prefer a day that does NOT have this subject yet (direct + blocker-shift swap)
-                const freshDays = validDays.filter(d =>
-                    !block.allocations.some(a =>
-                        newEntries.some(e => e.section_id === a.section_id && e.subject_id === a.subject_id && e.day_id === d.id && !e.lab_group_id)
-                    )
-                );
-
-                for (const strictPass of [2, 1, 0]) {
-                    if (placed) break;
-                    for (const d of freshDays) {
-                        if (placed) break;
-                        for (const s of validSlots) {
-                            if ((isSectionOnline || isNptel) && !isOnlineSlot(s)) {
-                                // Still try teacher preference if set; fallback allows any slot if needed
-                            }
-                            if (tryPlaceOnDaySlot(item, d, s, false, strictPass)) {
-                                placed = true;
-                                rescuedSeparate++;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (!placed) {
-                    for (const d of freshDays) {
-                        if (placed) break;
-                        for (const s of validSlots) {
-                            if (tryRelocateBlockingAndPlace(item, d, s, false)) {
-                                placed = true;
-                                rescuedSeparate++;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                // Tier 2 (Last Resort): Only when NO separate day is possible anywhere in the week, place on a day that already has 1
-                // Prefer consecutive/adjacent slot on that day first ("ek sath"), then any free slot ("alag alag time").
-                if (!placed) {
-                    const repeatDays = validDays
-                        .filter(d => !freshDays.includes(d))
-                        .sort((a, b) => {
-                            const cntA = newEntries.filter(e => e.section_id === block.allocations[0].section_id && e.day_id === a.id).length;
-                            const cntB = newEntries.filter(e => e.section_id === block.allocations[0].section_id && e.day_id === b.id).length;
-                            return cntA - cntB;
-                        });
-
-                    for (const strictPass of [2, 1, 0]) {
-                        if (placed) break;
-                        for (const d of repeatDays) {
-                            if (placed) break;
-                            const existingOrders = newEntries
-                                .filter(e => e.section_id === block.allocations[0].section_id && e.subject_id === block.allocations[0].subject_id && e.day_id === d.id && !e.lab_group_id)
-                                .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
-                                .filter(Boolean);
-                            const orderedSlots = [...validSlots].sort((sa, sb) => {
-                                const adjA = existingOrders.some(o => Math.abs(o - sa.slot_order) === 1) ? 0 : 1;
-                                const adjB = existingOrders.some(o => Math.abs(o - sb.slot_order) === 1) ? 0 : 1;
-                                return adjA - adjB || sa.slot_order - sb.slot_order;
-                            });
-                            for (const s of orderedSlots) {
-                                if (tryPlaceOnDaySlot(item, d, s, true, strictPass)) {
-                                    placed = true;
-                                    rescuedSameDay++;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    if (!placed) {
-                        for (const d of repeatDays) {
-                            if (placed) break;
-                            const existingOrders = newEntries
-                                .filter(e => e.section_id === block.allocations[0].section_id && e.subject_id === block.allocations[0].subject_id && e.day_id === d.id && !e.lab_group_id)
-                                .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
-                                .filter(Boolean);
-                            const orderedSlots = [...validSlots].sort((sa, sb) => {
-                                const adjA = existingOrders.some(o => Math.abs(o - sa.slot_order) === 1) ? 0 : 1;
-                                const adjB = existingOrders.some(o => Math.abs(o - sb.slot_order) === 1) ? 0 : 1;
-                                return adjA - adjB || sa.slot_order - sb.slot_order;
-                            });
-                            for (const s of orderedSlots) {
-                                if (tryRelocateBlockingAndPlace(item, d, s, true)) {
-                                    placed = true;
-                                    rescuedSameDay++;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (!placed) {
-                    console.warn(`Could not schedule theory lecture for block starting with subject ${block.allocations[0].subject_name}`);
-                }
-            }
-            if (rescuedSeparate > 0 || rescuedSameDay > 0) {
-                console.log(`[Theory Rescue] Rescued ${rescuedSeparate} separate-day slot(s) and ${rescuedSameDay} last-resort same-day slot(s).`);
-            }
-        }
-        }; // end scheduleAllTheory
-
-        // 1b & 2. Lab scheduling helper (runs FIRST so scarce building labs claim standard non-overlapping windows)
-        const scheduleAllLabs = () => {
-        // 1b. Schedule Parallel Lab Elective Bundles (2+ elective labs in the same elective_group share the same 2-slot lab window with distinct labs & teachers)
-        const unplacedSingleLabFallback = [];
-        for (const pBundle of parallelLabBundles) {
-            const getLabReq = (tr) => isNptelCourse(tr) ? 0 : (tr.allocations[0]?.weekly_practicals || 0);
-            const maxReq = Math.max(...pBundle.tracks.map(getLabReq));
-
-            for (let i = 0; i < maxReq; i++) {
-                const activeTracks = pBundle.tracks.filter((tr) => i < getLabReq(tr));
-                if (activeTracks.length === 0) continue;
-
-                const jointAllocs = activeTracks.flatMap((t) => t.allocations);
-                const jointIsOnline = activeTracks.every((t) => t.allocations.some((a) => isOnlineAlloc(a)));
-                let scheduled = false;
-                const validPairs = [];
-
-                for (const day of validDays) {
-                    const hasAnyLabToday = jointAllocs.some((alloc) =>
-                        newEntries.some((e) => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id)
-                    );
-                    if (hasAnyLabToday) continue;
-
-                    for (let s = 0; s < validSlots.length - 1; s++) {
-                        const slot1 = validSlots[s];
-                        const slot2 = validSlots[s + 1];
-                        if (slot2.slot_order - slot1.slot_order !== 1) continue;
-                        if (jointIsOnline && !isOnlineSlot(slot1)) continue;
-
-                        let anyUnavailable = false;
-                        let labMatches = 0;
-                        for (const alloc of jointAllocs) {
-                            const tPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
-                            const ev1 = evaluateTeacherSlotPref(tPrefs, day.id, slot1.id, alloc.subject_id, alloc.section_id, 'lab');
-                            const ev2 = evaluateTeacherSlotPref(tPrefs, day.id, slot2.id, alloc.subject_id, alloc.section_id, 'lab');
-                            if (ev1.isUnavailable || ev2.isUnavailable) anyUnavailable = true;
-                            if (ev1.isPreferredExact || ev1.isPreferredGeneral) labMatches++;
-                            if (ev2.isPreferredExact || ev2.isPreferredGeneral) labMatches++;
-                        }
-                        if (anyUnavailable) continue;
-
-                        const secId = jointAllocs[0].section_id;
-                        const secDaily = new Set(newEntries.filter((e) => e.section_id === secId && e.day_id === day.id && !e.isLibrary).map((e) => e.time_slot_id)).size;
-                        const secLabsOnDay = new Set(newEntries.filter((e) => e.section_id === secId && e.day_id === day.id && e.lab_group_id).map((e) => e.lab_group_id)).size;
-                        const secTheoryOnDay = newEntries.filter((e) => e.section_id === secId && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning).length;
-                        validPairs.push({ day, slot1, slot2, labMatches, secDaily, secLabsOnDay, secTheoryOnDay });
-                    }
-                }
-
-                validPairs.sort((a, b) => {
-                    const score = (it) => {
-                        let s = it.labMatches * 15000;
-                        if (it.secLabsOnDay === 0) s += 25000;
-                        else if (it.secLabsOnDay === 1) s -= 65000;
-                        else s -= 150000;
-                        if (it.secTheoryOnDay >= 2) s += 10000;
-                        if (preferredLabStartsSet.has(it.slot1.slot_order)) s += 4000;
-                        if (it.secDaily >= 5) s -= 100000;
-                        if (it.secDaily === 0) s += 8000;
-                        return s;
-                    };
-                    return score(b) - score(a);
-                });
-
-                for (const strictPass of [2, 1, 0]) {
-                    if (scheduled) break;
-                    for (const { day, slot1, slot2 } of validPairs) {
-                        if (scheduled) break;
-                        let allTracksValid = true;
-                        let totalPushed = 0;
-                        const usedLabsInWindow = new Set();
-
-                        for (const tr of activeTracks) {
-                            const trIsOnline = tr.allocations.some((a) => isOnlineAlloc(a));
-                            const reqCapShared = tr.allocations.reduce((sum, a) => sum + getEffectiveSectionStrength(a), 0);
-                            let sharedRoomId = null;
-                            if (tr.isShared && !trIsOnline) {
-                                sharedRoomId = findRoom(tr.allocations, 'lab', day.id, slot1.id, reqCapShared, trIsOnline, slot2.id, strictPass, usedLabsInWindow);
-                                if (!sharedRoomId) { allTracksValid = false; break; }
-                                usedLabsInWindow.add(sharedRoomId);
-                            }
-
-                            const labGroupId = uuidv4();
-                            for (const alloc of tr.allocations) {
-                                const reqCapSplit = getEffectiveSectionStrength(alloc);
-                                let roomId = sharedRoomId;
-                                if (!tr.isShared && !trIsOnline) {
-                                    roomId = findRoom(alloc, 'lab', day.id, slot1.id, reqCapSplit, trIsOnline, slot2.id, strictPass, usedLabsInWindow);
-                                    if (!roomId) { allTracksValid = false; break; }
-                                    usedLabsInWindow.add(roomId);
-                                }
-                                const prop1 = {
-                                    session_id: alloc.session_id,
-                                    section_id: alloc.section_id,
-                                    subject_id: alloc.subject_id,
-                                    teacher_id: alloc.teacher_id,
-                                    room_id: trIsOnline ? null : roomId,
-                                    day_id: day.id,
-                                    time_slot_id: slot1.id,
-                                    status: 'active',
-                                    lab_group_id: labGroupId,
-                                    isShared: tr.isShared,
-                                    isParallelElective: activeTracks.length > 1,
-                                    is_online: trIsOnline ? 1 : 0
-                                };
-                                const prop2 = { ...prop1, time_slot_id: slot2.id };
-                                if (this.conflictEngine.validateAssignment(prop1).valid) {
-                                    newEntries.push(prop1);
-                                    if (this.conflictEngine.validateAssignment(prop2).valid) {
-                                        newEntries.push(prop2);
-                                        totalPushed += 2;
-                                    } else {
-                                        newEntries.pop();
-                                        allTracksValid = false;
-                                        break;
-                                    }
-                                } else {
-                                    allTracksValid = false;
-                                    break;
-                                }
-                            }
-                            if (!allTracksValid) break;
-                        }
-
-                        if (allTracksValid) scheduled = true;
-                        else for (let p = 0; p < totalPushed; p++) newEntries.pop();
-                    }
-                }
-
-                if (!scheduled) {
-                    activeTracks.forEach((tr) => unplacedSingleLabFallback.push({ block: tr, sessions: 1 }));
-                }
-            }
-        }
-
-        // 2. Allocate Regular Labs (MRV-ordered so constrained teachers/shared labs lock standard E-Block windows first)
-        const teacherLoadMap = new Map();
-        for (const alloc of activeAllocsForBudget) {
-            if (!alloc.teacher_id) continue;
-            const load = Number(alloc.weekly_lectures || 0) + Number(alloc.weekly_practicals || 0) * 2;
-            teacherLoadMap.set(alloc.teacher_id, (teacherLoadMap.get(alloc.teacher_id) || 0) + load);
-        }
-        const getLabPriorityScore = (block) => {
-            const prefScore = block.allocations.reduce((acc, a) => {
-                const prefs = context.teacherPreferences?.get(a.teacher_id) || [];
-                const relevant = prefs.filter(p => doesPrefTargetMatch(p, a.subject_id, a.section_id) !== 'other').length;
-                return acc + relevant;
-            }, 0);
-            const maxTeacherLoad = Math.max(0, ...block.allocations.map(a => teacherLoadMap.get(a.teacher_id) || 0));
-            const maxSecLabs = Math.max(0, ...block.allocations.map(a => sectionLabSessionsMap.get(a.section_id) || 0));
-            const sharedScore = block.isShared ? 1 : 0;
-            const totalStr = block.allocations.reduce((s, a) => s + (context.sections.get(a.section_id)?.student_strength || 0), 0);
-            return prefScore * 10000 + sharedScore * 2000 + maxTeacherLoad * 100 + maxSecLabs * 50 + totalStr;
-        };
-        const sortedRegularLabBlocks = [...regularLabBlocks].sort((a, b) => getLabPriorityScore(b) - getLabPriorityScore(a));
-        const labQueue = [
-            ...sortedRegularLabBlocks.map((block) => ({ block, overrideReq: null })),
-            ...unplacedSingleLabFallback.map(({ block, sessions }) => ({ block, overrideReq: sessions }))
-        ];
-        for (const { block, overrideReq } of labQueue) {
-            let requiredSessions = overrideReq !== null ? overrideReq : (block.allocations[0].weekly_practicals || 0);
-            const isNptel = isNptelCourse(block);
-            if (isNptel && overrideReq === null) {
-                requiredSessions = 0; // Handled in theory blocks as single slot
-            }
-            let isSectionOnline = block.allocations.some(a => isOnlineSection(a.section_id));
-            let isOnline = block.allocations.some(a => isOnlineAlloc(a));
-
-            for (let i = 0; i < requiredSessions; i++) {
-                let scheduled = false;
-
-                // Check if the assigned teacher(s) marked any 1-slot Lab preference ('preferred_lab_1slot') matching this subject/section (or general):
-                // if so, attempt to schedule this Lab session into a single slot matching 'preferred_lab_1slot'.
-                const hasSingleSlotLabPref = block.allocations.some(a => {
-                    const tPrefs = context.teacherPreferences?.get(a.teacher_id) || [];
-                    return tPrefs.some(p =>
-                        p.preference_type === 'preferred_lab_1slot' &&
-                        validDays.some(d => d.id === p.day_id) &&
-                        doesPrefTargetMatch(p, a.subject_id, a.section_id) !== 'other'
-                    );
-                });
-
-                if (hasSingleSlotLabPref) {
-                    const singleSlotsForBlock = [];
                     for (const day of validDays) {
-                        let hasLabOnDay = false;
-                        for (const alloc of block.allocations) {
-                            if (newEntries.some(e => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id)) {
-                                hasLabOnDay = true; break;
+                        const sameSubjEntriesToday = newEntries.filter(e =>
+                            e.section_id === block.allocations[0].section_id &&
+                            e.subject_id === block.allocations[0].subject_id &&
+                            e.day_id === day.id &&
+                            !e.lab_group_id
+                        );
+                        const sameSubjTheoryCount = block.allocations.reduce((maxCnt, alloc) => {
+                            const cnt = newEntries.filter(e => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id && !e.lab_group_id).length;
+                            return Math.max(maxCnt, cnt);
+                        }, 0);
+                        const dayBlockInfo = getBlockTheoryAllowanceForDay(block.allocations, day.id);
+                        const maxSameDayAllowed = dayBlockInfo.isBlockActive
+                            ? Math.min(requiredLectures, dayBlockInfo.count)
+                            : (combinedDayTarget >= 2 ? combinedDayTarget : ((allowRepeatDay && !alreadyRepeatedAnyDay) ? 2 : 1));
+                        if (sameSubjTheoryCount >= maxSameDayAllowed) continue;
+
+                        const sameSubjOrdersOnDay = sameSubjEntriesToday
+                            .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
+                            .filter(Boolean);
+                        const freeBlockSlotsCount = dayBlockInfo.isBlockActive
+                            ? Array.from(dayBlockInfo.slotIds).filter(sid =>
+                                !block.allocations.some(a =>
+                                    newEntries.some(e =>
+                                        e.day_id === day.id &&
+                                        e.time_slot_id === sid &&
+                                        (e.section_id === a.section_id || (a.teacher_id && e.teacher_id === a.teacher_id))
+                                    )
+                                )
+                            ).length
+                            : 0;
+
+                        // Precompute free contiguous non-break run lengths for Any-Day Combined blocks
+                        let getAnyDayContiguousRun = null;
+                        if (combinedDayTarget >= 2 && !dayBlockInfo.isBlockActive) {
+                            const freeOrderSet = new Set();
+                            for (const ts of validSlots) {
+                                const busy = block.allocations.some(a => {
+                                    const secBusy = newEntries.some(e => e.section_id === a.section_id && e.day_id === day.id && e.time_slot_id === ts.id);
+                                    if (secBusy) return true;
+                                    const tBusy = a.teacher_id && !isOnlineAlloc(a) && newEntries.some(e => e.teacher_id === a.teacher_id && e.day_id === day.id && e.time_slot_id === ts.id);
+                                    if (tBusy) return true;
+                                    const tPrefs = context.teacherPreferences?.get(a.teacher_id) || [];
+                                    const ev = evaluateTeacherSlotPref(tPrefs, day.id, ts.id, a.subject_id, a.section_id, 'theory');
+                                    return ev.isUnavailable;
+                                });
+                                if (!busy) freeOrderSet.add(Number(ts.slot_order));
                             }
+                            getAnyDayContiguousRun = (ord) => {
+                                if (!freeOrderSet.has(ord)) return 0;
+                                let run = 1;
+                                let l = ord - 1;
+                                while (freeOrderSet.has(l) && !isBreakOrder(l)) { run++; l--; }
+                                let r = ord + 1;
+                                while (freeOrderSet.has(r) && !isBreakOrder(r)) { run++; r++; }
+                                return run;
+                            };
                         }
-                        if (hasLabOnDay) continue;
+
+                        const secDailySlots = newEntries.filter(
+                            e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning
+                        ).length;
+                        const secHasLabToday = newEntries.some(
+                            e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && Boolean(e.lab_group_id)
+                        );
+
+                        const sysDummySet = new Set(
+                            [
+                                ...(Array.isArray(context.dummyTeacherIds) ? context.dummyTeacherIds : []),
+                                context.dummyTeacherId,
+                                context.onlineTeacherId
+                            ].filter(Boolean).map(Number)
+                        );
+                        const realTeacherIds = [...new Set(block.allocations.map(a => a.teacher_id))].filter(
+                            tid => tid && !sysDummySet.has(Number(tid))
+                        );
+                        const teacherDailySlots = realTeacherIds.length > 0
+                            ? newEntries.filter(e => realTeacherIds.includes(e.teacher_id) && e.day_id === day.id).length
+                            : 0;
 
                         for (const slot of validSlots) {
                             let blockUnavailable = false;
-                            let matches1SlotLab = false;
-                            let exactSubjectMatch = false;
+                            let blockPreferredExact = false;
+                            let blockPreferred = false;
+                            let blockLabReserved = false;
+                            let blockReservedForOther = false;
                             for (const alloc of block.allocations) {
-                                const tPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
-                                const ev = evaluateTeacherSlotPref(tPrefs, day.id, slot.id, alloc.subject_id, alloc.section_id, 'lab');
+                                const teacherPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
+                                const ev = evaluateTeacherSlotPref(teacherPrefs, day.id, slot.id, alloc.subject_id, alloc.section_id, 'theory');
                                 if (ev.isUnavailable) blockUnavailable = true;
-                                if (ev.isPreferredLab1Slot) {
-                                    matches1SlotLab = true;
-                                    if (ev.matchScope === 'exact') exactSubjectMatch = true;
-                                }
+                                if (ev.isPreferredExact) blockPreferredExact = true;
+                                if (ev.isPreferredExact || ev.isPreferredGeneral) blockPreferred = true;
+                                if (ev.isReservedForOther) blockReservedForOther = true;
+                                if (ev.isWrongType) blockLabReserved = true;
                             }
-                            if (isSectionOnline && !matches1SlotLab && !isOnlineSlot(slot)) continue;
-                            if (blockUnavailable || !matches1SlotLab) continue;
 
-                            const secId = block.allocations[0].section_id;
-                            const secAlreadyOccupied = block.allocations.some(a =>
-                                newEntries.some(e => e.section_id === a.section_id && e.day_id === day.id && e.time_slot_id === slot.id)
-                            );
-                            if (secAlreadyOccupied) continue;
-                            const secTotalDailySlots = newEntries.filter(e => e.section_id === secId && e.day_id === day.id && !e.isLibrary).length;
-                            if (secTotalDailySlots >= 6) continue;
-                            const secLabsOnDay = new Set(newEntries.filter(e => e.section_id === secId && e.day_id === day.id && e.lab_group_id).map(e => e.lab_group_id)).size;
-                            const secTheoryOnDay = newEntries.filter(e => e.section_id === secId && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning).length;
-                            const teacherIds = [...new Set(block.allocations.map(a => a.teacher_id))];
-                            const teacherDailySlots = newEntries.filter(e => teacherIds.includes(e.teacher_id) && e.day_id === day.id).length;
-                            singleSlotsForBlock.push({ day, slot, exactSubjectMatch, secDailySlots: secTotalDailySlots, secLabsOnDay, secTheoryOnDay, teacherDailySlots });
+                            if (blockUnavailable) continue;
+                            const isSameDayBlockSlot = dayBlockInfo.isBlockActive && dayBlockInfo.slotIds.has(Number(slot.id));
+                            if (sameSubjTheoryCount >= 1 && dayBlockInfo.isBlockActive && !isSameDayBlockSlot) {
+                                continue; // Keep remaining same-day lectures strictly inside the marked Same-Day Theory Block slots
+                            }
+                            const isAnyDayCombined = !dayBlockInfo.isBlockActive && combinedDayTarget >= 2;
+                            const isAdjacentSameSubjOrder = sameSubjTheoryCount >= 1 && sameSubjOrdersOnDay.some(o => Math.abs(o - slot.slot_order) === 1);
+                            if (isAnyDayCombined && sameSubjTheoryCount >= 1 && !isAdjacentSameSubjOrder) {
+                                continue; // Any-Day Combined lectures on the same day must sit in consecutive adjacent slots
+                            }
+                            const anyDayFreeRun = getAnyDayContiguousRun ? getAnyDayContiguousRun(Number(slot.slot_order)) : 0;
+                            const adjacentSameSubject = isSameDayBlockSlot && isAdjacentSameSubjOrder;
+                            const [startHour] = slot.start_time.split(':').map(Number);
+                            const reservedByOtherClassAlloc = !blockPreferred && isReservedByAnotherAllocInSection(block.allocations, day.id, slot.id);
+                            validSlotsForBlock.push({
+                                day,
+                                slot,
+                                isPreferredExact: blockPreferredExact,
+                                isPreferred: blockPreferred,
+                                isSameDayBlockSlot,
+                                isAnyDayCombined,
+                                combinedDayTarget,
+                                anyDayFreeRun,
+                                sameSubjTheoryCount,
+                                adjacentSameSubject,
+                                freeBlockSlotsCount,
+                                dayBlockTargetCount: dayBlockInfo.isBlockActive
+                                    ? Math.min(requiredLectures, dayBlockInfo.count)
+                                    : (combinedDayTarget >= 2 ? combinedDayTarget : 0),
+                                isReservedForOther: blockReservedForOther,
+                                reservedByOtherClassAlloc,
+                                isLabReserved: blockLabReserved,
+                                secDailySlots,
+                                secHasLabToday,
+                                teacherDailySlots,
+                                startHour
+                            });
                         }
                     }
 
-                    singleSlotsForBlock.sort((a, b) => {
-                        const score1 = (it) => {
-                            let s = (it.exactSubjectMatch ? 20000 : 10000);
-                            if (it.secLabsOnDay === 0) s += 25000;
-                            else if (it.secLabsOnDay === 1) s -= 65000;
-                            else s -= 150000;
-                            if (it.secTheoryOnDay >= 2) s += 10000;
-                            else if (it.secTheoryOnDay === 1) s += 3000;
-                            s += getContinuityScore(block.allocations[0].section_id, it.day.id, it.slot.slot_order);
-                            s -= it.teacherDailySlots * 500;
+                    validSlotsForBlock.sort((a, b) => {
+                        const score = (item) => {
+                            let s = 0;
+                            if (item.isSameDayBlockSlot) {
+                                s += 65000;
+                                if (item.sameSubjTheoryCount >= 1) {
+                                    s += 180000; // Keep remaining credits on the SAME day inside the marked block
+                                    if (item.adjacentSameSubject) s += 55000; // Keep them strictly consecutive with no internal gap
+                                } else if (item.freeBlockSlotsCount >= item.dayBlockTargetCount) {
+                                    s += 35000; // Prefer day where the entire block fits contiguously
+                                }
+                            } else if (item.isAnyDayCombined) {
+                                if (item.sameSubjTheoryCount >= 1) {
+                                    s += 240000; // Complete the consecutive same-day block immediately before opening another day
+                                } else if (item.anyDayFreeRun >= item.combinedDayTarget) {
+                                    s += 95000; // Pick a day+slot where all 2 or 3 consecutive slots fit cleanly without crossing break
+                                } else {
+                                    s -= 500000; // Avoid isolated single holes when a contiguous 2/3-slot window is needed
+                                }
+                                if (item.isPreferredExact) s += 35000;
+                                else if (item.isPreferred) s += 25000;
+                            } else if (item.isPreferredExact) s += 35000;
+                            else if (item.isPreferred) s += 25000;
+                            if (item.isReservedForOther && !item.isPreferred) s -= 30000; // Leave slot free for the subject that claimed it
+                            if (item.reservedByOtherClassAlloc && !item.isPreferred) s -= 35000; // Do not steal a slot explicitly reserved by another subject/teacher of this section
+                            if (item.isLabReserved && !item.isPreferred) s -= 25000; // Keep Lab-preferred windows (incl. 1-slot lab) free for Labs
+
+                            // Full-Online sections & NPTEL/MOOC → strongly prefer post-lunch (>=14:00) ONLY when NO explicit preference is set.
+                            // When a faculty or Online placeholder sets a preferred slot (e.g. 09:30), honor that timing!
+                            if (isSectionOnline || isNptel || isOnline) {
+                                if (item.isPreferred || item.isSameDayBlockSlot) {
+                                    s += 60000;
+                                } else if (isSectionOnline || isNptel) {
+                                    if (isOnlineSlot(item.slot)) s += 50000; else s -= 30000;
+                                }
+                            }
+
+                            const cont = getContinuityScore(block.allocations[0].section_id, item.day.id, item.slot.slot_order);
+                            s += cont;
+
+                            // Cross-building boundary rule:
+                            // If this class/day has an other-building room (e.g. Chemistry Lab in B Block for an E Block dept)
+                            // and slot is not explicitly pinned by teacher preference, keep cross-building rooms at First or Last slot!
+                            const secIdForCross = block.allocations[0].section_id;
+                            if (!item.isPreferred) {
+                                const dayCrossOrders = newEntries
+                                    .filter(e => e.section_id === secIdForCross && e.day_id === item.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning && isCrossBuildingEntry(e))
+                                    .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
+                                    .filter(Boolean);
+                                if (dayCrossOrders.length > 0) {
+                                    const minCross = Math.min(...dayCrossOrders);
+                                    const maxCross = Math.max(...dayCrossOrders);
+                                    if (minCross <= 2 && item.slot.slot_order < minCross) s -= 85000;
+                                    if (maxCross >= 6 && item.slot.slot_order > maxCross) s -= 85000;
+                                }
+                                if (isCrossBuildingAllocBlock(block.allocations, false)) {
+                                    const regOrders = newEntries
+                                        .filter(e => e.section_id === secIdForCross && e.day_id === item.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
+                                        .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
+                                        .filter(Boolean);
+                                    if (regOrders.length === 0) {
+                                        if (item.slot.slot_order === 1 || item.slot.slot_order >= 6) s += 12000;
+                                    } else {
+                                        const minReg = Math.min(...regOrders);
+                                        const maxReg = Math.max(...regOrders);
+                                        if (item.slot.slot_order < minReg || item.slot.slot_order > maxReg) s += 35000;
+                                        else s -= 70000;
+                                    }
+                                }
+                            }
+
+                            // Prevent theory from stealing primary lab windows if labs remain unscheduled
+                            const sectionHasLabs = labBlocks.some(lb => lb.allocations.some(a => a.section_id === block.allocations[0].section_id));
+                            if (sectionHasLabs && preferredLabStartsSet.has(item.slot.slot_order)) {
+                                s -= 5000; // Mild penalty: keep these slots open for potential labs!
+                            }
+
+                            // --- Credit-budget day distribution & Min/Max Classes ---
+                            const secId = block.allocations[0].section_id;
+                            const dailyCap = sectionDailyBudgetMap.get(secId) || 5;
+                            const secTotalDailySlots = newEntries.filter(e => e.section_id === secId && e.day_id === item.day.id).length;
+
+                            if (secTotalDailySlots >= 7) {
+                                s -= 250000; // Avoid 8/8 full-day burnout
+                            } else if (secTotalDailySlots >= 6) {
+                                s -= 150000; // HARD MAX: Never exceed 6 regular classes per day (avoid 8/8 burnout)
+                            } else if (secTotalDailySlots >= 5) {
+                                s -= 35000; // Soft cap at 5 regular classes to leave room for 1 Lab or breathing room
+                            }
+
+                            const prefDaysSet = preferredActiveDayIdsMap.get(secId);
+                            if (prefDaysSet) {
+                                if (prefDaysSet.has(item.day.id)) s += 6000;
+                                else s -= 6000;
+                            }
+
+                            if (item.secHasLabToday) {
+                                if (item.secDailySlots === 0) s += 42000;
+                                else if (item.secDailySlots === 1) s += 38000;
+                                else if (item.secDailySlots >= dailyCap) s -= 12000 * (item.secDailySlots - dailyCap + 1);
+                                else s += 5000;
+                            } else if (item.secDailySlots >= dailyCap) {
+                                s -= 12000 * (item.secDailySlots - dailyCap + 1); // Progressive penalty to avoid 5-6 theory days starving light days
+                            } else if (item.secDailySlots === 0) {
+                                const activeDaysUsed = validDays.filter(d => newEntries.some(e => e.section_id === secId && e.day_id === d.id && !e.isLibrary)).length;
+                                const maxActiveDays = targetActiveDaysMap.get(secId) || 6;
+
+                                if (activeDaysUsed >= maxActiveDays) {
+                                    s -= 90000; // Do not open a new day! Forces clustering to hit min 3 theory or 2 theory + 1 lab.
+                                } else {
+                                    s += 10000; // Bonus for utilizing allowed active days
+                                }
+                            } else if (item.secDailySlots === 1) {
+                                s += 18000; // High priority: never leave an isolated 1-theory day
+                            } else if (item.secDailySlots === 2) {
+                                // Encourage reaching 3 theory classes (or 2 theory + 1 lab) cleanly
+                                const totalLabsForSec = sectionLabSessionsMap.get(secId) || 0;
+                                const targetDays = targetActiveDaysMap.get(secId) || validDays.length;
+                                s += (totalLabsForSec < targetDays) ? 11000 : 6000;
+                            } else {
+                                s += 4000; // Day is already active and under budget
+                            }
+
+                            s += getDayBalanceScore(item.teacherDailySlots) * 0.5;
+
+                            // Timing preference: strongly start offline classes in Morning Shift:
+                            // P1 (09:30) highest (~80%), then P2 (10:20), then P3 (11:10), P4 (12:00) only as fallback, avoid starting/spilling after lunch.
+                            const isMorning = firstBreakOrder > 0 ? item.slot.slot_order < firstBreakOrder : item.startHour < 13;
+                            if (!isOnline && !isSectionOnline && !isNptel && !item.isPreferred && !item.isSameDayBlockSlot) {
+                                if (item.slot.slot_order === 1) s += 16000;
+                                else if (item.slot.slot_order === 2) s += 11000;
+                                else if (item.slot.slot_order === 3) s += 6000;
+                                else if (item.slot.slot_order === 4) s += 1500;
+                                else s -= 8000;
+                                if (isHighStrengthClass && isMorning) s += 2000;
+                            }
+
                             return s;
                         };
-                        return score1(b) - score1(a);
+                        return score(b) - score(a);
                     });
+
 
                     for (const strictPass of [2, 1, 0]) {
                         if (scheduled) break;
-                        for (const { day, slot } of singleSlotsForBlock) {
+                        for (const { day, slot, isSameDayBlockSlot, dayBlockTargetCount } of validSlotsForBlock) {
                             if (scheduled) break;
+
                             let blockValid = true;
                             let pushedCount = 0;
 
@@ -2157,7 +1655,814 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
                             let sharedRoomId = null;
                             if (block.isShared) {
-                                if (!isOnline) sharedRoomId = findRoom(block.allocations, 'lab', day.id, slot.id, reqCapacityShared, isOnline, null, strictPass);
+                                if (!isOnline) sharedRoomId = findRoom(block.allocations, 'theory', day.id, slot.id, reqCapacityShared, isOnline, null, strictPass);
+                                if (!sharedRoomId && !isOnline) blockValid = false;
+                            }
+
+                            if (blockValid) {
+                                for (const alloc of block.allocations) {
+                                    const sec = context.sections.get(alloc.section_id);
+                                    const reqCapSplit = sec ? sec.student_strength : 0;
+
+                                    let roomId = sharedRoomId;
+                                    if (!block.isShared) {
+                                        if (!isOnline) roomId = findRoom(alloc, 'theory', day.id, slot.id, reqCapSplit, isOnline, null, strictPass);
+                                    }
+
+                                    if (!roomId && !isOnline) { blockValid = false; break; }
+
+                                    const prop = {
+                                        session_id: alloc.session_id, section_id: alloc.section_id, subject_id: alloc.subject_id,
+                                        teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId, day_id: day.id, time_slot_id: slot.id, status: 'active',
+                                        isShared: block.isShared,
+                                        is_online: isOnline ? 1 : 0,
+                                        allowSecondTheorySameDay: Boolean(allowRepeatDay && !alreadyRepeatedAnyDay),
+                                        allowSameDayTheoryBlock: dayBlockTargetCount > 0 && Boolean(isSameDayBlockSlot),
+                                        combined_theory_slots: allocCombinedCount || undefined,
+                                        maxSameDayTheoryCount: dayBlockTargetCount || undefined
+                                    };
+
+                                    const val = this.conflictEngine.validateAssignment(prop);
+                                    if (val.valid) {
+                                        newEntries.push(prop);
+                                        pushedCount++;
+                                    } else {
+                                        blockValid = false;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            if (blockValid) {
+                                scheduled = true;
+                            } else {
+                                // Rollback
+                                for (let p = 0; p < pushedCount; p++) {
+                                    newEntries.pop();
+                                }
+                            }
+                        }
+                    }
+
+                    if (!scheduled) {
+                        unplacedTheoryItems.push({ block, isSectionOnline, isOnline, isNptel });
+                    }
+                }
+            }
+
+            // Last-Resort Missing Theory Rescue:
+            // 1) First try ANY conflict-free day with 0 classes of that subject (including moving an unpinned blocking class)
+            // 2) ONLY if impossible on any other day, allow a 2nd lecture on a day that already has 1 (consecutive first, else any free time)
+            if (unplacedTheoryItems.length > 0) {
+                const tryPlaceOnDaySlot = (item, day, slot, allowSameDayRepeat, strictPass) => {
+                    const { block, isOnline } = item;
+                    let blockValid = true;
+                    let pushedCount = 0;
+
+                    const reqCapacityShared = block.allocations.reduce((sum, a) => {
+                        const s = context.sections.get(a.section_id);
+                        return sum + (s ? s.student_strength : 0);
+                    }, 0);
+
+                    let sharedRoomId = null;
+                    if (block.isShared && !isOnline) {
+                        sharedRoomId = findRoom(block.allocations, 'theory', day.id, slot.id, reqCapacityShared, isOnline, null, strictPass);
+                        if (!sharedRoomId) blockValid = false;
+                    }
+
+                    if (blockValid) {
+                        for (const alloc of block.allocations) {
+                            const sec = context.sections.get(alloc.section_id);
+                            const reqCapSplit = sec ? sec.student_strength : 0;
+                            let roomId = sharedRoomId;
+                            if (!block.isShared && !isOnline) {
+                                roomId = findRoom(alloc, 'theory', day.id, slot.id, reqCapSplit, isOnline, null, strictPass);
+                            }
+                            if (!roomId && !isOnline) { blockValid = false; break; }
+
+                            const existingOnDayCount = newEntries.filter(
+                                e => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id && !e.lab_group_id
+                            ).length;
+
+                            const prop = {
+                                session_id: alloc.session_id,
+                                section_id: alloc.section_id,
+                                subject_id: alloc.subject_id,
+                                teacher_id: alloc.teacher_id,
+                                room_id: isOnline ? null : roomId,
+                                day_id: day.id,
+                                time_slot_id: slot.id,
+                                status: 'active',
+                                isShared: block.isShared,
+                                is_online: isOnline ? 1 : 0,
+                                allowSecondTheorySameDay: allowSameDayRepeat,
+                                allowNonAdjacentSameDay: allowSameDayRepeat,
+                                maxSameDayTheoryCount: allowSameDayRepeat ? (existingOnDayCount + 1) : undefined,
+                                isLastResortSameDay: allowSameDayRepeat
+                            };
+
+                            const val = this.conflictEngine.validateAssignment(prop);
+                            if (val.valid) {
+                                newEntries.push(prop);
+                                pushedCount++;
+                            } else {
+                                blockValid = false;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (blockValid) return true;
+                    for (let p = 0; p < pushedCount; p++) newEntries.pop();
+                    return false;
+                };
+
+                const tryRelocateBlockingAndPlace = (item, day, slot, allowSameDayRepeat) => {
+                    const { block, isSectionOnline } = item;
+                    if (block.allocations.length !== 1) return false;
+                    const alloc = block.allocations[0];
+                    if (isSectionOnline && !isOnlineSlot(slot)) return false;
+
+                    // Ensure this teacher is actually free (not double-booked & not Unavailable) at (day, slot)
+                    const tPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
+                    const evT = evaluateTeacherSlotPref(tPrefs, day.id, slot.id, alloc.subject_id, alloc.section_id, 'theory');
+                    if (evT.isUnavailable) return false;
+                    if (!isOnlineAlloc(alloc) && newEntries.some(e => e.teacher_id === alloc.teacher_id && e.day_id === day.id && e.time_slot_id === slot.id)) {
+                        return false;
+                    }
+
+                    const blocking = newEntries.find(e =>
+                        e.section_id === alloc.section_id &&
+                        e.day_id === day.id &&
+                        e.time_slot_id === slot.id &&
+                        !e.lab_group_id &&
+                        !e.isShared &&
+                        !e.isParallelElective &&
+                        !e.isLibrary &&
+                        !e.isRemedial &&
+                        !e.isSelfLearning &&
+                        !isEntryPinnedByPreference(e)
+                    );
+                    if (!blocking) return false;
+
+                    const bIdx = newEntries.indexOf(blocking);
+                    const origD = blocking.day_id;
+                    const origS = blocking.time_slot_id;
+                    const origR = blocking.room_id;
+
+                    newEntries.splice(bIdx, 1);
+                    this.conflictEngine.updateContext(newEntries);
+
+                    let movedBlocker = false;
+                    const blockerSec = context.sections.get(blocking.section_id);
+                    const destDays = [...validDays].sort((a, b) => (a.id === day.id ? -1 : b.id === day.id ? 1 : 0));
+
+                    for (const d2 of destDays) {
+                        if (movedBlocker) break;
+                        if (d2.id !== day.id && newEntries.some(e => e.section_id === blocking.section_id && e.subject_id === blocking.subject_id && e.day_id === d2.id && !e.lab_group_id)) {
+                            continue; // Never create a same-day repeat for blocking subject while moving it
+                        }
+                        for (const s2 of validSlots) {
+                            if (d2.id === day.id && s2.id === slot.id) continue;
+                            if (isOnlineSection(blocking.section_id) && !isOnlineSlot(s2)) continue;
+                            const bRoom = blocking.is_online === 1
+                                ? null
+                                : findRoom(
+                                    { section_id: blocking.section_id, subject_id: blocking.subject_id, teacher_id: blocking.teacher_id },
+                                    'theory', d2.id, s2.id, blockerSec?.student_strength || 30, false, null, 0
+                                );
+                            if (blocking.is_online !== 1 && !bRoom) continue;
+
+                            const candMove = { ...blocking, day_id: d2.id, time_slot_id: s2.id, room_id: bRoom };
+                            if (this.conflictEngine.validateAssignment(candMove).valid) {
+                                newEntries.push(candMove);
+                                this.conflictEngine.updateContext(newEntries);
+                                movedBlocker = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (movedBlocker) {
+                        for (const sp of [2, 1, 0]) {
+                            if (tryPlaceOnDaySlot(item, day, slot, allowSameDayRepeat, sp)) {
+                                return true;
+                            }
+                        }
+                        // Could not place even after moving blocker; rollback blocker move
+                        newEntries.pop();
+                    }
+                    blocking.day_id = origD;
+                    blocking.time_slot_id = origS;
+                    blocking.room_id = origR;
+                    newEntries.splice(bIdx, 0, blocking);
+                    this.conflictEngine.updateContext(newEntries);
+                    return false;
+                };
+
+                let rescuedSeparate = 0;
+                let rescuedSameDay = 0;
+                for (const item of unplacedTheoryItems) {
+                    const { block, isSectionOnline, isNptel } = item;
+                    let placed = false;
+
+                    // Tier 1: Strictly prefer a day that does NOT have this subject yet (direct + blocker-shift swap)
+                    const freshDays = validDays.filter(d =>
+                        !block.allocations.some(a =>
+                            newEntries.some(e => e.section_id === a.section_id && e.subject_id === a.subject_id && e.day_id === d.id && !e.lab_group_id)
+                        )
+                    );
+
+                    for (const strictPass of [2, 1, 0]) {
+                        if (placed) break;
+                        for (const d of freshDays) {
+                            if (placed) break;
+                            for (const s of validSlots) {
+                                if ((isSectionOnline || isNptel) && !isOnlineSlot(s)) {
+                                    // Still try teacher preference if set; fallback allows any slot if needed
+                                }
+                                if (tryPlaceOnDaySlot(item, d, s, false, strictPass)) {
+                                    placed = true;
+                                    rescuedSeparate++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (!placed) {
+                        for (const d of freshDays) {
+                            if (placed) break;
+                            for (const s of validSlots) {
+                                if (tryRelocateBlockingAndPlace(item, d, s, false)) {
+                                    placed = true;
+                                    rescuedSeparate++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // Tier 2 (Last Resort): Only when NO separate day is possible anywhere in the week, place on a day that already has 1
+                    // Prefer consecutive/adjacent slot on that day first ("ek sath"), then any free slot ("alag alag time").
+                    if (!placed) {
+                        const repeatDays = validDays
+                            .filter(d => !freshDays.includes(d))
+                            .sort((a, b) => {
+                                const cntA = newEntries.filter(e => e.section_id === block.allocations[0].section_id && e.day_id === a.id).length;
+                                const cntB = newEntries.filter(e => e.section_id === block.allocations[0].section_id && e.day_id === b.id).length;
+                                return cntA - cntB;
+                            });
+
+                        for (const strictPass of [2, 1, 0]) {
+                            if (placed) break;
+                            for (const d of repeatDays) {
+                                if (placed) break;
+                                const existingOrders = newEntries
+                                    .filter(e => e.section_id === block.allocations[0].section_id && e.subject_id === block.allocations[0].subject_id && e.day_id === d.id && !e.lab_group_id)
+                                    .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
+                                    .filter(Boolean);
+                                const orderedSlots = [...validSlots].sort((sa, sb) => {
+                                    const adjA = existingOrders.some(o => Math.abs(o - sa.slot_order) === 1) ? 0 : 1;
+                                    const adjB = existingOrders.some(o => Math.abs(o - sb.slot_order) === 1) ? 0 : 1;
+                                    return adjA - adjB || sa.slot_order - sb.slot_order;
+                                });
+                                for (const s of orderedSlots) {
+                                    if (tryPlaceOnDaySlot(item, d, s, true, strictPass)) {
+                                        placed = true;
+                                        rescuedSameDay++;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!placed) {
+                            for (const d of repeatDays) {
+                                if (placed) break;
+                                const existingOrders = newEntries
+                                    .filter(e => e.section_id === block.allocations[0].section_id && e.subject_id === block.allocations[0].subject_id && e.day_id === d.id && !e.lab_group_id)
+                                    .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
+                                    .filter(Boolean);
+                                const orderedSlots = [...validSlots].sort((sa, sb) => {
+                                    const adjA = existingOrders.some(o => Math.abs(o - sa.slot_order) === 1) ? 0 : 1;
+                                    const adjB = existingOrders.some(o => Math.abs(o - sb.slot_order) === 1) ? 0 : 1;
+                                    return adjA - adjB || sa.slot_order - sb.slot_order;
+                                });
+                                for (const s of orderedSlots) {
+                                    if (tryRelocateBlockingAndPlace(item, d, s, true)) {
+                                        placed = true;
+                                        rescuedSameDay++;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!placed) {
+                        console.warn(`Could not schedule theory lecture for block starting with subject ${block.allocations[0].subject_name}`);
+                    }
+                }
+                if (rescuedSeparate > 0 || rescuedSameDay > 0) {
+                    console.log(`[Theory Rescue] Rescued ${rescuedSeparate} separate-day slot(s) and ${rescuedSameDay} last-resort same-day slot(s).`);
+                }
+            }
+        }; // end scheduleAllTheory
+
+        // 1b & 2. Lab scheduling helper (runs FIRST so scarce building labs claim standard non-overlapping windows)
+        const scheduleAllLabs = () => {
+            // 1b. Schedule Parallel Lab Elective Bundles (2+ elective labs in the same elective_group share the same 2-slot lab window with distinct labs & teachers)
+            const unplacedSingleLabFallback = [];
+            for (const pBundle of parallelLabBundles) {
+                const getLabReq = (tr) => isNptelCourse(tr) ? 0 : (tr.allocations[0]?.weekly_practicals || 0);
+                const maxReq = Math.max(...pBundle.tracks.map(getLabReq));
+
+                for (let i = 0; i < maxReq; i++) {
+                    const activeTracks = pBundle.tracks.filter((tr) => i < getLabReq(tr));
+                    if (activeTracks.length === 0) continue;
+
+                    const jointAllocs = activeTracks.flatMap((t) => t.allocations);
+                    const jointIsOnline = activeTracks.every((t) => t.allocations.some((a) => isOnlineAlloc(a)));
+                    let scheduled = false;
+                    const validPairs = [];
+
+                    for (const day of validDays) {
+                        const hasAnyLabToday = jointAllocs.some((alloc) =>
+                            newEntries.some((e) => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id)
+                        );
+                        if (hasAnyLabToday) continue;
+
+                        for (let s = 0; s < validSlots.length - 1; s++) {
+                            const slot1 = validSlots[s];
+                            const slot2 = validSlots[s + 1];
+                            if (slot2.slot_order - slot1.slot_order !== 1) continue;
+                            if (jointIsOnline && !isOnlineSlot(slot1)) continue;
+
+                            let anyUnavailable = false;
+                            let labMatches = 0;
+                            for (const alloc of jointAllocs) {
+                                const tPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
+                                const ev1 = evaluateTeacherSlotPref(tPrefs, day.id, slot1.id, alloc.subject_id, alloc.section_id, 'lab');
+                                const ev2 = evaluateTeacherSlotPref(tPrefs, day.id, slot2.id, alloc.subject_id, alloc.section_id, 'lab');
+                                if (ev1.isUnavailable || ev2.isUnavailable) anyUnavailable = true;
+                                if (ev1.isPreferredExact || ev1.isPreferredGeneral) labMatches++;
+                                if (ev2.isPreferredExact || ev2.isPreferredGeneral) labMatches++;
+                            }
+                            if (anyUnavailable) continue;
+
+                            const secId = jointAllocs[0].section_id;
+                            const secDaily = new Set(newEntries.filter((e) => e.section_id === secId && e.day_id === day.id && !e.isLibrary).map((e) => e.time_slot_id)).size;
+                            const secLabsOnDay = new Set(newEntries.filter((e) => e.section_id === secId && e.day_id === day.id && e.lab_group_id).map((e) => e.lab_group_id)).size;
+                            const secTheoryOnDay = newEntries.filter((e) => e.section_id === secId && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning).length;
+                            validPairs.push({ day, slot1, slot2, labMatches, secDaily, secLabsOnDay, secTheoryOnDay });
+                        }
+                    }
+
+                    validPairs.sort((a, b) => {
+                        const score = (it) => {
+                            let s = it.labMatches * 15000;
+                            if (it.secLabsOnDay === 0) s += 25000;
+                            else if (it.secLabsOnDay === 1) s -= 65000;
+                            else s -= 150000;
+                            if (it.secTheoryOnDay >= 2) s += 10000;
+                            if (preferredLabStartsSet.has(it.slot1.slot_order)) s += 4000;
+                            if (it.secDaily >= 5) s -= 100000;
+                            if (it.secDaily === 0) s += 8000;
+                            return s;
+                        };
+                        return score(b) - score(a);
+                    });
+
+                    for (const strictPass of [2, 1, 0]) {
+                        if (scheduled) break;
+                        for (const { day, slot1, slot2 } of validPairs) {
+                            if (scheduled) break;
+                            let allTracksValid = true;
+                            let totalPushed = 0;
+                            const usedLabsInWindow = new Set();
+
+                            for (const tr of activeTracks) {
+                                const trIsOnline = tr.allocations.some((a) => isOnlineAlloc(a));
+                                const reqCapShared = tr.allocations.reduce((sum, a) => sum + getEffectiveSectionStrength(a), 0);
+                                let sharedRoomId = null;
+                                if (tr.isShared && !trIsOnline) {
+                                    sharedRoomId = findRoom(tr.allocations, 'lab', day.id, slot1.id, reqCapShared, trIsOnline, slot2.id, strictPass, usedLabsInWindow);
+                                    if (!sharedRoomId) { allTracksValid = false; break; }
+                                    usedLabsInWindow.add(sharedRoomId);
+                                }
+
+                                const labGroupId = uuidv4();
+                                for (const alloc of tr.allocations) {
+                                    const reqCapSplit = getEffectiveSectionStrength(alloc);
+                                    let roomId = sharedRoomId;
+                                    if (!tr.isShared && !trIsOnline) {
+                                        roomId = findRoom(alloc, 'lab', day.id, slot1.id, reqCapSplit, trIsOnline, slot2.id, strictPass, usedLabsInWindow);
+                                        if (!roomId) { allTracksValid = false; break; }
+                                        usedLabsInWindow.add(roomId);
+                                    }
+                                    const prop1 = {
+                                        session_id: alloc.session_id,
+                                        section_id: alloc.section_id,
+                                        subject_id: alloc.subject_id,
+                                        teacher_id: alloc.teacher_id,
+                                        room_id: trIsOnline ? null : roomId,
+                                        day_id: day.id,
+                                        time_slot_id: slot1.id,
+                                        status: 'active',
+                                        lab_group_id: labGroupId,
+                                        isShared: tr.isShared,
+                                        isParallelElective: activeTracks.length > 1,
+                                        is_online: trIsOnline ? 1 : 0
+                                    };
+                                    const prop2 = { ...prop1, time_slot_id: slot2.id };
+                                    if (this.conflictEngine.validateAssignment(prop1).valid) {
+                                        newEntries.push(prop1);
+                                        if (this.conflictEngine.validateAssignment(prop2).valid) {
+                                            newEntries.push(prop2);
+                                            totalPushed += 2;
+                                        } else {
+                                            newEntries.pop();
+                                            allTracksValid = false;
+                                            break;
+                                        }
+                                    } else {
+                                        allTracksValid = false;
+                                        break;
+                                    }
+                                }
+                                if (!allTracksValid) break;
+                            }
+
+                            if (allTracksValid) scheduled = true;
+                            else for (let p = 0; p < totalPushed; p++) newEntries.pop();
+                        }
+                    }
+
+                    if (!scheduled) {
+                        activeTracks.forEach((tr) => unplacedSingleLabFallback.push({ block: tr, sessions: 1 }));
+                    }
+                }
+            }
+
+            // 2. Allocate Regular Labs (MRV-ordered so constrained teachers/shared labs lock standard E-Block windows first)
+            const teacherLoadMap = new Map();
+            for (const alloc of activeAllocsForBudget) {
+                if (!alloc.teacher_id) continue;
+                const load = Number(alloc.weekly_lectures || 0) + Number(alloc.weekly_practicals || 0) * 2;
+                teacherLoadMap.set(alloc.teacher_id, (teacherLoadMap.get(alloc.teacher_id) || 0) + load);
+            }
+            const getLabPriorityScore = (block) => {
+                const prefScore = block.allocations.reduce((acc, a) => {
+                    const prefs = context.teacherPreferences?.get(a.teacher_id) || [];
+                    const relevant = prefs.filter(p => doesPrefTargetMatch(p, a.subject_id, a.section_id) !== 'other').length;
+                    return acc + relevant;
+                }, 0);
+                const maxTeacherLoad = Math.max(0, ...block.allocations.map(a => teacherLoadMap.get(a.teacher_id) || 0));
+                const maxSecLabs = Math.max(0, ...block.allocations.map(a => sectionLabSessionsMap.get(a.section_id) || 0));
+                const sharedScore = block.isShared ? 1 : 0;
+                const totalStr = block.allocations.reduce((s, a) => s + (context.sections.get(a.section_id)?.student_strength || 0), 0);
+                return prefScore * 10000 + sharedScore * 2000 + maxTeacherLoad * 100 + maxSecLabs * 50 + totalStr;
+            };
+            const sortedRegularLabBlocks = [...regularLabBlocks].sort((a, b) => getLabPriorityScore(b) - getLabPriorityScore(a));
+            const labQueue = [
+                ...sortedRegularLabBlocks.map((block) => ({ block, overrideReq: null })),
+                ...unplacedSingleLabFallback.map(({ block, sessions }) => ({ block, overrideReq: sessions }))
+            ];
+            for (const { block, overrideReq } of labQueue) {
+                let requiredSessions = overrideReq !== null ? overrideReq : (block.allocations[0].weekly_practicals || 0);
+                const isNptel = isNptelCourse(block);
+                if (isNptel && overrideReq === null) {
+                    requiredSessions = 0; // Handled in theory blocks as single slot
+                }
+                let isSectionOnline = block.allocations.some(a => isOnlineSection(a.section_id));
+                let isOnline = block.allocations.some(a => isOnlineAlloc(a));
+
+                for (let i = 0; i < requiredSessions; i++) {
+                    let scheduled = false;
+
+                    // Check if the assigned teacher(s) marked any 1-slot Lab preference ('preferred_lab_1slot') matching this subject/section (or general):
+                    // if so, attempt to schedule this Lab session into a single slot matching 'preferred_lab_1slot'.
+                    const hasSingleSlotLabPref = block.allocations.some(a => {
+                        const tPrefs = context.teacherPreferences?.get(a.teacher_id) || [];
+                        return tPrefs.some(p =>
+                            p.preference_type === 'preferred_lab_1slot' &&
+                            validDays.some(d => d.id === p.day_id) &&
+                            doesPrefTargetMatch(p, a.subject_id, a.section_id) !== 'other'
+                        );
+                    });
+
+                    if (hasSingleSlotLabPref) {
+                        const singleSlotsForBlock = [];
+                        for (const day of validDays) {
+                            let hasLabOnDay = false;
+                            for (const alloc of block.allocations) {
+                                if (newEntries.some(e => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id)) {
+                                    hasLabOnDay = true; break;
+                                }
+                            }
+                            if (hasLabOnDay) continue;
+
+                            for (const slot of validSlots) {
+                                let blockUnavailable = false;
+                                let matches1SlotLab = false;
+                                let exactSubjectMatch = false;
+                                for (const alloc of block.allocations) {
+                                    const tPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
+                                    const ev = evaluateTeacherSlotPref(tPrefs, day.id, slot.id, alloc.subject_id, alloc.section_id, 'lab');
+                                    if (ev.isUnavailable) blockUnavailable = true;
+                                    if (ev.isPreferredLab1Slot) {
+                                        matches1SlotLab = true;
+                                        if (ev.matchScope === 'exact') exactSubjectMatch = true;
+                                    }
+                                }
+                                if (isSectionOnline && !matches1SlotLab && !isOnlineSlot(slot)) continue;
+                                if (blockUnavailable || !matches1SlotLab) continue;
+
+                                const secId = block.allocations[0].section_id;
+                                const secAlreadyOccupied = block.allocations.some(a =>
+                                    newEntries.some(e => e.section_id === a.section_id && e.day_id === day.id && e.time_slot_id === slot.id)
+                                );
+                                if (secAlreadyOccupied) continue;
+                                const secTotalDailySlots = newEntries.filter(e => e.section_id === secId && e.day_id === day.id && !e.isLibrary).length;
+                                if (secTotalDailySlots >= 6) continue;
+                                const secLabsOnDay = new Set(newEntries.filter(e => e.section_id === secId && e.day_id === day.id && e.lab_group_id).map(e => e.lab_group_id)).size;
+                                const secTheoryOnDay = newEntries.filter(e => e.section_id === secId && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning).length;
+                                const teacherIds = [...new Set(block.allocations.map(a => a.teacher_id))];
+                                const teacherDailySlots = newEntries.filter(e => teacherIds.includes(e.teacher_id) && e.day_id === day.id).length;
+                                singleSlotsForBlock.push({ day, slot, exactSubjectMatch, secDailySlots: secTotalDailySlots, secLabsOnDay, secTheoryOnDay, teacherDailySlots });
+                            }
+                        }
+
+                        singleSlotsForBlock.sort((a, b) => {
+                            const score1 = (it) => {
+                                let s = (it.exactSubjectMatch ? 20000 : 10000);
+                                if (it.secLabsOnDay === 0) s += 25000;
+                                else if (it.secLabsOnDay === 1) s -= 65000;
+                                else s -= 150000;
+                                if (it.secTheoryOnDay >= 2) s += 10000;
+                                else if (it.secTheoryOnDay === 1) s += 3000;
+                                s += getContinuityScore(block.allocations[0].section_id, it.day.id, it.slot.slot_order);
+                                s -= it.teacherDailySlots * 500;
+                                return s;
+                            };
+                            return score1(b) - score1(a);
+                        });
+
+                        for (const strictPass of [2, 1, 0]) {
+                            if (scheduled) break;
+                            for (const { day, slot } of singleSlotsForBlock) {
+                                if (scheduled) break;
+                                let blockValid = true;
+                                let pushedCount = 0;
+
+                                const reqCapacityShared = block.allocations.reduce((sum, a) => {
+                                    const s = context.sections.get(a.section_id);
+                                    return sum + (s ? s.student_strength : 0);
+                                }, 0);
+
+                                let sharedRoomId = null;
+                                if (block.isShared) {
+                                    if (!isOnline) sharedRoomId = findRoom(block.allocations, 'lab', day.id, slot.id, reqCapacityShared, isOnline, null, strictPass);
+                                    if (!sharedRoomId && !isOnline) blockValid = false;
+                                }
+
+                                if (blockValid) {
+                                    const labGroupId = uuidv4();
+                                    for (const alloc of block.allocations) {
+                                        const sec = context.sections.get(alloc.section_id);
+                                        const reqCapSplit = sec ? sec.student_strength : 0;
+                                        let roomId = sharedRoomId;
+                                        if (!block.isShared && !isOnline) {
+                                            roomId = findRoom(alloc, 'lab', day.id, slot.id, reqCapSplit, isOnline, null, strictPass);
+                                        }
+                                        if (!roomId && !isOnline) { blockValid = false; break; }
+
+                                        const prop = {
+                                            session_id: alloc.session_id, section_id: alloc.section_id, subject_id: alloc.subject_id,
+                                            teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId, day_id: day.id, time_slot_id: slot.id,
+                                            status: 'active', lab_group_id: labGroupId, isShared: block.isShared,
+                                            is_online: isOnline ? 1 : 0
+                                        };
+                                        if (this.conflictEngine.validateAssignment(prop).valid) {
+                                            newEntries.push(prop);
+                                            pushedCount++;
+                                        } else {
+                                            blockValid = false; break;
+                                        }
+                                    }
+                                }
+
+                                if (blockValid) {
+                                    scheduled = true;
+                                } else {
+                                    for (let p = 0; p < pushedCount; p++) newEntries.pop();
+                                }
+                            }
+                        }
+                    }
+
+                    if (scheduled) continue;
+
+                    const validPairsForBlock = [];
+
+                    for (const day of validDays) {
+                        let hasLabOnDay = false;
+                        for (const alloc of block.allocations) {
+                            if (newEntries.some(e => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id)) {
+                                hasLabOnDay = true; break;
+                            }
+                        }
+                        if (hasLabOnDay) continue;
+
+                        for (let s = 0; s < validSlots.length - 1; s++) {
+                            const slot1 = validSlots[s];
+                            const slot2 = validSlots[s + 1];
+
+                            if (slot2.slot_order - slot1.slot_order !== 1) continue;
+
+                            let blockUnavailable = false;
+                            let blockPreferred = false;
+                            let exactLabMatches = 0;
+                            let labPrefMatches = 0;
+                            let blockTheoryReserved = false;
+                            let blockReservedForOther = false;
+
+                            for (const alloc of block.allocations) {
+                                const teacherPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
+                                const ev1 = evaluateTeacherSlotPref(teacherPrefs, day.id, slot1.id, alloc.subject_id, alloc.section_id, 'lab');
+                                const ev2 = evaluateTeacherSlotPref(teacherPrefs, day.id, slot2.id, alloc.subject_id, alloc.section_id, 'lab');
+
+                                if (ev1.isUnavailable || ev2.isUnavailable) blockUnavailable = true;
+                                if (ev1.isPreferredExact) exactLabMatches += 1;
+                                if (ev2.isPreferredExact) exactLabMatches += 1;
+                                const m1 = ev1.isPreferredExact || ev1.isPreferredGeneral;
+                                const m2 = ev2.isPreferredExact || ev2.isPreferredGeneral;
+                                if (m1) labPrefMatches += 1;
+                                if (m2) labPrefMatches += 1;
+                                if (m1 || m2) blockPreferred = true;
+                                if (ev1.isWrongType || ev2.isWrongType) blockTheoryReserved = true;
+                                if (ev1.isReservedForOther || ev2.isReservedForOther) blockReservedForOther = true;
+                            }
+
+                            if (isSectionOnline && !blockPreferred && !isOnlineSlot(slot1)) continue;
+
+                            if (blockUnavailable) continue;
+                            const startHour = Number(slot1.start_time.split(':')[0]);
+                            const secDailySlots = newEntries.filter(
+                                e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning
+                            ).length;
+                            const secHasLabToday = newEntries.some(
+                                e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && Boolean(e.lab_group_id)
+                            );
+                            const teacherIds = [...new Set(block.allocations.map(a => a.teacher_id))];
+                            const teacherDailySlots = newEntries.filter(e => teacherIds.includes(e.teacher_id) && e.day_id === day.id).length;
+                            const secLabsOnDay = new Set(
+                                newEntries.filter(e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && e.lab_group_id)
+                                    .map(e => e.lab_group_id)
+                            ).size;
+                            const secTheoryOnDay = newEntries.filter(
+                                e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning
+                            ).length;
+                            const reservedByOtherClassAlloc = !blockPreferred && (
+                                isReservedByAnotherAllocInSection(block.allocations, day.id, slot1.id) ||
+                                isReservedByAnotherAllocInSection(block.allocations, day.id, slot2.id)
+                            );
+                            validPairsForBlock.push({
+                                day,
+                                slot1,
+                                slot2,
+                                isPreferred: blockPreferred,
+                                exactLabMatches,
+                                labPrefMatches,
+                                isReservedForOther: blockReservedForOther,
+                                reservedByOtherClassAlloc,
+                                isTheoryReserved: blockTheoryReserved,
+                                startHour,
+                                secDailySlots,
+                                teacherDailySlots,
+                                secLabsOnDay,
+                                secTheoryOnDay
+                            });
+                        }
+                    }
+
+                    validPairsForBlock.sort((a, b) => {
+                        const score = (item) => {
+                            let s = 0;
+                            if (item.exactLabMatches >= 2) s += 45000;
+                            else if (item.exactLabMatches === 1) s += 35000;
+                            else if (item.labPrefMatches >= 2) s += 30000;
+                            else if (item.isPreferred) s += 15000;
+                            if (item.isReservedForOther && !item.isPreferred) s -= 20000;
+                            if (item.reservedByOtherClassAlloc && !item.isPreferred) s -= 35000;
+                            if (item.isTheoryReserved && !item.isPreferred) s -= 15000; // Avoid overlapping Theory-preferred slots
+                            if (isOnline || isSectionOnline) {
+                                if (item.startHour >= 14) s += 5000; else s -= 5000;
+                            }
+
+                            // --- Lab Window Optimization ---
+                            // Identify lab windows already used today by this section
+                            const windowsUsedToday = newEntries
+                                .filter(e => e.section_id === block.allocations[0].section_id && e.day_id === item.day.id && e.lab_group_id)
+                                .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
+                                .filter(o => validLabStartOrders.includes(o));
+
+                            if (!windowsUsedToday.includes(item.slot1.slot_order)) {
+                                s += 8000; // Strong bonus: Use an unused lab window!
+                            }
+                            if (preferredLabStartsSet.has(item.slot1.slot_order)) {
+                                s += 35000; // Strictly prefer non-overlapping standard lab blocks (P1-P2, P3-P4, P6-P7, P8-P9)
+                            } else {
+                                s -= 75000; // Strongly avoid staggered P2-P3 / P7-P8 that block two standard lab windows
+                            }
+
+                            // Prefer morning/pre-lunch windows for offline labs (P1-P2 first, then P3-P4) so classes anchor at 09:30
+                            if (!isOnline && !isSectionOnline && !item.isPreferred) {
+                                if (item.slot1.slot_order === 1) s += 10000;
+                                else if (item.slot1.slot_order === 3) s += 5000;
+                                else if (firstBreakOrder > 0 && item.slot1.slot_order > firstBreakOrder) s -= 6000;
+                            }
+                            const secId = block.allocations[0].section_id;
+                            const secTotalDailySlots = newEntries.filter(e => e.section_id === secId && e.day_id === item.day.id).length;
+
+                            if (secTotalDailySlots >= 6) {
+                                s -= 220000; // Never stack a 2-slot lab onto >=6 slots (would hit 8/8 burnout)
+                            } else if (secTotalDailySlots >= 5) {
+                                s -= 100000; // Soft/Hard cap: avoid pushing a day past 6 regular slots
+                            }
+
+                            const prefDaysSet = preferredActiveDayIdsMap.get(secId);
+                            if (prefDaysSet) {
+                                if (prefDaysSet.has(item.day.id)) s += 12000;
+                                else s -= 12000;
+                            }
+
+                            // Cross-building lab boundary rule (unless teacher explicitly marked preference):
+                            // Place external-building labs (e.g. Chemistry Lab [B Block] for E-Block CSE) at First or Last slot of the day
+                            // so students never commute to another building and back mid-day.
+                            if (isCrossBuildingAllocBlock(block.allocations, true) && !item.isPreferred) {
+                                const regOrders = newEntries
+                                    .filter(e => e.section_id === secId && e.day_id === item.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
+                                    .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
+                                    .filter(Boolean);
+                                if (regOrders.length === 0) {
+                                    if (item.slot1.slot_order === 1 || item.slot1.slot_order >= 6) s += 18000;
+                                    else s -= 12000;
+                                } else {
+                                    const minReg = Math.min(...regOrders);
+                                    const maxReg = Math.max(...regOrders);
+                                    if (item.slot2.slot_order < minReg || item.slot1.slot_order > maxReg) {
+                                        s += 45000;
+                                    } else {
+                                        s -= 85000;
+                                    }
+                                }
+                            }
+
+                            // Strongly enforce Max 1 Lab per day; allow 2nd lab on the same day ONLY in rare overflow cases!
+                            if (item.secLabsOnDay === 0) s += 30000;
+                            else if (item.secLabsOnDay === 1) s -= 80000;
+                            else s -= 200000;
+
+                            if (item.secDailySlots === 0) {
+                                const activeDaysUsed = validDays.filter(d => newEntries.some(e => e.section_id === secId && e.day_id === d.id && !e.isLibrary)).length;
+                                const maxActiveDays = targetActiveDaysMap.get(secId) || 6;
+
+                                if (activeDaysUsed >= maxActiveDays) {
+                                    s -= 90000;
+                                } else {
+                                    s += 10000;
+                                }
+                            } else if (item.secDailySlots === 1) {
+                                s += 14000;
+                            } else {
+                                s += 5000;
+                            }
+
+                            s += getDayBalanceScore(item.teacherDailySlots) * 0.5; // Balance teacher load across days
+
+                            return s;
+                        };
+                        return score(b) - score(a);
+                    });
+
+                    for (const strictPass of [2, 1, 0]) {
+                        if (scheduled) break;
+                        for (const { day, slot1, slot2 } of validPairsForBlock) {
+                            if (scheduled) break;
+
+                            let blockValid = true;
+                            let pushedCount = 0;
+
+                            const reqCapacityShared = block.allocations.reduce((sum, a) => {
+                                const s = context.sections.get(a.section_id);
+                                return sum + (s ? s.student_strength : 0);
+                            }, 0);
+
+                            let sharedRoomId = null;
+                            if (block.isShared) {
+                                if (!isOnline) sharedRoomId = findRoom(block.allocations, 'lab', day.id, slot1.id, reqCapacityShared, isOnline, slot2.id, strictPass);
                                 if (!sharedRoomId && !isOnline) blockValid = false;
                             }
 
@@ -2166,21 +2471,33 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                                 for (const alloc of block.allocations) {
                                     const sec = context.sections.get(alloc.section_id);
                                     const reqCapSplit = sec ? sec.student_strength : 0;
-                                    let roomId = sharedRoomId;
-                                    if (!block.isShared && !isOnline) {
-                                        roomId = findRoom(alloc, 'lab', day.id, slot.id, reqCapSplit, isOnline, null, strictPass);
-                                    }
-                                    if (!roomId && !isOnline) { blockValid = false; break; }
 
-                                    const prop = {
+                                    let roomId1 = sharedRoomId;
+                                    if (!block.isShared) {
+                                        if (!isOnline) roomId1 = findRoom(alloc, 'lab', day.id, slot1.id, reqCapSplit, isOnline, slot2.id, strictPass);
+                                    }
+
+                                    if (!roomId1 && !isOnline) { blockValid = false; break; }
+
+                                    const prop1 = {
                                         session_id: alloc.session_id, section_id: alloc.section_id, subject_id: alloc.subject_id,
-                                        teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId, day_id: day.id, time_slot_id: slot.id,
+                                        teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId1, day_id: day.id, time_slot_id: slot1.id,
                                         status: 'active', lab_group_id: labGroupId, isShared: block.isShared,
                                         is_online: isOnline ? 1 : 0
                                     };
-                                    if (this.conflictEngine.validateAssignment(prop).valid) {
-                                        newEntries.push(prop);
-                                        pushedCount++;
+                                    const prop2 = { ...prop1, time_slot_id: slot2.id };
+
+                                    const val1 = this.conflictEngine.validateAssignment(prop1);
+                                    if (val1.valid) {
+                                        newEntries.push(prop1);
+                                        const val2 = this.conflictEngine.validateAssignment(prop2);
+                                        if (val2.valid) {
+                                            newEntries.push(prop2);
+                                            pushedCount += 2;
+                                        } else {
+                                            newEntries.pop(); // rollback prop1
+                                            blockValid = false; break;
+                                        }
                                     } else {
                                         blockValid = false; break;
                                     }
@@ -2190,270 +2507,19 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                             if (blockValid) {
                                 scheduled = true;
                             } else {
-                                for (let p = 0; p < pushedCount; p++) newEntries.pop();
-                            }
-                        }
-                    }
-                }
-
-                if (scheduled) continue;
-
-                const validPairsForBlock = [];
-
-                for (const day of validDays) {
-                    let hasLabOnDay = false;
-                    for (const alloc of block.allocations) {
-                        if (newEntries.some(e => e.section_id === alloc.section_id && e.subject_id === alloc.subject_id && e.day_id === day.id)) {
-                            hasLabOnDay = true; break;
-                        }
-                    }
-                    if (hasLabOnDay) continue;
-
-                    for (let s = 0; s < validSlots.length - 1; s++) {
-                        const slot1 = validSlots[s];
-                        const slot2 = validSlots[s + 1];
-
-                        if (slot2.slot_order - slot1.slot_order !== 1) continue;
-
-                        let blockUnavailable = false;
-                        let blockPreferred = false;
-                        let exactLabMatches = 0;
-                        let labPrefMatches = 0;
-                        let blockTheoryReserved = false;
-                        let blockReservedForOther = false;
-
-                        for (const alloc of block.allocations) {
-                            const teacherPrefs = context.teacherPreferences?.get(alloc.teacher_id) || [];
-                            const ev1 = evaluateTeacherSlotPref(teacherPrefs, day.id, slot1.id, alloc.subject_id, alloc.section_id, 'lab');
-                            const ev2 = evaluateTeacherSlotPref(teacherPrefs, day.id, slot2.id, alloc.subject_id, alloc.section_id, 'lab');
-
-                            if (ev1.isUnavailable || ev2.isUnavailable) blockUnavailable = true;
-                            if (ev1.isPreferredExact) exactLabMatches += 1;
-                            if (ev2.isPreferredExact) exactLabMatches += 1;
-                            const m1 = ev1.isPreferredExact || ev1.isPreferredGeneral;
-                            const m2 = ev2.isPreferredExact || ev2.isPreferredGeneral;
-                            if (m1) labPrefMatches += 1;
-                            if (m2) labPrefMatches += 1;
-                            if (m1 || m2) blockPreferred = true;
-                            if (ev1.isWrongType || ev2.isWrongType) blockTheoryReserved = true;
-                            if (ev1.isReservedForOther || ev2.isReservedForOther) blockReservedForOther = true;
-                        }
-
-                        if (isSectionOnline && !blockPreferred && !isOnlineSlot(slot1)) continue;
-
-                        if (blockUnavailable) continue;
-                        const startHour = Number(slot1.start_time.split(':')[0]);
-                        const secDailySlots = newEntries.filter(
-                        e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning
-                    ).length;
-                    const secHasLabToday = newEntries.some(
-                        e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && Boolean(e.lab_group_id)
-                    );
-                        const teacherIds = [...new Set(block.allocations.map(a => a.teacher_id))];
-                        const teacherDailySlots = newEntries.filter(e => teacherIds.includes(e.teacher_id) && e.day_id === day.id).length;
-                        const secLabsOnDay = new Set(
-                            newEntries.filter(e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && e.lab_group_id)
-                                .map(e => e.lab_group_id)
-                        ).size;
-                        const secTheoryOnDay = newEntries.filter(
-                            e => e.section_id === block.allocations[0].section_id && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning
-                        ).length;
-                        const reservedByOtherClassAlloc = !blockPreferred && (
-                            isReservedByAnotherAllocInSection(block.allocations, day.id, slot1.id) ||
-                            isReservedByAnotherAllocInSection(block.allocations, day.id, slot2.id)
-                        );
-                        validPairsForBlock.push({
-                            day,
-                            slot1,
-                            slot2,
-                            isPreferred: blockPreferred,
-                            exactLabMatches,
-                            labPrefMatches,
-                            isReservedForOther: blockReservedForOther,
-                            reservedByOtherClassAlloc,
-                            isTheoryReserved: blockTheoryReserved,
-                            startHour,
-                            secDailySlots,
-                            teacherDailySlots,
-                            secLabsOnDay,
-                            secTheoryOnDay
-                        });
-                    }
-                }
-
-                validPairsForBlock.sort((a, b) => {
-                    const score = (item) => {
-                        let s = 0;
-                        if (item.exactLabMatches >= 2) s += 45000;
-                        else if (item.exactLabMatches === 1) s += 35000;
-                        else if (item.labPrefMatches >= 2) s += 30000;
-                        else if (item.isPreferred) s += 15000;
-                        if (item.isReservedForOther && !item.isPreferred) s -= 20000;
-                        if (item.reservedByOtherClassAlloc && !item.isPreferred) s -= 35000;
-                        if (item.isTheoryReserved && !item.isPreferred) s -= 15000; // Avoid overlapping Theory-preferred slots
-                        if (isOnline || isSectionOnline) {
-                            if (item.startHour >= 14) s += 5000; else s -= 5000;
-                        }
-
-                        // --- Lab Window Optimization ---
-                        // Identify lab windows already used today by this section
-                        const windowsUsedToday = newEntries
-                            .filter(e => e.section_id === block.allocations[0].section_id && e.day_id === item.day.id && e.lab_group_id)
-                            .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
-                            .filter(o => validLabStartOrders.includes(o));
-
-                        if (!windowsUsedToday.includes(item.slot1.slot_order)) {
-                            s += 8000; // Strong bonus: Use an unused lab window!
-                        }
-                        if (preferredLabStartsSet.has(item.slot1.slot_order)) {
-                            s += 35000; // Strictly prefer non-overlapping standard lab blocks (P1-P2, P3-P4, P6-P7, P8-P9)
-                        } else {
-                            s -= 75000; // Strongly avoid staggered P2-P3 / P7-P8 that block two standard lab windows
-                        }
-
-                        // Prefer morning/pre-lunch windows for offline labs (P1-P2 first, then P3-P4) so classes anchor at 09:30
-                        if (!isOnline && !isSectionOnline && !item.isPreferred) {
-                            if (item.slot1.slot_order === 1) s += 10000;
-                            else if (item.slot1.slot_order === 3) s += 5000;
-                            else if (firstBreakOrder > 0 && item.slot1.slot_order > firstBreakOrder) s -= 6000;
-                        }
-                        const secId = block.allocations[0].section_id;
-                        const secTotalDailySlots = newEntries.filter(e => e.section_id === secId && e.day_id === item.day.id).length;
-
-                        if (secTotalDailySlots >= 6) {
-                            s -= 220000; // Never stack a 2-slot lab onto >=6 slots (would hit 8/8 burnout)
-                        } else if (secTotalDailySlots >= 5) {
-                            s -= 100000; // Soft/Hard cap: avoid pushing a day past 6 regular slots
-                        }
-
-                        const prefDaysSet = preferredActiveDayIdsMap.get(secId);
-                        if (prefDaysSet) {
-                            if (prefDaysSet.has(item.day.id)) s += 12000;
-                            else s -= 12000;
-                        }
-
-                        // Cross-building lab boundary rule (unless teacher explicitly marked preference):
-                        // Place external-building labs (e.g. Chemistry Lab [B Block] for E-Block CSE) at First or Last slot of the day
-                        // so students never commute to another building and back mid-day.
-                        if (isCrossBuildingAllocBlock(block.allocations, true) && !item.isPreferred) {
-                            const regOrders = newEntries
-                                .filter(e => e.section_id === secId && e.day_id === item.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
-                                .map(e => context.timeSlots.find(ts => ts.id === e.time_slot_id)?.slot_order)
-                                .filter(Boolean);
-                            if (regOrders.length === 0) {
-                                if (item.slot1.slot_order === 1 || item.slot1.slot_order >= 6) s += 18000;
-                                else s -= 12000;
-                            } else {
-                                const minReg = Math.min(...regOrders);
-                                const maxReg = Math.max(...regOrders);
-                                if (item.slot2.slot_order < minReg || item.slot1.slot_order > maxReg) {
-                                    s += 45000;
-                                } else {
-                                    s -= 85000;
+                                // Rollback
+                                for (let p = 0; p < pushedCount; p++) {
+                                    newEntries.pop();
                                 }
                             }
                         }
-
-                        // Strongly enforce Max 1 Lab per day; allow 2nd lab on the same day ONLY in rare overflow cases!
-                        if (item.secLabsOnDay === 0) s += 30000;
-                        else if (item.secLabsOnDay === 1) s -= 80000;
-                        else s -= 200000;
-
-                        if (item.secDailySlots === 0) {
-                            const activeDaysUsed = validDays.filter(d => newEntries.some(e => e.section_id === secId && e.day_id === d.id && !e.isLibrary)).length;
-                            const maxActiveDays = targetActiveDaysMap.get(secId) || 6;
-
-                            if (activeDaysUsed >= maxActiveDays) {
-                                s -= 90000;
-                            } else {
-                                s += 10000;
-                            }
-                        } else if (item.secDailySlots === 1) {
-                            s += 14000;
-                        } else {
-                            s += 5000;
-                        }
-
-                        s += getDayBalanceScore(item.teacherDailySlots) * 0.5; // Balance teacher load across days
-
-                        return s;
-                    };
-                    return score(b) - score(a);
-                });
-
-                for (const strictPass of [2, 1, 0]) {
-                    if (scheduled) break;
-                    for (const { day, slot1, slot2 } of validPairsForBlock) {
-                        if (scheduled) break;
-
-                        let blockValid = true;
-                        let pushedCount = 0;
-
-                        const reqCapacityShared = block.allocations.reduce((sum, a) => {
-                            const s = context.sections.get(a.section_id);
-                            return sum + (s ? s.student_strength : 0);
-                        }, 0);
-
-                        let sharedRoomId = null;
-                        if (block.isShared) {
-                            if (!isOnline) sharedRoomId = findRoom(block.allocations, 'lab', day.id, slot1.id, reqCapacityShared, isOnline, slot2.id, strictPass);
-                            if (!sharedRoomId && !isOnline) blockValid = false;
-                        }
-
-                        if (blockValid) {
-                            const labGroupId = uuidv4();
-                            for (const alloc of block.allocations) {
-                                const sec = context.sections.get(alloc.section_id);
-                                const reqCapSplit = sec ? sec.student_strength : 0;
-
-                                let roomId1 = sharedRoomId;
-                                if (!block.isShared) {
-                                    if (!isOnline) roomId1 = findRoom(alloc, 'lab', day.id, slot1.id, reqCapSplit, isOnline, slot2.id, strictPass);
-                                }
-
-                                if (!roomId1 && !isOnline) { blockValid = false; break; }
-
-                                const prop1 = {
-                                    session_id: alloc.session_id, section_id: alloc.section_id, subject_id: alloc.subject_id,
-                                    teacher_id: alloc.teacher_id, room_id: isOnline ? null : roomId1, day_id: day.id, time_slot_id: slot1.id,
-                                    status: 'active', lab_group_id: labGroupId, isShared: block.isShared,
-                                    is_online: isOnline ? 1 : 0
-                                };
-                                const prop2 = { ...prop1, time_slot_id: slot2.id };
-
-                                const val1 = this.conflictEngine.validateAssignment(prop1);
-                                if (val1.valid) {
-                                    newEntries.push(prop1);
-                                    const val2 = this.conflictEngine.validateAssignment(prop2);
-                                    if (val2.valid) {
-                                        newEntries.push(prop2);
-                                        pushedCount += 2;
-                                    } else {
-                                        newEntries.pop(); // rollback prop1
-                                        blockValid = false; break;
-                                    }
-                                } else {
-                                    blockValid = false; break;
-                                }
-                            }
-                        }
-
-                        if (blockValid) {
-                            scheduled = true;
-                        } else {
-                            // Rollback
-                            for (let p = 0; p < pushedCount; p++) {
-                                newEntries.pop();
-                            }
-                        }
                     }
-                }
 
-                if (!scheduled) {
-                    console.warn(`Could not schedule lab session ${i + 1} for block starting with subject ${block.allocations[0].subject_name}`);
+                    if (!scheduled) {
+                        console.warn(`Could not schedule lab session ${i + 1} for block starting with subject ${block.allocations[0].subject_name}`);
+                    }
                 }
             }
-        }
         }; // end scheduleAllLabs
 
         // Run scarce constrained Labs FIRST (lock standard building lab windows), then fill Theory around them
@@ -3563,17 +3629,21 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     const wantsMorningSlot = extraMorningPlaced < remainingMorningQuota && beforeSlots.length > 0 && !secsInGroup.some(s => s.mode === 'Online');
                     const isSingleRegularDay = occupiedOrders.length === 1;
                     const singleOrd = occupiedOrders[0];
+                    const lastClassSlot = sortedValidSlots.find(s => s.slot_order === lastClassOrder);
+                    const twoSlotEndsEarly = occupiedOrders.length === 2 && lastClassSlot && String(lastClassSlot.end_time || '').slice(0, 5) <= '11:30';
                     const orderedBefore = isSingleRegularDay
                         ? [...beforeSlots].filter(a => !crossesLunchBreak(singleOrd, a.slot_order))
                         : beforeSlots;
                     const orderedAfter = isSingleRegularDay
                         ? [...afterSlots].filter(a => !crossesLunchBreak(singleOrd, a.slot_order))
                         : afterSlots;
-                    const candidates = wantsMorningSlot
-                        ? [...orderedBefore, ...orderedAfter]
-                        : (isSingleRegularDay && firstBreakOrder > 0 && singleOrd < firstBreakOrder
+                    const candidates = twoSlotEndsEarly
+                        ? [...orderedAfter, ...orderedBefore]
+                        : wantsMorningSlot
                             ? [...orderedBefore, ...orderedAfter]
-                            : [...orderedAfter, ...orderedBefore]);
+                            : (isSingleRegularDay && firstBreakOrder > 0 && singleOrd < firstBreakOrder
+                                ? [...orderedBefore, ...orderedAfter]
+                                : [...orderedAfter, ...orderedBefore]);
 
                     const groupStrength = secsInGroup.reduce((sum, sec) => sum + (sec.student_strength || 30), 0);
                     const preferredRoom = secsInGroup[0].home_room_id;
@@ -3623,7 +3693,9 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
         };
 
         const assignRemedialAndSelfLearning = () => {
-            if (!context.remedialSubjectId || !context.dummyTeacherId) return;
+            // Do NOT auto-generate "Remedial Class" (kept available exclusively for Manual Edit).
+            // Only place Self Learning inside unavoidable internal empty gaps.
+            if (!context.selfLearningSubjectId || !context.dummyTeacherId) return;
             const sortedValidSlots = [...validSlots].sort((a, b) => a.slot_order - b.slot_order);
             const getOrder = (slotId) => {
                 const s = sortedValidSlots.find(s => s.id === slotId);
@@ -3727,11 +3799,10 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     newEntries.filter(e => e.section_id === secId && e.day_id === dayId && (e.subject_id === context.selfLearningSubjectId || e.isSelfLearning)).length +
                     (context.timetable ? context.timetable.filter(e => e.section_id === secId && e.day_id === dayId && (e.subject_id === context.selfLearningSubjectId || e.isSelfLearning)).length : 0);
 
-                // Three-pass Self Learning cap:
-                // Pass 0 -> assign Remedial (1/wk) + max 1 Self Learning per week per section.
-                // Pass 1 -> ONLY if an internal gap still exists on a DIFFERENT day, allow rare 2nd Self Learning (max 2/wk, max 1/day).
-                // Pass 2 (Emergency Zero-Gap Guarantee) -> fill any remaining empty internal slot (e.g. 2-slot pre-lab gap) so UI shows 0 empty gaps.
-                for (const slLimit of [1, 2, 99]) {
+                // Two-pass Self Learning cap:
+                // Pass 0 -> STRICT max 1 Self Learning per week per section (only when unavoidable).
+                // Pass 1 (Emergency Zero-Gap Guarantee) -> fill any truly unresolvable internal gap so UI shows 0 empty internal holes.
+                for (const slLimit of [1, 99]) {
                     const isEmergencyZeroGap = slLimit === 99;
                     for (const gap of gapArray) {
                         const alreadyFilled = gap.secIds.every(secId =>
@@ -3740,18 +3811,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                         if (alreadyFilled) continue;
 
                         const isSharedGap = gap.secIds.length === secsInGroup.length;
-                        let assignRemedial = false;
-
-                        if (secsInGroup.length > 1) {
-                            if (isSharedGap) {
-                                const groupHasRemedial = newEntries.some(e => secsInGroup.map(s => s.id).includes(e.section_id) && (e.subject_id === context.remedialSubjectId || e.isRemedial));
-                                assignRemedial = !groupHasRemedial;
-                            }
-                        } else {
-                            const secId = gap.secIds[0];
-                            const secHasRemedial = newEntries.some(e => e.section_id === secId && (e.subject_id === context.remedialSubjectId || e.isRemedial));
-                            assignRemedial = !secHasRemedial;
-                        }
+                        const assignRemedial = false;
 
                         const gapSecs = gap.secIds.map(id => context.sections.get(id));
                         const groupStrength = gapSecs.reduce((sum, sec) => sum + (sec.student_strength || 30), 0);
@@ -3765,17 +3825,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                             if (!isEmergencyZeroGap && secDayCount >= 7) continue; // Keep total daily slots <= 7 unless an unavoidable empty internal gap remains
 
                             const sec = context.sections.get(secId);
-                            let isRem = false;
-
-                            if (secsInGroup.length > 1) {
-                                isRem = isSharedGap ? assignRemedial : false;
-                            } else {
-                                const secHasRemedial = newEntries.some(e => e.section_id === secId && (e.subject_id === context.remedialSubjectId || e.isRemedial));
-                                if (assignRemedial && !secHasRemedial) {
-                                    isRem = true;
-                                    assignRemedial = false;
-                                }
-                            }
+                            const isRem = false;
 
                             let useSelfLearning = false;
                             if (!isRem && context.selfLearningSubjectId) {
@@ -5231,20 +5281,18 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
 
                                 const bLate = { day: eLate.day_id, slot: eLate.time_slot_id, room: eLate.room_id };
                                 const bEarly = { day: eEarly.day_id, slot: eEarly.time_slot_id, room: eEarly.room_id };
+                                const targetEarlySlot = sortedValidSlots.find(s => s.id === bEarly.slot);
 
+                                // Detach eLate from lateDay, place eLate into earlyDay's vacated slot (allowing alternate same-building room),
+                                // then try packing updatedLateRegs cleanly into morning slots (P1..P4) on lateDay!
                                 eEarly.day_id = bLate.day;
-                                eEarly.time_slot_id = bLate.slot;
-                                eEarly.room_id = bLate.room;
+                                eEarly.time_slot_id = -1;
+                                eEarly.room_id = null;
                                 eLate.day_id = bEarly.day;
-                                eLate.time_slot_id = bEarly.slot;
-                                eLate.room_id = bEarly.room;
-                                this.conflictEngine.updateContext(newEntries);
-
-                                const earlyOk = this.conflictEngine.validateAssignment(eLate, eLate).valid;
-                                const swappedLateOk = this.conflictEngine.validateAssignment(eEarly, eEarly).valid;
-                                if (earlyOk && swappedLateOk) {
+                                const movedLateOk = targetEarlySlot && tryPlaceTheoryEntryInSlot(eLate, sec, bEarly.day, targetEarlySlot, { id: bEarly.room });
+                                if (movedLateOk) {
                                     const updatedLateRegs = lateRegs.filter(x => x !== eLate).concat(eEarly);
-                                    if (tryPackSingleSectionDay(sec, lateDay.id, updatedLateRegs, 3, true)) {
+                                    if (tryPackSingleSectionDay(sec, lateDay.id, updatedLateRegs, 4, true)) {
                                         swapped = true;
                                         shiftedDaysCount++;
                                         break;
@@ -5448,6 +5496,943 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
             }
         };
 
+        // Aggressively eliminate:
+        // 1) Post-lunch-only offline start days (minOrd >= 6, e.g. starting at 13:20/14:10 instead of morning)
+        // 2) Trailing P8-P9 Labs that create 2-slot internal afternoon gaps
+        // 3) Single internal gaps ([P1, _, P3] or [P1, _, P3-P4] or cross-lunch gap) BEFORE Self Learning fallback runs
+        const eliminateInternalGapsAndLateStarts = () => {
+            const sortedNonBreak = [...validSlots].filter(s => s.slot_type !== 'break').sort((a, b) => a.slot_order - b.slot_order);
+            if (sortedNonBreak.length < 3) return;
+            const slotById = new Map(sortedNonBreak.map(s => [s.id, s]));
+            const getOrder = (slotId) => slotById.get(slotId)?.slot_order || -1;
+            const preLunchSlots = firstBreakOrder > 0 ? sortedNonBreak.filter(s => s.slot_order < firstBreakOrder) : sortedNonBreak;
+            const isMovableSingle = (e) => e && !e.isLibrary && !e.isRemedial && !e.isSelfLearning && !e.isShared && !e.isParallelElective && !isEntryPinnedByPreference(e);
+
+            const tryMoveTheoryEntry = (e, sec, targetDayId, targetSlot, allowAltSameBldg = true) => {
+                if (!e || e.lab_group_id || !targetSlot) return false;
+                if (e.is_online === 1 && !isOnlineSlot(targetSlot)) return false;
+                const oD = e.day_id, oS = e.time_slot_id, oR = e.room_id;
+                e.day_id = targetDayId;
+                e.time_slot_id = targetSlot.id;
+                const tryRooms = [];
+                if (e.is_online === 1) {
+                    tryRooms.push(null);
+                } else {
+                    if (sec.home_room_id) tryRooms.push(sec.home_room_id);
+                    if (oR && oR !== sec.home_room_id) tryRooms.push(oR);
+                    if (allowAltSameBldg) {
+                        for (const lvl of [1, 0]) {
+                            const altR = findRoom({ section_id: sec.id, subject_id: e.subject_id, teacher_id: e.teacher_id }, 'theory', targetDayId, targetSlot.id, sec.student_strength || 30, false, null, lvl);
+                            const origB = oR ? context.rooms.get(oR)?.building_id : sec.building_id;
+                            if (altR && (!origB || Number(context.rooms.get(altR)?.building_id) === Number(origB)) && !tryRooms.includes(altR)) {
+                                tryRooms.push(altR);
+                            }
+                        }
+                    }
+                }
+                for (const rId of tryRooms) {
+                    e.room_id = rId;
+                    this.conflictEngine.updateContext(newEntries);
+                    if (this.conflictEngine.validateAssignment(e, e).valid) {
+                        return true;
+                    }
+                }
+                e.day_id = oD; e.time_slot_id = oS; e.room_id = oR;
+                this.conflictEngine.updateContext(newEntries);
+                return false;
+            };
+
+            const tryMoveLabPair = (l0, l1, sec, targetDayId, ts1, ts2) => {
+                if (!l0 || !l1 || !ts1 || !ts2 || ts2.slot_order - ts1.slot_order !== 1 || !validLabStartOrders.includes(ts1.slot_order)) return false;
+                const b0 = { d: l0.day_id, s: l0.time_slot_id, r: l0.room_id };
+                const b1 = { d: l1.day_id, s: l1.time_slot_id, r: l1.room_id };
+                l0.day_id = targetDayId; l1.day_id = targetDayId;
+                l0.time_slot_id = ts1.id; l1.time_slot_id = ts2.id;
+
+                const tryLabRooms = [];
+                if (l0.is_online === 1) {
+                    tryLabRooms.push(null);
+                } else {
+                    if (b0.r) tryLabRooms.push(b0.r);
+                    const origB = b0.r ? context.rooms.get(b0.r)?.building_id : sec.building_id;
+                    // Try every compatible same-building Lab room sorted by capacity/domain
+                    const r1 = findRoom({ section_id: sec.id, subject_id: l0.subject_id, teacher_id: l0.teacher_id }, 'lab', targetDayId, ts1.id, sec.student_strength || 30, false, ts2.id, 1);
+                    const r0 = findRoom({ section_id: sec.id, subject_id: l0.subject_id, teacher_id: l0.teacher_id }, 'lab', targetDayId, ts1.id, sec.student_strength || 30, false, ts2.id, 0);
+                    [r1, r0].forEach(rid => {
+                        if (rid && (!origB || Number(context.rooms.get(rid)?.building_id) === Number(origB)) && !tryLabRooms.includes(rid)) {
+                            tryLabRooms.push(rid);
+                        }
+                    });
+                }
+                for (const rid of tryLabRooms) {
+                    l0.room_id = rid; l1.room_id = rid;
+                    this.conflictEngine.updateContext(newEntries);
+                    if (this.conflictEngine.validateAssignment(l0, l0).valid && this.conflictEngine.validateAssignment(l1, l1).valid) {
+                        return true;
+                    }
+                }
+                l0.day_id = b0.d; l0.time_slot_id = b0.s; l0.room_id = b0.r;
+                l1.day_id = b1.d; l1.time_slot_id = b1.s; l1.room_id = b1.r;
+                this.conflictEngine.updateContext(newEntries);
+                return false;
+            };
+
+            const getDayGapCount = (secId, dayId) => {
+                const dayEs = newEntries.filter(e => e.section_id === secId && e.day_id === dayId && !e.isLibrary && !e.isRemedial && !e.isSelfLearning);
+                if (dayEs.length < 2) return 0;
+                const ords = [...new Set(dayEs.map(e => getOrder(e.time_slot_id)).filter(o => o > 0))].sort((a, b) => a - b);
+                if (ords.length < 2) return 0;
+                const minO = ords[0], maxO = ords[ords.length - 1];
+                return sortedNonBreak.filter(s => s.slot_order > minO && s.slot_order < maxO && !ords.includes(s.slot_order)).length;
+            };
+
+            let fixedLateStarts = 0;
+            let fixedGapLabs = 0;
+            let fixedInternalGaps = 0;
+
+            // --- PASS 1: Relocate P8-P9 Labs & any Lab causing an internal gap onto P1-P7 (same day or another active day) ---
+            for (const [, sec] of context.sections.entries()) {
+                if (isOnlineSection(sec.id)) continue;
+                for (const day of validDays) {
+                    const regs = newEntries.filter(e => e.section_id === sec.id && e.day_id === day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning);
+                    const labRegs = regs.filter(e => Boolean(e.lab_group_id) && isMovableSingle(e) && !isCrossBuildingEntry(e))
+                        .sort((a, b) => getOrder(a.time_slot_id) - getOrder(b.time_slot_id));
+                    if (labRegs.length !== 2) continue;
+
+                    const gapsOnDay = getDayGapCount(sec.id, day.id);
+                    const minDayOrd = Math.min(...regs.map(e => getOrder(e.time_slot_id)));
+                    const labOrd = getOrder(labRegs[0].time_slot_id);
+                    const needsLabRelocate = (gapsOnDay > 0 && labOrd >= 7) || minDayOrd >= 6;
+                    if (!needsLabRelocate) continue;
+
+                    const [l0, l1] = labRegs;
+                    let moved = false;
+
+                    // 1a. Try earlier contiguous windows on the SAME day (P1-P2, P3-P4, P6-P7)
+                    const otherOrders = new Set(regs.filter(e => e !== l0 && e !== l1).map(e => getOrder(e.time_slot_id)));
+                    for (const [pA, pB] of [[1, 2], [3, 4], [6, 7]]) {
+                        if (moved) break;
+                        if (otherOrders.has(pA) || otherOrders.has(pB)) continue;
+                        const sA = sortedNonBreak.find(s => s.slot_order === pA);
+                        const sB = sortedNonBreak.find(s => s.slot_order === pB);
+                        if (!sA || !sB) continue;
+                        const simulatedOrders = new Set([...otherOrders, pA, pB]);
+                        const minS = Math.min(...simulatedOrders), maxS = Math.max(...simulatedOrders);
+                        const newGapCnt = sortedNonBreak.filter(s => s.slot_order > minS && s.slot_order < maxS && !simulatedOrders.has(s.slot_order)).length;
+                        if (newGapCnt >= gapsOnDay && minDayOrd < 6) continue;
+                        if (tryMoveLabPair(l0, l1, sec, day.id, sA, sB)) {
+                            moved = true;
+                            fixedGapLabs++;
+                        }
+                    }
+
+                    // 1b. Try moving [l0, l1] onto another active day without creating any gap or > 6 classes
+                    if (!moved && (regs.length === 2 || !regs.some(e => e !== l0 && e !== l1 && !e.lab_group_id) === false)) {
+                        const destCandidates = validDays
+                            .filter(d => d.id !== day.id)
+                            .map(d => ({
+                                d,
+                                dRegs: newEntries.filter(e => e.section_id === sec.id && e.day_id === d.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
+                            }))
+                            .filter(x => {
+                                const remOrigCount = regs.length - 2;
+                                // Do not leave original day with an isolated 1-slot class unless we're eliminating a late start
+                                if (remOrigCount === 1 && minDayOrd < 6) return false;
+                                if (x.dRegs.length < 2 || x.dRegs.length > 4) return false;
+                                if (x.dRegs.some(e => Boolean(e.lab_group_id))) return false;
+                                if (x.dRegs.some(e => e.subject_id === l0.subject_id)) return false;
+                                return true;
+                            })
+                            .sort((a, b) => a.dRegs.length - b.dRegs.length);
+
+                        for (const { d: destDay, dRegs } of destCandidates) {
+                            if (moved) break;
+                            const dOrds = dRegs.map(e => getOrder(e.time_slot_id)).sort((a, b) => a - b);
+                            const maxDOrd = dOrds[dOrds.length - 1];
+                            const minDOrd = dOrds[0];
+                            // Only contiguous adjacent lab windows (P6-P7 right after P4, P3-P4 right after P2, or P1-P2 right before P3)
+                            const adjPairs = [];
+                            if (maxDOrd <= 4) adjPairs.push([6, 7]);
+                            if (maxDOrd === 2) adjPairs.push([3, 4]);
+                            if (minDOrd === 3) adjPairs.push([1, 2]);
+                            for (const [pA, pB] of adjPairs) {
+                                if (dOrds.includes(pA) || dOrds.includes(pB)) continue;
+                                const sA = sortedNonBreak.find(s => s.slot_order === pA);
+                                const sB = sortedNonBreak.find(s => s.slot_order === pB);
+                                const simSet = new Set([...dOrds, pA, pB]);
+                                const sMin = Math.min(...simSet), sMax = Math.max(...simSet);
+                                const newGaps = sortedNonBreak.filter(s => s.slot_order > sMin && s.slot_order < sMax && !simSet.has(s.slot_order)).length;
+                                if (newGaps > 0) continue;
+                                if (tryMoveLabPair(l0, l1, sec, destDay.id, sA, sB)) {
+                                    moved = true;
+                                    fixedGapLabs++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // 1c. 1-Hop Lab Chain Move: free up day P6-P7 (or P3-P4 / P1-P2) by relocating another section's Lab onto a free active-day Lab window!
+                    if (!moved && isMovableSingle(l0) && isMovableSingle(l1)) {
+                        const secBldg = l0.room_id ? context.rooms.get(l0.room_id)?.building_id : sec.building_id;
+                        const origLRoom = l0.room_id;
+                        const lateSingleTheory = (minDayOrd >= firstBreakOrder && regs.length === 3)
+                            ? regs.find(e => e !== l0 && e !== l1 && !e.lab_group_id && isMovableSingle(e))
+                            : null;
+                        for (const [pA, pB] of [[6, 7], [3, 4], [1, 2]]) {
+                            if (moved) break;
+                            const sA = sortedNonBreak.find(s => s.slot_order === pA);
+                            const sB = sortedNonBreak.find(s => s.slot_order === pB);
+                            if (!sA || !sB) continue;
+
+                            let partnerTheoryTargetOrd = null;
+                            if (otherOrders.has(pA) || otherOrders.has(pB)) {
+                                if (!lateSingleTheory) continue;
+                            }
+                            if (lateSingleTheory) {
+                                // For [P7 Theory, P8-9 Lab] post-lunch-only days: pair Lab [1,2]+P3 or [3,4]+P2 cleanly in morning!
+                                if (pA === 1 && pB === 2) partnerTheoryTargetOrd = 3;
+                                else if (pA === 3 && pB === 4) partnerTheoryTargetOrd = 2;
+                                else continue;
+                            } else {
+                                const simOrds = new Set([...otherOrders, pA, pB]);
+                                const minS = Math.min(...simOrds), maxS = Math.max(...simOrds);
+                                if (sortedNonBreak.some(s => s.slot_order > minS && s.slot_order < maxS && !simOrds.has(s.slot_order))) continue;
+                            }
+
+                            const finishPass1cMove = () => {
+                                if (!lateSingleTheory || !partnerTheoryTargetOrd) return true;
+                                const pSlot = sortedNonBreak.find(s => s.slot_order === partnerTheoryTargetOrd);
+                                return Boolean(pSlot && tryMoveTheoryEntry(lateSingleTheory, sec, day.id, pSlot, true));
+                            };
+
+                            // Find another section's 2-slot lab currently occupying a compatible lab room at (day, [pA, pB])
+                            const blockingLabPairs = [];
+                            const seenGroups = new Set();
+                            for (const be of newEntries) {
+                                if (be.day_id !== day.id || !be.lab_group_id || seenGroups.has(be.lab_group_id)) continue;
+                                if (be.time_slot_id !== sA.id && be.time_slot_id !== sB.id) continue;
+                                if (be.section_id === sec.id || !isMovableSingle(be) || isCrossBuildingEntry(be)) continue;
+                                const bRoom = be.room_id ? context.rooms.get(be.room_id) : null;
+                                if (!bRoom || (secBldg && Number(bRoom.building_id) !== Number(secBldg))) continue;
+                                const pair = newEntries.filter(x => x.lab_group_id === be.lab_group_id).sort((a, b) => getOrder(a.time_slot_id) - getOrder(b.time_slot_id));
+                                if (pair.length !== 2) continue;
+                                seenGroups.add(be.lab_group_id);
+                                blockingLabPairs.push(pair);
+                            }
+
+                            for (const [bl0, bl1] of blockingLabPairs) {
+                                if (moved) break;
+                                const bSec = context.sections.get(bl0.section_id);
+                                if (!bSec) continue;
+                                const bOrigRegs = newEntries.filter(e => e.section_id === bSec.id && e.day_id === day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning);
+                                // Only relocate blocker if leaving (day) keeps >= 2 contiguous non-early-finish classes (or 0)
+                                const bRem = bOrigRegs.filter(e => e !== bl0 && e !== bl1);
+                                if (bRem.length === 1) continue;
+                                if (bRem.length === 2) {
+                                    const remMax = Math.max(...bRem.map(e => getOrder(e.time_slot_id)));
+                                    const remEnd = String(sortedNonBreak.find(s => s.slot_order === remMax)?.end_time || '').slice(0, 5);
+                                    if (remEnd && remEnd <= '11:30') continue;
+                                }
+                                if (bRem.length >= 2) {
+                                    const bOrds = bRem.map(e => getOrder(e.time_slot_id)).sort((a, b) => a - b);
+                                    if (sortedNonBreak.some(s => s.slot_order > bOrds[0] && s.slot_order < bOrds[bOrds.length - 1] && !bOrds.includes(s.slot_order))) continue;
+                                }
+
+                                const bBackup = { d: bl0.day_id, s0: bl0.time_slot_id, s1: bl1.time_slot_id, r: bl0.room_id };
+                                const lBackup = { d: l0.day_id, s0: l0.time_slot_id, s1: l1.time_slot_id, r: l0.room_id };
+
+                                // Try placing blocker onto another active day of bSec at P6-7 / P3-4 / P1-2 (no new gaps)
+                                const bDestDays = validDays
+                                    .filter(d => d.id !== day.id)
+                                    .map(d => ({
+                                        d,
+                                        dRegs: newEntries.filter(e => e.section_id === bSec.id && e.day_id === d.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
+                                    }))
+                                    .filter(x => x.dRegs.length >= 2 && x.dRegs.length <= 4 && !x.dRegs.some(e => Boolean(e.lab_group_id)) && !x.dRegs.some(e => e.subject_id === bl0.subject_id))
+                                    .sort((a, b) => a.dRegs.length - b.dRegs.length);
+
+                                for (const { d: bDestDay, dRegs: bDestRegs } of bDestDays) {
+                                    if (moved) break;
+                                    const bdOrds = bDestRegs.map(e => getOrder(e.time_slot_id)).sort((a, b) => a - b);
+                                    const bdPairs = [];
+                                    if (bdOrds[bdOrds.length - 1] <= 4) bdPairs.push([6, 7]);
+                                    if (bdOrds[bdOrds.length - 1] === 2) bdPairs.push([3, 4]);
+                                    if (bdOrds[0] === 3) bdPairs.push([1, 2]);
+                                    for (const [bpA, bpB] of bdPairs) {
+                                        if (bdOrds.includes(bpA) || bdOrds.includes(bpB)) continue;
+                                        const bsA = sortedNonBreak.find(s => s.slot_order === bpA);
+                                        const bsB = sortedNonBreak.find(s => s.slot_order === bpB);
+                                        const simB = new Set([...bdOrds, bpA, bpB]);
+                                        const minB = Math.min(...simB), maxB = Math.max(...simB);
+                                        if (sortedNonBreak.some(s => s.slot_order > minB && s.slot_order < maxB && !simB.has(s.slot_order))) continue;
+
+                                        if (tryMoveLabPair(bl0, bl1, bSec, bDestDay.id, bsA, bsB)) {
+                                            // Freed (day, [sA, sB])! Now try placing [l0, l1] (+ optional lateSingleTheory) into (day, sA, sB)
+                                            const tBak = lateSingleTheory ? { d: lateSingleTheory.day_id, s: lateSingleTheory.time_slot_id, r: lateSingleTheory.room_id } : null;
+                                            if (tryMoveLabPair(l0, l1, sec, day.id, sA, sB) && finishPass1cMove()) {
+                                                moved = true;
+                                                fixedGapLabs++;
+                                                if (lateSingleTheory) fixedLateStarts++;
+                                                break;
+                                            }
+                                            if (tBak) {
+                                                lateSingleTheory.day_id = tBak.d; lateSingleTheory.time_slot_id = tBak.s; lateSingleTheory.room_id = tBak.r;
+                                            }
+                                            // Rollback blocker
+                                            bl0.day_id = bBackup.d; bl1.day_id = bBackup.d;
+                                            bl0.time_slot_id = bBackup.s0; bl1.time_slot_id = bBackup.s1;
+                                            bl0.room_id = bBackup.r; bl1.room_id = bBackup.r;
+                                            l0.room_id = origLRoom; l1.room_id = origLRoom;
+                                            this.conflictEngine.updateContext(newEntries);
+                                        }
+                                    }
+                                }
+                                if (!moved) {
+                                    l0.day_id = lBackup.d; l1.day_id = lBackup.d;
+                                    l0.time_slot_id = lBackup.s0; l1.time_slot_id = lBackup.s1;
+                                    l0.room_id = lBackup.r; l1.room_id = lBackup.r;
+                                    this.conflictEngine.updateContext(newEntries);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- PASS 2: Rescue any remaining offline day starting >= P6 (after Lunch / 13:20 / 14:10) ---
+            for (const [, sec] of context.sections.entries()) {
+                if (isOnlineSection(sec.id)) continue;
+                for (const lateDay of validDays) {
+                    const lateRegs = newEntries.filter(e => e.section_id === sec.id && e.day_id === lateDay.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning);
+                    if (lateRegs.length === 0) continue;
+                    const lateMinOrd = Math.min(...lateRegs.map(e => getOrder(e.time_slot_id)));
+                    if (lateMinOrd < firstBreakOrder) continue;
+                    if (lateRegs.some(e => !isMovableSingle(e) || isCrossBuildingEntry(e))) continue;
+
+                    let rescued = false;
+                    // 2a. If lateDay has pure Theory (1-4 slots) AND section has an EMPTY active day (e.g. Saturday) where morning slots [P2, P3] / [P1..Pk] work cleanly
+                    if (!lateRegs.some(e => Boolean(e.lab_group_id)) && lateRegs.length <= preLunchSlots.length) {
+                        const emptyDays = validDays.filter(d => d.id !== lateDay.id && newEntries.filter(e => e.section_id === sec.id && e.day_id === d.id).length === 0);
+                        for (const empDay of emptyDays) {
+                            if (rescued) break;
+                            const startCandidates = lateRegs.length === 2 ? [[2, 3], [3, 4]] : [[1, 2, 3, 4].slice(0, lateRegs.length)];
+                            for (const ordList of startCandidates) {
+                                if (rescued || ordList.length !== lateRegs.length) continue;
+                                const targetSlots = ordList.map(o => sortedNonBreak.find(s => s.slot_order === o)).filter(Boolean);
+                                if (targetSlots.length !== lateRegs.length) continue;
+                                const backups = lateRegs.map(e => ({ e, d: e.day_id, s: e.time_slot_id, r: e.room_id }));
+                                const perms = lateRegs.length === 2 ? [[lateRegs[0], lateRegs[1]], [lateRegs[1], lateRegs[0]]] : [lateRegs];
+                                for (const perm of perms) {
+                                    let okAll = true;
+                                    for (let k = 0; k < perm.length; k++) {
+                                        if (!tryMoveTheoryEntry(perm[k], sec, empDay.id, targetSlots[k], true)) {
+                                            okAll = false;
+                                            break;
+                                        }
+                                    }
+                                    if (okAll) {
+                                        rescued = true;
+                                        fixedLateStarts++;
+                                        break;
+                                    }
+                                    backups.forEach(b => { b.e.day_id = b.d; b.e.time_slot_id = b.s; b.e.room_id = b.r; });
+                                    this.conflictEngine.updateContext(newEntries);
+                                }
+                            }
+                        }
+                    }
+
+                    // 2b. If lateDay has 1 Theory (e.g. after Lab moved out!) -> merge it into an active morning day (<= 5 slots)
+                    if (!rescued && lateRegs.length === 1 && !lateRegs[0].lab_group_id) {
+                        const solo = lateRegs[0];
+                        for (const dDay of validDays) {
+                            if (dDay.id === lateDay.id || rescued) continue;
+                            const dRegs = newEntries.filter(e => e.section_id === sec.id && e.day_id === dDay.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning);
+                            if (dRegs.length < 2 || dRegs.length > 4) continue;
+                            if (dRegs.some(e => e.subject_id === solo.subject_id)) continue;
+                            const dOrds = dRegs.map(e => getOrder(e.time_slot_id)).sort((a, b) => a - b);
+                            const nextOrd = dOrds[dOrds.length - 1] + 1;
+                            const prevOrd = dOrds[0] - 1;
+                            for (const candOrd of [prevOrd, nextOrd].filter(o => o >= 1 && o <= 4)) {
+                                const ts = sortedNonBreak.find(s => s.slot_order === candOrd);
+                                if (ts && tryMoveTheoryEntry(solo, sec, dDay.id, ts, true)) {
+                                    rescued = true;
+                                    fixedLateStarts++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // 2c. Split-Distribute pure-Theory lateDay (<= 3 slots) onto other active days of sec (adjacent, 0 new gaps, <= 5 slots/day)
+                    if (!rescued && lateRegs.length >= 2 && lateRegs.length <= 3 && !lateRegs.some(e => Boolean(e.lab_group_id))) {
+                        const backups = lateRegs.map(e => ({ e, d: e.day_id, s: e.time_slot_id, r: e.room_id }));
+                        let allPlaced = true;
+                        for (const le of lateRegs) {
+                            let placedLe = false;
+                            const destDayList = validDays
+                                .filter(d => d.id !== lateDay.id)
+                                .map(d => ({
+                                    d,
+                                    dRegs: newEntries.filter(e => e.section_id === sec.id && e.day_id === d.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
+                                }))
+                                .filter(x => x.dRegs.length >= 2 && x.dRegs.length <= 5 && !x.dRegs.some(e => e.subject_id === le.subject_id))
+                                .sort((a, b) => a.dRegs.length - b.dRegs.length);
+
+                            for (const { d: dDay, dRegs } of destDayList) {
+                                if (placedLe) break;
+                                const dOrds = dRegs.map(e => getOrder(e.time_slot_id)).sort((a, b) => a - b);
+                                const minO = dOrds[0], maxO = dOrds[dOrds.length - 1];
+                                const adjOrders = [];
+                                if (maxO === 4) adjOrders.push(6);
+                                if (maxO < 4) adjOrders.push(maxO + 1);
+                                if (minO > 1) adjOrders.push(minO - 1);
+                                if (maxO === 6) adjOrders.push(7);
+                                for (const ord of adjOrders) {
+                                    const ts = sortedNonBreak.find(s => s.slot_order === ord);
+                                    if (!ts) continue;
+                                    if (tryMoveTheoryEntry(le, sec, dDay.id, ts, true)) {
+                                        placedLe = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!placedLe) {
+                                allPlaced = false;
+                                break;
+                            }
+                        }
+                        if (allPlaced) {
+                            rescued = true;
+                            fixedLateStarts++;
+                        } else {
+                            backups.forEach(b => { b.e.day_id = b.d; b.e.time_slot_id = b.s; b.e.room_id = b.r; });
+                            this.conflictEngine.updateContext(newEntries);
+                        }
+                    }
+                }
+            }
+
+            // --- PASS 3: Eliminate Single Internal Gaps (Prefix Right-Shift, Suffix Left-Shift, Lab Reorder, Cross-Day Swap) ---
+            for (let loop = 0; loop < 2; loop++) {
+                let changedPass3 = false;
+                for (const [, sec] of context.sections.entries()) {
+                    if (isOnlineSection(sec.id)) continue;
+                    for (const day of validDays) {
+                        const regs = newEntries.filter(e => e.section_id === sec.id && e.day_id === day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
+                            .sort((a, b) => getOrder(a.time_slot_id) - getOrder(b.time_slot_id));
+                        if (regs.length < 2) continue;
+                        const ords = [...new Set(regs.map(e => getOrder(e.time_slot_id)))].sort((a, b) => a - b);
+                        const minO = ords[0], maxO = ords[ords.length - 1];
+                        const gaps = sortedNonBreak.filter(s => s.slot_order > minO && s.slot_order < maxO && !ords.includes(s.slot_order));
+                        if (gaps.length === 0) continue;
+
+                        const firstGap = gaps[0];
+                        let closed = false;
+
+                        // 3a. Prefix Right-Shift: e.g. [P1, _, P3] or [P1, _, P3-P4 Lab] -> move P1 -> P2!
+                        const prefixEntries = regs.filter(e => getOrder(e.time_slot_id) < firstGap.slot_order);
+                        if (prefixEntries.length === 1 && isMovableSingle(prefixEntries[0]) && !prefixEntries[0].lab_group_id) {
+                            const pe = prefixEntries[0];
+                            if (tryMoveTheoryEntry(pe, sec, day.id, firstGap, true)) {
+                                if (getDayGapCount(sec.id, day.id) < gaps.length) {
+                                    closed = true;
+                                    changedPass3 = true;
+                                    fixedInternalGaps++;
+                                }
+                            }
+                        }
+
+                        // 3b. Suffix Left-Shift: try any non-pinned single Theory right of the gap into firstGap with ANY same-building room
+                        if (!closed) {
+                            const suffixTheories = regs.filter(e => getOrder(e.time_slot_id) > firstGap.slot_order && !e.lab_group_id && isMovableSingle(e))
+                                .sort((a, b) => getOrder(b.time_slot_id) - getOrder(a.time_slot_id));
+                            for (const se of suffixTheories) {
+                                const oS = se.time_slot_id, oR = se.room_id;
+                                if (tryMoveTheoryEntry(se, sec, day.id, firstGap, true)) {
+                                    if (getDayGapCount(sec.id, day.id) < gaps.length) {
+                                        closed = true;
+                                        changedPass3 = true;
+                                        fixedInternalGaps++;
+                                        break;
+                                    }
+                                    se.time_slot_id = oS; se.room_id = oR;
+                                    this.conflictEngine.updateContext(newEntries);
+                                }
+                            }
+                        }
+
+                        // 3c. Cross-Day Swap to fill internal gap: swap an outer entry (after gap) with another day's Theory whose teacher is free at firstGap
+                        if (!closed && gaps.length === 1) {
+                            const outerCands = regs.filter(e => getOrder(e.time_slot_id) > firstGap.slot_order && !e.lab_group_id && isMovableSingle(e) && !isCrossBuildingEntry(e));
+                            for (const eA of outerCands) {
+                                if (closed) break;
+                                for (const dayB of validDays) {
+                                    if (dayB.id === day.id || closed) continue;
+                                    const bRegs = newEntries.filter(e => e.section_id === sec.id && e.day_id === dayB.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning);
+                                    const aSubjIds = new Set(regs.filter(x => x !== eA).map(x => x.subject_id));
+                                    const bSubjIds = new Set(bRegs.map(x => x.subject_id));
+                                    if (bSubjIds.has(eA.subject_id)) continue;
+
+                                    for (const eB of bRegs) {
+                                        if (eB.lab_group_id || !isMovableSingle(eB) || isCrossBuildingEntry(eB)) continue;
+                                        if (aSubjIds.has(eB.subject_id)) continue;
+                                        const bA = { d: eA.day_id, s: eA.time_slot_id, r: eA.room_id };
+                                        const bB = { d: eB.day_id, s: eB.time_slot_id, r: eB.room_id };
+                                        const slotB = sortedNonBreak.find(s => s.id === bB.s);
+                                        if (!slotB) continue;
+
+                                        // Detach both before testing swap
+                                        eA.day_id = -1; eA.time_slot_id = -1; eA.room_id = null;
+                                        eB.day_id = -1; eB.time_slot_id = -1; eB.room_id = null;
+                                        this.conflictEngine.updateContext(newEntries);
+
+                                        if (tryMoveTheoryEntry(eB, sec, day.id, firstGap, true) && tryMoveTheoryEntry(eA, sec, dayB.id, slotB, true)) {
+                                            closed = true;
+                                            changedPass3 = true;
+                                            fixedInternalGaps++;
+                                            break;
+                                        }
+                                        eA.day_id = bA.d; eA.time_slot_id = bA.s; eA.room_id = bA.r;
+                                        eB.day_id = bB.d; eB.time_slot_id = bB.s; eB.room_id = bB.r;
+                                        this.conflictEngine.updateContext(newEntries);
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3d. One-Way Boundary Pull: pull a single outer-edge Theory from another >=3-class day into firstGap (no new gap / <=11:30 created)
+                        if (!closed) {
+                            const existingSubjSet = new Set(regs.map(e => e.subject_id));
+                            for (const dayB of validDays) {
+                                if (dayB.id === day.id || closed) continue;
+                                const bRegs = newEntries.filter(e => e.section_id === sec.id && e.day_id === dayB.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning)
+                                    .sort((a, b) => getOrder(a.time_slot_id) - getOrder(b.time_slot_id));
+                                if (bRegs.length < 3) continue;
+                                const edgeCands = [bRegs[bRegs.length - 1], bRegs[0]];
+                                for (const candB of edgeCands) {
+                                    if (!candB || candB.lab_group_id || !isMovableSingle(candB) || isCrossBuildingEntry(candB)) continue;
+                                    if (existingSubjSet.has(candB.subject_id)) continue;
+                                    const remB = bRegs.filter(x => x !== candB);
+                                    const remOrds = remB.map(e => getOrder(e.time_slot_id)).sort((a, b) => a - b);
+                                    const remMinOrd = Math.min(...remOrds);
+                                    if (firstBreakOrder > 0 && remMinOrd >= firstBreakOrder) continue;
+                                    if (remB.some(e => Boolean(e.lab_group_id)) && !remB.some(e => !e.lab_group_id)) continue;
+                                    if (remOrds.length === 2) {
+                                        if (crossesLunchBreak(remOrds[0], remOrds[1])) continue;
+                                        const remEnd = String(sortedNonBreak.find(s => s.slot_order === remOrds[1])?.end_time || '').slice(0, 5);
+                                        if (remEnd && remEnd <= '11:30') continue;
+                                    }
+                                    if (sortedNonBreak.some(s => s.slot_order > remOrds[0] && s.slot_order < remOrds[remOrds.length - 1] && !remOrds.includes(s.slot_order))) continue;
+
+                                    if (tryMoveTheoryEntry(candB, sec, day.id, firstGap, true)) {
+                                        closed = true;
+                                        changedPass3 = true;
+                                        fixedInternalGaps++;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!changedPass3) break;
+            }
+
+            if (fixedGapLabs > 0 || fixedLateStarts > 0 || fixedInternalGaps > 0) {
+                console.log(`[Gap & Late-Start Guard] Relocated ${fixedGapLabs} trailing Lab(s), rescued ${fixedLateStarts} post-lunch start(s), closed ${fixedInternalGaps} internal gap(s).`);
+            }
+        };
+
+        // Consolidate same-day classrooms so classes reclaim their Home Room whenever free
+        // and stay in one consistent alternate room instead of hopping A1 -> D11 -> A1 -> D11.
+        const consolidateDayRooms = () => {
+            const sortedNonBreak = [...validSlots].filter(s => s.slot_type !== 'break').sort((a, b) => a.slot_order - b.slot_order);
+            const slotOrderById = new Map(sortedNonBreak.map(s => [s.id, s.slot_order]));
+            let reclaimedHome = 0;
+            let unifiedAlt = 0;
+
+            const isRoomOccupiedElsewhere = (roomId, dayId, slotId, ignoredEntries) => {
+                const ignoredSet = new Set(ignoredEntries);
+                if (newEntries.some(e => !ignoredSet.has(e) && e.room_id === roomId && e.day_id === dayId && e.time_slot_id === slotId)) return true;
+                if (context.timetable && context.timetable.some(e => e.room_id === roomId && e.day_id === dayId && e.time_slot_id === slotId)) return true;
+                return false;
+            };
+
+            const getEligibleClassrooms = (reqBldgId, deptId, minCap) => {
+                const rooms = [];
+                for (const [, room] of context.rooms.entries()) {
+                    if (room.room_type === 'office' || room.room_type === 'lab' || Number(room.is_office) === 1) continue;
+                    if (room.room_type !== 'theory' && room.room_type !== 'both') continue;
+                    if (reqBldgId && Number(room.building_id) !== Number(reqBldgId)) continue;
+                    if (room.capacity < minCap) continue;
+                    const rDepts = Array.isArray(room.department_ids) && room.department_ids.length > 0
+                        ? room.department_ids.map(Number)
+                        : (room.department_id ? [Number(room.department_id)] : []);
+                    if (deptId && rDepts.length > 0 && !rDepts.includes(Number(deptId))) continue;
+                    rooms.push({ room, isDeptOwn: deptId && rDepts.includes(Number(deptId)) ? 0 : 1 });
+                }
+                rooms.sort((a, b) => a.isDeptOwn - b.isDeptOwn || a.room.capacity - b.room.capacity);
+                return rooms.map(x => x.room);
+            };
+
+            for (const [, sec] of context.sections.entries()) {
+                if (isOnlineSection(sec.id)) continue;
+                const partnerIds = sec.merge_group_id
+                    ? Array.from(context.sections.values()).filter(s => s.merge_group_id === sec.merge_group_id).map(s => s.id)
+                    : [sec.id];
+
+                for (const day of validDays) {
+                    const dayTheories = newEntries.filter(
+                        e => e.section_id === sec.id && e.day_id === day.id && !e.lab_group_id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning && e.is_online !== 1
+                    ).sort((a, b) => (slotOrderById.get(a.time_slot_id) || 0) - (slotOrderById.get(b.time_slot_id) || 0));
+                    if (dayTheories.length === 0) continue;
+
+                    // Helper to find partner entries for a shared class slot
+                    const getGroupEntriesForSlot = (entry) => {
+                        if (!entry.isShared || partnerIds.length <= 1) return [entry];
+                        return newEntries.filter(
+                            e => partnerIds.includes(e.section_id) && e.day_id === day.id && e.time_slot_id === entry.time_slot_id && e.subject_id === entry.subject_id && e.teacher_id === entry.teacher_id && e.isShared
+                        );
+                    };
+
+                    // Step 1: Reclaim Home Room wherever now free
+                    if (sec.home_room_id) {
+                        for (const entry of dayTheories) {
+                            if (Number(entry.room_id) === Number(sec.home_room_id)) continue;
+                            const grpEntries = getGroupEntriesForSlot(entry);
+                            if (isRoomOccupiedElsewhere(sec.home_room_id, day.id, entry.time_slot_id, grpEntries)) continue;
+                            const backups = grpEntries.map(e => ({ e, r: e.room_id }));
+                            grpEntries.forEach(e => { e.room_id = sec.home_room_id; });
+                            this.conflictEngine.updateContext(newEntries);
+                            if (grpEntries.every(e => this.conflictEngine.validateAssignment(e, e).valid)) {
+                                reclaimedHome++;
+                            } else {
+                                backups.forEach(b => { b.e.room_id = b.r; });
+                                this.conflictEngine.updateContext(newEntries);
+                            }
+                        }
+                    }
+
+                    // Step 2: Consolidate any >= 2 alternate-room Theory entries onto ONE consistent alternate classroom
+                    const altTheories = dayTheories.filter(e => !sec.home_room_id || Number(e.room_id) !== Number(sec.home_room_id));
+                    if (altTheories.length < 2) continue;
+                    const distinctAltRooms = new Set(altTheories.map(e => e.room_id).filter(Boolean));
+                    if (distinctAltRooms.size <= 1) continue; // Already in a single alternate room!
+
+                    const minCap = altTheories[0].isShared
+                        ? partnerIds.reduce((s, pid) => s + (context.sections.get(pid)?.student_strength || 0), 0)
+                        : (sec.student_strength || 30);
+                    const eligibleRooms = getEligibleClassrooms(sec.building_id, sec.department_id, minCap);
+
+                    // Rank rooms that can host the highest number of these alternate-room periods cleanly
+                    let bestRoomId = null;
+                    let bestMatchCount = 1;
+                    let bestContiguous = 0;
+
+                    for (const candRoom of eligibleRooms) {
+                        let matchCount = 0;
+                        let maxRun = 0;
+                        let curRun = 0;
+                        let prevOrd = -99;
+                        for (const entry of altTheories) {
+                            const grpEntries = getGroupEntriesForSlot(entry);
+                            const freeHere = !isRoomOccupiedElsewhere(candRoom.id, day.id, entry.time_slot_id, grpEntries);
+                            const ord = slotOrderById.get(entry.time_slot_id) || -1;
+                            if (freeHere) {
+                                matchCount++;
+                                curRun = (ord === prevOrd + 1) ? curRun + 1 : 1;
+                                if (curRun > maxRun) maxRun = curRun;
+                            } else {
+                                curRun = 0;
+                            }
+                            prevOrd = ord;
+                        }
+                        const alreadyUsedBonus = distinctAltRooms.has(candRoom.id) ? 0.5 : 0;
+                        if (matchCount + alreadyUsedBonus > bestMatchCount + (distinctAltRooms.has(bestRoomId) ? 0.5 : 0) ||
+                            (matchCount === bestMatchCount && maxRun > bestContiguous)) {
+                            bestMatchCount = matchCount;
+                            bestContiguous = maxRun;
+                            bestRoomId = candRoom.id;
+                        }
+                    }
+
+                    if (bestRoomId && bestMatchCount >= 2) {
+                        for (const entry of altTheories) {
+                            if (Number(entry.room_id) === Number(bestRoomId)) continue;
+                            const grpEntries = getGroupEntriesForSlot(entry);
+                            if (isRoomOccupiedElsewhere(bestRoomId, day.id, entry.time_slot_id, grpEntries)) continue;
+                            const backups = grpEntries.map(e => ({ e, r: e.room_id }));
+                            grpEntries.forEach(e => { e.room_id = bestRoomId; });
+                            this.conflictEngine.updateContext(newEntries);
+                            if (grpEntries.every(e => this.conflictEngine.validateAssignment(e, e).valid)) {
+                                unifiedAlt++;
+                            } else {
+                                backups.forEach(b => { b.e.room_id = b.r; });
+                                this.conflictEngine.updateContext(newEntries);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (reclaimedHome > 0 || unifiedAlt > 0) {
+                console.log(`[Room Consolidation] Reclaimed ${reclaimedHome} home-room slot(s) and unified ${unifiedAlt} alternate-room slot(s) to eliminate zig-zag hopping.`);
+            }
+        };
+
+        // Ensure no 2-slot day finishes at or before 11:30 AM (e.g. P1-P2 = 09:30-11:10 without Library).
+        // If Library did not extend the day past 11:30, shift the 2 slots later to P2-P3 (10:20-12:00)
+        // or P3-P4 (11:10-12:50) so students are not dismissed before 11:30 AM.
+        const adjustTwoSlotEarlyFinishDays = () => {
+            const sortedNonBreak = [...validSlots].filter(s => s.slot_type !== 'break').sort((a, b) => a.slot_order - b.slot_order);
+            if (sortedNonBreak.length < 3) return;
+            const slotById = new Map(sortedNonBreak.map(s => [s.id, s]));
+            const getOrder = (slotId) => slotById.get(slotId)?.slot_order || -1;
+
+            const preLunchTwoSlotWindows = [];
+            for (let i = 0; i < sortedNonBreak.length - 1; i++) {
+                const s1 = sortedNonBreak[i];
+                const s2 = sortedNonBreak[i + 1];
+                if (s1.slot_order < 2) continue;
+                if (s2.slot_order - s1.slot_order !== 1) continue;
+                if (crossesLunchBreak(s1.slot_order, s2.slot_order)) continue;
+                if (firstBreakOrder > 0 && s2.slot_order > firstBreakOrder) continue;
+                const endHHMM = String(s2.end_time || '').slice(0, 5);
+                if (endHHMM && endHHMM <= '11:30') continue;
+                preLunchTwoSlotWindows.push([s1, s2]);
+            }
+            if (preLunchTwoSlotWindows.length === 0) return;
+
+            const origRoomMap = new WeakMap();
+            const tryMoveSingleEntryToSlot = (e, sec, dayId, targetSlot, preferredSameBuildingRoomId = null) => {
+                const oSlot = e.time_slot_id;
+                const prevRoom = e.room_id;
+                const origRoom = origRoomMap.has(e) ? origRoomMap.get(e) : prevRoom;
+                e.time_slot_id = targetSlot.id;
+                const tryRooms = [];
+                if (e.is_online === 1 || e.isLibrary || e.isSelfLearning) {
+                    if (origRoom) tryRooms.push(origRoom);
+                    tryRooms.push(null);
+                } else {
+                    if (origRoom) tryRooms.push(origRoom);
+                    if (preferredSameBuildingRoomId && preferredSameBuildingRoomId !== origRoom) tryRooms.push(preferredSameBuildingRoomId);
+                    const altSameBldg = findRoom(
+                        { section_id: sec.id, subject_id: e.subject_id, teacher_id: e.teacher_id },
+                        'theory', dayId, targetSlot.id, sec.student_strength || 30, false, null, 1
+                    ) || findRoom(
+                        { section_id: sec.id, subject_id: e.subject_id, teacher_id: e.teacher_id },
+                        'theory', dayId, targetSlot.id, sec.student_strength || 30, false, null, 0
+                    );
+                    const origBldg = origRoom ? context.rooms.get(origRoom)?.building_id : sec.building_id;
+                    if (altSameBldg && (!origBldg || Number(context.rooms.get(altSameBldg)?.building_id) === Number(origBldg))) {
+                        if (!tryRooms.includes(altSameBldg)) tryRooms.push(altSameBldg);
+                    }
+                }
+                for (const rId of tryRooms) {
+                    e.room_id = rId;
+                    this.conflictEngine.updateContext(newEntries);
+                    if (this.conflictEngine.validateAssignment(e, e).valid) {
+                        return true;
+                    }
+                }
+                e.time_slot_id = oSlot;
+                e.room_id = prevRoom;
+                this.conflictEngine.updateContext(newEntries);
+                return false;
+            };
+
+            let adjustedCount = 0;
+
+            // 1. Merged groups whose partner sections have only 2 distinct periods on that day finishing <= 11:30
+            const sectionsByMergeGroup = new Map();
+            for (const [, sec] of context.sections.entries()) {
+                if (!sec.merge_group_id) continue;
+                if (!sectionsByMergeGroup.has(sec.merge_group_id)) sectionsByMergeGroup.set(sec.merge_group_id, []);
+                sectionsByMergeGroup.get(sec.merge_group_id).push(sec);
+            }
+
+            for (const [, groupSecs] of sectionsByMergeGroup.entries()) {
+                if (groupSecs.length < 2) continue;
+                const repSec = groupSecs[0];
+                const partnerIds = new Set(groupSecs.map(s => s.id));
+                const combinedStrength = groupSecs.reduce((acc, s) => acc + (s.student_strength || 0), 0) || 60;
+
+                for (const day of validDays) {
+                    const dayEntries = newEntries.filter(e => partnerIds.has(e.section_id) && e.day_id === day.id);
+                    if (dayEntries.length === 0) continue;
+                    const distinctOrders = [...new Set(dayEntries.map(e => getOrder(e.time_slot_id)).filter(o => o > 0))].sort((a, b) => a - b);
+                    if (distinctOrders.length !== 2) continue;
+                    const lastSlot = sortedNonBreak.find(s => s.slot_order === distinctOrders[1]);
+                    if (!lastSlot || String(lastSlot.end_time || '').slice(0, 5) > '11:30') continue;
+                    if (dayEntries.some(e => !e.isLibrary && !e.isRemedial && !e.isSelfLearning && (isEntryPinnedByPreference(e) || e.isParallelElective))) continue;
+
+                    const isTwoSlotLabDay = dayEntries.every(e => Boolean(e.lab_group_id));
+                    const g1 = dayEntries.filter(e => getOrder(e.time_slot_id) === distinctOrders[0]);
+                    const g2 = dayEntries.filter(e => getOrder(e.time_slot_id) === distinctOrders[1]);
+                    const backups = dayEntries.map(e => {
+                        origRoomMap.set(e, e.room_id);
+                        return { entry: e, slot: e.time_slot_id, room: e.room_id };
+                    });
+
+                    const pairPermutations = isTwoSlotLabDay ? [[g1, g2]] : [[g1, g2], [g2, g1]];
+                    let moved = false;
+
+                    for (const [s1, s2] of preLunchTwoSlotWindows) {
+                        if (moved) break;
+                        if (isTwoSlotLabDay && !validLabStartOrders.includes(s1.slot_order)) continue;
+
+                        for (const [firstGroup, secondGroup] of pairPermutations) {
+                            dayEntries.forEach(e => { e.time_slot_id = -1; e.room_id = null; });
+                            this.conflictEngine.updateContext(newEntries);
+
+                            const assignClusterAt = (entriesAtSlot, targetSlot) => {
+                                const sharedEs = entriesAtSlot.filter(e => e.isShared);
+                                const unsharedEs = entriesAtSlot.filter(e => !e.isShared);
+                                if (sharedEs.length > 0) {
+                                    const origR = origRoomMap.get(sharedEs[0]);
+                                    const trySharedRooms = [];
+                                    if (sharedEs.every(e => e.is_online === 1 || e.isLibrary)) {
+                                        if (origR) trySharedRooms.push(origR);
+                                        trySharedRooms.push(null);
+                                    } else {
+                                        if (origR) trySharedRooms.push(origR);
+                                        const rType = isTwoSlotLabDay ? 'lab' : 'theory';
+                                        const altR = findRoom({ section_id: repSec.id, subject_id: sharedEs[0].subject_id, teacher_id: sharedEs[0].teacher_id }, rType, day.id, targetSlot.id, combinedStrength, false, null, 1);
+                                        if (altR && !trySharedRooms.includes(altR)) trySharedRooms.push(altR);
+                                    }
+                                    let sOk = false;
+                                    for (const rId of trySharedRooms) {
+                                        sharedEs.forEach(e => { e.time_slot_id = targetSlot.id; e.room_id = rId; });
+                                        this.conflictEngine.updateContext(newEntries);
+                                        if (sharedEs.every(e => this.conflictEngine.validateAssignment(e, e).valid)) {
+                                            sOk = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!sOk) return false;
+                                }
+                                for (const ue of unsharedEs) {
+                                    const uSec = context.sections.get(ue.section_id) || repSec;
+                                    if (!tryMoveSingleEntryToSlot(ue, uSec, day.id, targetSlot)) return false;
+                                }
+                                return true;
+                            };
+
+                            if (assignClusterAt(firstGroup, s1) && assignClusterAt(secondGroup, s2)) {
+                                moved = true;
+                                adjustedCount += groupSecs.length;
+                                break;
+                            }
+                            backups.forEach(b => { b.entry.time_slot_id = b.slot; b.entry.room_id = b.room; });
+                            this.conflictEngine.updateContext(newEntries);
+                        }
+                    }
+                }
+            }
+
+            // 2. Unmerged sections (or merged section with unshared P1 slot + shared P2 slot)
+            //    whose active day has only 2 distinct period slots finishing <= 11:30
+            for (const [, sec] of context.sections.entries()) {
+                for (const day of validDays) {
+                    const dayEntries = newEntries.filter(e => e.section_id === sec.id && e.day_id === day.id);
+                    if (dayEntries.length === 0) continue;
+                    const distinctOrders = [...new Set(dayEntries.map(e => getOrder(e.time_slot_id)).filter(o => o > 0))].sort((a, b) => a - b);
+                    if (distinctOrders.length !== 2) continue;
+                    const lastSlot = sortedNonBreak.find(s => s.slot_order === distinctOrders[1]);
+                    if (!lastSlot || String(lastSlot.end_time || '').slice(0, 5) > '11:30') continue;
+                    if (dayEntries.some(e => !e.isLibrary && !e.isRemedial && !e.isSelfLearning && (isEntryPinnedByPreference(e) || e.isParallelElective))) continue;
+
+                    if (sec.merge_group_id) {
+                        const slot1Entries = dayEntries.filter(e => getOrder(e.time_slot_id) === distinctOrders[0]);
+                        const slot2Entries = dayEntries.filter(e => getOrder(e.time_slot_id) === distinctOrders[1]);
+                        const p3Slot = sortedNonBreak.find(s => s.slot_order === distinctOrders[1] + 1);
+                        if (
+                            slot1Entries.length === 1 &&
+                            !slot1Entries[0].isShared &&
+                            !slot1Entries[0].lab_group_id &&
+                            !slot2Entries.some(e => e.lab_group_id) &&
+                            p3Slot &&
+                            !crossesLunchBreak(distinctOrders[1], p3Slot.slot_order) &&
+                            String(p3Slot.end_time || '').slice(0, 5) > '11:30'
+                        ) {
+                            origRoomMap.set(slot1Entries[0], slot1Entries[0].room_id);
+                            if (tryMoveSingleEntryToSlot(slot1Entries[0], sec, day.id, p3Slot)) {
+                                adjustedCount++;
+                            }
+                        }
+                        continue;
+                    }
+
+                    const isTwoSlotLabDay = dayEntries.some(e => Boolean(e.lab_group_id)) && dayEntries.length === 2;
+                    const g1 = dayEntries.filter(e => getOrder(e.time_slot_id) === distinctOrders[0]);
+                    const g2 = dayEntries.filter(e => getOrder(e.time_slot_id) === distinctOrders[1]);
+                    const backups = dayEntries.map(e => {
+                        origRoomMap.set(e, e.room_id);
+                        return { entry: e, slot: e.time_slot_id, room: e.room_id };
+                    });
+
+                    const pairPermutations = isTwoSlotLabDay ? [[g1, g2]] : [[g1, g2], [g2, g1]];
+                    let moved = false;
+
+                    for (const [s1, s2] of preLunchTwoSlotWindows) {
+                        if (moved) break;
+                        if (isTwoSlotLabDay && !validLabStartOrders.includes(s1.slot_order)) continue;
+
+                        if (isTwoSlotLabDay) {
+                            const [l0] = g1;
+                            const [l1] = g2;
+                            const oR0 = origRoomMap.get(l0);
+                            l0.time_slot_id = s1.id;
+                            l1.time_slot_id = s2.id;
+                            l0.room_id = oR0;
+                            l1.room_id = oR0;
+                            this.conflictEngine.updateContext(newEntries);
+                            let labOk = this.conflictEngine.validateAssignment(l0, l0).valid &&
+                                this.conflictEngine.validateAssignment(l1, l1).valid;
+                            if (!labOk && l0.is_online !== 1) {
+                                const altLab = findRoom({ section_id: sec.id, subject_id: l0.subject_id, teacher_id: l0.teacher_id }, 'lab', day.id, s1.id, sec.student_strength || 30, false, s2.id, 1);
+                                const origB = oR0 ? context.rooms.get(oR0)?.building_id : sec.building_id;
+                                if (altLab && (!origB || Number(context.rooms.get(altLab)?.building_id) === Number(origB))) {
+                                    l0.room_id = altLab;
+                                    l1.room_id = altLab;
+                                    this.conflictEngine.updateContext(newEntries);
+                                    labOk = this.conflictEngine.validateAssignment(l0, l0).valid &&
+                                        this.conflictEngine.validateAssignment(l1, l1).valid;
+                                }
+                            }
+                            if (labOk) {
+                                moved = true;
+                                adjustedCount++;
+                                break;
+                            }
+                            backups.forEach(b => { b.entry.time_slot_id = b.slot; b.entry.room_id = b.room; });
+                            this.conflictEngine.updateContext(newEntries);
+                        } else {
+                            for (const [firstGroup, secondGroup] of pairPermutations) {
+                                dayEntries.forEach(e => { e.time_slot_id = -1; e.room_id = null; });
+                                this.conflictEngine.updateContext(newEntries);
+                                const stickyOk1 = firstGroup.every(e => tryMoveSingleEntryToSlot(e, sec, day.id, s1));
+                                const stickyOk2 = stickyOk1 && secondGroup.every(e => tryMoveSingleEntryToSlot(e, sec, day.id, s2));
+                                if (stickyOk2) {
+                                    moved = true;
+                                    adjustedCount++;
+                                    break;
+                                }
+                                backups.forEach(b => { b.entry.time_slot_id = b.slot; b.entry.room_id = b.room; });
+                                this.conflictEngine.updateContext(newEntries);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (adjustedCount > 0) {
+                console.log(`[Post-11:30 Guard] Shifted ${adjustedCount} 2-slot early-finish class day(s) from P1-P2 to P2-P3 / P3-P4 (dismissal after 11:30).`);
+            }
+        };
+
         // Execute post-processing in exact priority order:
         // 1. Minimize gaps & eliminate 1-slot days BEFORE placing end-of-day Library slots
         compressGapsAndOptimize();
@@ -5464,9 +6449,15 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
         shiftLateStartsToMorning();
         eliminateStandaloneLabDays();
         closePostShiftLabGaps();
+        // 1a. Eliminate trailing P8-P9 Lab gaps, post-lunch-only late starts (>= 2PM), and internal gaps
+        eliminateInternalGapsAndLateStarts();
+        // 1b. Reclaim home rooms & eliminate zig-zag alternate-room hopping
+        consolidateDayRooms();
         // 2. Place Library slots cleanly at First or Last adjacent boundary (never in internal gaps)
         assignLibrary();
-        // 3. Final fallback: fill any unavoidable internal gaps with Remedial (1/wk) & Self Learning (zero empty gaps)
+        // 3. Ensure any 2-slot day still ending at/before 11:30 (without Library) shifts to P2-P3 (10:20-12:00) or P3-P4 (11:10-12:50)
+        adjustTwoSlotEarlyFinishDays();
+        // 4. Final fallback: fill any unavoidable internal gaps with Self Learning only (never auto-place Remedial Class)
         assignRemedialAndSelfLearning();
 
         return newEntries;

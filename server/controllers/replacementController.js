@@ -222,6 +222,7 @@ export const suggestSubstitutes = async (req, res, next) => {
             prefMap.get(tId).push(p);
         });
 
+        const exactType = isLabSlot ? 'preferred_lab' : 'preferred_theory';
         const suggestions = teachers
             .filter(t => {
                 const tId = Number(t.id);
@@ -234,7 +235,6 @@ export const suggestSubstitutes = async (req, res, next) => {
                 const tId = Number(t.id);
                 const isPrimaryDept = effectiveDeptId ? Number(t.department_id) === Number(effectiveDeptId) : true;
                 const pTypes = (prefMap.get(tId) || []).filter(p => !p.subject_id).map(p => p.preference_type);
-                const exactType = isLabSlot ? 'preferred_lab' : 'preferred_theory';
                 const hasExactPref = pTypes.includes(exactType) || (isLabSlot ? pTypes.includes('preferred_lab_1slot') : pTypes.includes('preferred_theory_block'));
                 const hasGeneralPref = pTypes.includes('preferred');
                 return {

@@ -779,7 +779,27 @@ export const buildBalancedTheorySuggestionsMap = ({
         return 8;
     };
 
-    const orderedItems = sortClassesForRoomPriority(items);
+    const orderedItems = [...items].sort((a, b) => {
+        const strA = a.student_strength || 0;
+        const strB = b.student_strength || 0;
+        const adjA = strA * (((parseInt(a.semester, 10) || 0) >= 6) ? 0.70 : 0.85);
+        const adjB = strB * (((parseInt(b.semester, 10) || 0) >= 6) ? 0.70 : 0.85);
+        // Reserve scarce large-hall capacity FIRST for jumbo classes (adj > 65), then 1st Year/AIML/2nd Year, largest-first
+        const jumboA = adjA > 65 ? 0 : 1;
+        const jumboB = adjB > 65 ? 0 : 1;
+        if (jumboA !== jumboB) return jumboA - jumboB;
+        if (jumboA === 0 && strA !== strB) return strB - strA;
+        const pA = getClassAllocationPriorityRank(a);
+        const pB = getClassAllocationPriorityRank(b);
+        if (pA !== pB) return pA - pB;
+        return strB - strA;
+    });
+
+    const maxAdjDemandInBatch = Math.max(0, ...items.map(it => {
+        const s = it.student_strength || 0;
+        const r = ((parseInt(it.semester, 10) || 0) >= 6) ? 0.70 : 0.85;
+        return s * r;
+    }));
 
     orderedItems.forEach(item => {
         if (item.mode === 'Online' || (item.student_strength || 0) === 0) {
@@ -816,6 +836,21 @@ export const buildBalancedTheorySuggestionsMap = ({
             const bucket = getPriorityBucket(used, tier);
             const hasCapacity = cap > 0 ? 1 : 0;
             const capFit = cap >= adjustedStrength ? 1 : 0;
+            // Prevent extreme mismatch (e.g. 110 students placed in a 38-seat hall just because it has used=0)
+            const capacityRatio = adjustedStrength > 0 ? (cap / adjustedStrength) : 1;
+            const severelyUndersized = (capFit === 0 && capacityRatio < 0.72) ? 1 : 0;
+            // Protect scarce high-capacity halls (e.g. H1=86, A12=72) from small batches (<= 55) when larger demand exists
+            const hasSmallerFitAlt = cap >= 70 && adjustedStrength <= 55 && maxAdjDemandInBatch > 65;
+            const avoidJumboWaste = hasSmallerFitAlt ? 1 : 0;
+            // Also avoid wasting 55-65 rooms on tiny <= 35 batches when 24-45 rooms exist cleanly
+            const hasTinyAltAvailable = strength <= 35 && cap >= 55 && candidates.some(cr => {
+                const cCap = Number(cr.capacity) || 0;
+                return cCap >= adjustedStrength && cCap <= 48 && (liveUsage.get(cr.id) || 0) <= 1;
+            });
+            const avoidMediumWaste = hasTinyAltAvailable ? 1 : 0;
+            // Soft balance penalty: keep used<=1 preferred, used<=2 usable before forced undersized mismatch
+            const usabilityTier = used === 0 ? 0 : (used === 1 ? 1 : (used === 2 ? 2 : 3));
+
             const floorRank = getRoomFloorRank(r);
             const isSmart = isProjectOrSmartRoom(r) ? 1 : 0;
             // First Year strongly avoids upper/top floors (D/H) when Ground/1st (A/B) exists
@@ -832,6 +867,10 @@ export const buildBalancedTheorySuggestionsMap = ({
                 bucket,
                 hasCapacity,
                 capFit,
+                severelyUndersized,
+                avoidJumboWaste,
+                avoidMediumWaste,
+                usabilityTier,
                 floorRank,
                 firstYearFloorTier,
                 smartMatchOrder,
@@ -841,12 +880,29 @@ export const buildBalancedTheorySuggestionsMap = ({
 
         scored.sort((a, b) => {
             if (a.hasCapacity !== b.hasCapacity) return b.hasCapacity - a.hasCapacity;
+            // Never suggest a tiny 38-seat room to a 110+ class while a usable large/mid hall (used <= 2) exists in the dept
+            const aHardUndersized = (a.severelyUndersized && a.usabilityTier <= 2) ? 1 : 0;
+            const bHardUndersized = (b.severelyUndersized && b.usabilityTier <= 2) ? 1 : 0;
+            if (a.severelyUndersized !== b.severelyUndersized && (a.usabilityTier <= 2 && b.usabilityTier <= 2)) {
+                return a.severelyUndersized - b.severelyUndersized;
+            }
+            if (aHardUndersized !== bHardUndersized && a.usabilityTier <= 2 && b.usabilityTier <= 2) {
+                return aHardUndersized - bHardUndersized;
+            }
+            // Prefer usable rooms that actually fit capacity (used <= 1) over undersized rooms with used === 0
+            const aFitUsable = (a.capFit && a.usabilityTier <= 1) ? 0 : 1;
+            const bFitUsable = (b.capFit && b.usabilityTier <= 1) ? 0 : 1;
+            if (aFitUsable !== bFitUsable) return aFitUsable - bFitUsable;
+            if (a.avoidJumboWaste !== b.avoidJumboWaste) return a.avoidJumboWaste - b.avoidJumboWaste;
+            if (a.avoidMediumWaste !== b.avoidMediumWaste) return a.avoidMediumWaste - b.avoidMediumWaste;
             if (a.bucket !== b.bucket) return a.bucket - b.bucket;
             if (a.bucket === 8) {
                 if (a.used !== b.used) return a.used - b.used;
                 if (a.tier !== b.tier) return a.tier - b.tier;
             }
             if (a.capFit !== b.capFit) return b.capFit - a.capFit;
+            // When class exceeds comfortable room capacity (!capFit), largest capacity ALWAYS beats floor/senior preferences
+            if (!a.capFit && !b.capFit && a.cap !== b.cap) return b.cap - a.cap;
             // First Year floor safety & Smart Room match within the same ownership/capacity tier
             if (a.firstYearFloorTier !== b.firstYearFloorTier) return a.firstYearFloorTier - b.firstYearFloorTier;
             if (a.smartMatchOrder !== b.smartMatchOrder) return a.smartMatchOrder - b.smartMatchOrder;

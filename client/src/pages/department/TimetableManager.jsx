@@ -1029,6 +1029,25 @@ const TimetableManager = () => {
                                                                             ? getShortMergedName(row.sections)
                                                                             : getSectionDisplayName(primarySec);
 
+                                                                        const mergedSuffixMap = new Map();
+                                                                        if (isMerged) {
+                                                                            const names = row.sections.map(s => getSectionDisplayName(s));
+                                                                            const firstParts = names[0].split(' ');
+                                                                            let commonPrefixLen = 0;
+                                                                            for (let i = 0; i < firstParts.length; i++) {
+                                                                                const prefix = firstParts.slice(0, i + 1).join(' ');
+                                                                                if (names.every(n => n.startsWith(prefix))) {
+                                                                                    commonPrefixLen = prefix.length;
+                                                                                } else {
+                                                                                    break;
+                                                                                }
+                                                                            }
+                                                                            row.sections.forEach((s, idx) => {
+                                                                                const suf = commonPrefixLen > 0 ? names[idx].substring(commonPrefixLen).trim() : names[idx];
+                                                                                mergedSuffixMap.set(s.id, suf || s.section_name || '');
+                                                                            });
+                                                                        }
+
                                                                         const roomLabel = isMerged
                                                                             ? [...new Set(row.sections.map(s => formatHomeRoomName(s)))].join(' / ')
                                                                             : formatHomeRoomName(primarySec);
@@ -1366,6 +1385,9 @@ const TimetableManager = () => {
                                                                                         const shortName = getShortSubjectName(baseName);
                                                                                         const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
                                                                                         const isShared = entries.length === allSectionIds.length; // same subject for all merged sections
+                                                                                        const secSuffixLabel = (!isShared && !isLibrary && !isSL && isMerged)
+                                                                                            ? [...new Set(entries.map(e => mergedSuffixMap.get(e.section_id)).filter(Boolean))].join(' & ')
+                                                                                            : '';
 
                                                                                         // Collect unique rooms
                                                                                         const rooms = [...new Set(entries.map(e => formatRoomName(e)).filter(Boolean))];
@@ -1420,6 +1442,11 @@ const TimetableManager = () => {
                                                                                                 </div>
                                                                                                 <div className="fw-bold d-flex flex-wrap align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
                                                                                                     <span>{displayName}</span>
+                                                                                                    {secSuffixLabel && (
+                                                                                                        <span className="badge bg-white text-dark border border-secondary-subtle px-1 py-0" style={{ fontSize: '9.5px' }}>
+                                                                                                            {secSuffixLabel}
+                                                                                                        </span>
+                                                                                                    )}
                                                                                                     {rooms.length > 0 && shouldShowRoom && !isLibrary && (
                                                                                                         <span style={{ fontSize: '11px' }}>
                                                                                                             {isShared ? rooms.map((r, ri) => <React.Fragment key={ri}>{ri > 0 ? ', ' : ''}{renderRoomBadge(r)}</React.Fragment>) : rooms.map((r, ri) => <span key={ri} className="me-1">{renderRoomBadge(r)}</span>)}

@@ -316,12 +316,11 @@ export const sendOtp = async (req, res) => {
 
         // SMS channel (via Renflair GET API)
         if (channel === 'sms' || (!channel && targetPhone)) {
-            // Check if SMS OTP disabled in Settings (http://localhost:5173/admin/settings)
             if (!isSmsEnabled) {
                 console.log(`[SMS OTP DISABLED IN SETTINGS] SMS OTP is disabled in Settings. Blocking SMS dispatch for ${user.username}.`);
                 return res.status(403).json({
                     success: false,
-                    message: 'Authentication SMS OTP is disabled in Admin Settings (http://localhost:5173/admin/settings).',
+                    message: 'Authentication SMS OTP is currently disabled in Admin Settings.',
                     sms_disabled: true
                 });
             }
@@ -369,7 +368,7 @@ export const sendOtp = async (req, res) => {
                 console.log(`[WHATSAPP OTP DISABLED] WhatsApp OTP is disabled in Settings. Blocking dispatch for ${user.username}.`);
                 return res.status(403).json({ 
                     success: false, 
-                    message: 'Authentication WhatsApp OTP is disabled in Admin Settings (http://localhost:5173/admin/settings).',
+                    message: 'Authentication WhatsApp OTP is currently disabled in Admin Settings.',
                     whatsapp_disabled: true 
                 });
             }

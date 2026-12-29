@@ -519,6 +519,7 @@ const Login = () => {
                                 {/* PRIORITY 1: EMAIL OTP */}
                                 {(() => {
                                     const isEmailAvailable = availableChannels.includes('email');
+                                    const isSel = selectedChannel === 'email' && isEmailAvailable;
                                     return (
                                         <button
                                             type="button"
@@ -527,48 +528,52 @@ const Login = () => {
                                             style={{
                                                 textAlign: 'left',
                                                 padding: '14px 16px',
-                                                borderRadius: '10px',
-                                                border: selectedChannel === 'email' && isEmailAvailable ? '2px solid #4f46e5' : '1px solid #e2e8f0',
-                                                background: selectedChannel === 'email' && isEmailAvailable ? 'rgba(99, 102, 241, 0.05)' : isEmailAvailable ? '#fff' : '#f8fafc',
+                                                borderRadius: '12px',
+                                                border: isSel ? '2px solid #4f46e5' : '1px solid #e2e8f0',
+                                                background: isSel ? 'linear-gradient(135deg, rgba(99, 102, 241, 0.06), rgba(79, 70, 229, 0.03))' : isEmailAvailable ? '#ffffff' : '#f8fafc',
+                                                boxShadow: isSel ? '0 4px 14px rgba(79, 70, 229, 0.12)' : '0 1px 2px rgba(15, 23, 42, 0.03)',
                                                 cursor: isEmailAvailable ? 'pointer' : 'not-allowed',
-                                                opacity: isEmailAvailable ? 1 : 0.65,
+                                                opacity: isEmailAvailable ? 1 : 0.72,
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 gap: '14px',
-                                                transition: 'all 0.15s ease'
+                                                transition: 'all 0.18s ease'
                                             }}
                                         >
                                             <div style={{
                                                 width: '42px', height: '42px',
-                                                borderRadius: '8px',
-                                                background: selectedChannel === 'email' && isEmailAvailable ? '#4f46e5' : '#f1f5f9',
-                                                color: selectedChannel === 'email' && isEmailAvailable ? '#fff' : '#4f46e5',
+                                                borderRadius: '10px',
+                                                background: isSel ? '#4f46e5' : (isEmailAvailable ? '#eef2ff' : '#f1f5f9'),
+                                                color: isSel ? '#ffffff' : (isEmailAvailable ? '#4f46e5' : '#94a3b8'),
                                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                fontSize: '19px'
+                                                fontSize: '19px',
+                                                flexShrink: 0
                                             }}>
                                                 <i className="bi bi-envelope-fill"></i>
                                             </div>
-                                            <div style={{ flex: 1 }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <div style={{ flex: 1, minWidth: 0 }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                                     <span style={{ fontWeight: 600, fontSize: '14px', color: 'var(--text-primary)' }}>
                                                         Email OTP
                                                     </span>
                                                     {isEmailAvailable ? (
-                                                        <span style={{ fontSize: '10.5px', background: '#eff6ff', color: '#1e40af', border: '1px solid #dbeafe', padding: '1px 7px', borderRadius: '4px', fontWeight: 600 }}>
-                                                            • Active
+                                                        <span style={{ fontSize: '10.5px', background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0', padding: '1px 8px', borderRadius: '999px', fontWeight: 600 }}>
+                                                            Recommended • Active
                                                         </span>
                                                     ) : (
-                                                        <span style={{ fontSize: '10.5px', background: '#fee2e2', color: '#991b1b', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
-                                                            Disabled
+                                                        <span style={{ fontSize: '10.5px', background: '#f1f5f9', color: '#64748b', border: '1px solid #e2e8f0', padding: '1px 8px', borderRadius: '999px', fontWeight: 600 }}>
+                                                            <i className="bi bi-slash-circle me-1"></i>Turned Off
                                                         </span>
                                                     )}
                                                 </div>
-                                                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                                                    Send code to {maskEmail(userEmail)}
+                                                <div style={{ fontSize: '12px', color: isEmailAvailable ? '#475569' : '#94a3b8', marginTop: '3px' }}>
+                                                    {isEmailAvailable
+                                                        ? <>Send 6-digit code to <strong style={{ color: '#1e293b' }}>{maskEmail(userEmail)}</strong></>
+                                                        : 'Email OTP is currently disabled by administrator'}
                                                 </div>
                                             </div>
-                                            <div style={{ fontSize: '18px', color: selectedChannel === 'email' && isEmailAvailable ? '#4f46e5' : '#cbd5e1' }}>
-                                                <i className={`bi ${selectedChannel === 'email' && isEmailAvailable ? 'bi-check-circle-fill' : 'bi-circle'}`}></i>
+                                            <div style={{ fontSize: '19px', color: isSel ? '#4f46e5' : '#cbd5e1', flexShrink: 0 }}>
+                                                <i className={`bi ${isSel ? 'bi-check-circle-fill' : 'bi-circle'}`}></i>
                                             </div>
                                         </button>
                                     );
@@ -577,6 +582,7 @@ const Login = () => {
                                 {/* PRIORITY 2: SMS OTP (Renflair Gateway) */}
                                 {(() => {
                                     const isSmsAvailable = availableChannels.includes('sms');
+                                    const isSel = selectedChannel === 'sms' && isSmsAvailable;
                                     return (
                                         <button
                                             type="button"
@@ -585,50 +591,52 @@ const Login = () => {
                                             style={{
                                                 textAlign: 'left',
                                                 padding: '14px 16px',
-                                                borderRadius: '10px',
-                                                border: selectedChannel === 'sms' && isSmsAvailable ? '2px solid #4f46e5' : '1px solid #e2e8f0',
-                                                background: selectedChannel === 'sms' && isSmsAvailable ? 'rgba(99, 102, 241, 0.05)' : isSmsAvailable ? '#fff' : '#f8fafc',
+                                                borderRadius: '12px',
+                                                border: isSel ? '2px solid #2563eb' : '1px solid #e2e8f0',
+                                                background: isSel ? 'linear-gradient(135deg, rgba(37, 99, 235, 0.06), rgba(37, 99, 235, 0.02))' : isSmsAvailable ? '#ffffff' : '#f8fafc',
+                                                boxShadow: isSel ? '0 4px 14px rgba(37, 99, 235, 0.12)' : '0 1px 2px rgba(15, 23, 42, 0.03)',
                                                 cursor: isSmsAvailable ? 'pointer' : 'not-allowed',
-                                                opacity: isSmsAvailable ? 1 : 0.65,
+                                                opacity: isSmsAvailable ? 1 : 0.72,
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 gap: '14px',
-                                                transition: 'all 0.15s ease'
+                                                transition: 'all 0.18s ease'
                                             }}
                                         >
                                             <div style={{
                                                 width: '42px', height: '42px',
-                                                borderRadius: '8px',
-                                                background: selectedChannel === 'sms' && isSmsAvailable ? '#4f46e5' : '#f1f5f9',
-                                                color: selectedChannel === 'sms' && isSmsAvailable ? '#fff' : '#2563eb',
+                                                borderRadius: '10px',
+                                                background: isSel ? '#2563eb' : (isSmsAvailable ? '#eff6ff' : '#f1f5f9'),
+                                                color: isSel ? '#ffffff' : (isSmsAvailable ? '#2563eb' : '#94a3b8'),
                                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                fontSize: '19px'
+                                                fontSize: '19px',
+                                                flexShrink: 0
                                             }}>
                                                 <i className="bi bi-chat-dots-fill"></i>
                                             </div>
-                                            <div style={{ flex: 1 }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <div style={{ flex: 1, minWidth: 0 }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                                     <span style={{ fontWeight: 600, fontSize: '14px', color: 'var(--text-primary)' }}>
                                                         SMS OTP (Renflair)
                                                     </span>
                                                     {isSmsAvailable ? (
-                                                        <span style={{ fontSize: '10.5px', background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0', padding: '1px 7px', borderRadius: '4px', fontWeight: 600 }}>
-                                                            2 • Active
+                                                        <span style={{ fontSize: '10.5px', background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0', padding: '1px 8px', borderRadius: '999px', fontWeight: 600 }}>
+                                                            Active
                                                         </span>
                                                     ) : (
-                                                        <span style={{ fontSize: '10.5px', background: '#fee2e2', color: '#991b1b', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
-                                                            Disabled in Settings
+                                                        <span style={{ fontSize: '10.5px', background: '#f1f5f9', color: '#64748b', border: '1px solid #e2e8f0', padding: '1px 8px', borderRadius: '999px', fontWeight: 600 }}>
+                                                            <i className="bi bi-slash-circle me-1"></i>Turned Off
                                                         </span>
                                                     )}
                                                 </div>
-                                                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                                <div style={{ fontSize: '12px', color: isSmsAvailable ? '#475569' : '#94a3b8', marginTop: '3px' }}>
                                                     {isSmsAvailable
-                                                        ? `Instant SMS to ${maskPhone(userMobile)}`
-                                                        : `Disabled in http://localhost:5173/admin/settings`}
+                                                        ? <>Instant SMS to <strong style={{ color: '#1e293b' }}>{maskPhone(userMobile)}</strong></>
+                                                        : 'SMS OTP channel is currently disabled in Admin Settings'}
                                                 </div>
                                             </div>
-                                            <div style={{ fontSize: '18px', color: selectedChannel === 'sms' && isSmsAvailable ? '#4f46e5' : '#cbd5e1' }}>
-                                                <i className={`bi ${selectedChannel === 'sms' && isSmsAvailable ? 'bi-check-circle-fill' : 'bi-circle'}`}></i>
+                                            <div style={{ fontSize: '19px', color: isSel ? '#2563eb' : '#cbd5e1', flexShrink: 0 }}>
+                                                <i className={`bi ${isSel ? 'bi-check-circle-fill' : 'bi-circle'}`}></i>
                                             </div>
                                         </button>
                                     );
@@ -637,6 +645,7 @@ const Login = () => {
                                 {/* PRIORITY 3: WHATSAPP OTP (Renflair Gateway) */}
                                 {(() => {
                                     const isWaAvailable = availableChannels.includes('whatsapp');
+                                    const isSel = selectedChannel === 'whatsapp' && isWaAvailable;
                                     return (
                                         <button
                                             type="button"
@@ -645,50 +654,52 @@ const Login = () => {
                                             style={{
                                                 textAlign: 'left',
                                                 padding: '14px 16px',
-                                                borderRadius: '10px',
-                                                border: selectedChannel === 'whatsapp' && isWaAvailable ? '2px solid #16a34a' : '1px solid #e2e8f0',
-                                                background: selectedChannel === 'whatsapp' && isWaAvailable ? 'rgba(22, 163, 74, 0.05)' : isWaAvailable ? '#fff' : '#f8fafc',
+                                                borderRadius: '12px',
+                                                border: isSel ? '2px solid #16a34a' : '1px solid #e2e8f0',
+                                                background: isSel ? 'linear-gradient(135deg, rgba(22, 163, 74, 0.06), rgba(22, 163, 74, 0.02))' : isWaAvailable ? '#ffffff' : '#f8fafc',
+                                                boxShadow: isSel ? '0 4px 14px rgba(22, 163, 74, 0.12)' : '0 1px 2px rgba(15, 23, 42, 0.03)',
                                                 cursor: isWaAvailable ? 'pointer' : 'not-allowed',
-                                                opacity: isWaAvailable ? 1 : 0.65,
+                                                opacity: isWaAvailable ? 1 : 0.72,
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 gap: '14px',
-                                                transition: 'all 0.15s ease'
+                                                transition: 'all 0.18s ease'
                                             }}
                                         >
                                             <div style={{
                                                 width: '42px', height: '42px',
-                                                borderRadius: '8px',
-                                                background: selectedChannel === 'whatsapp' && isWaAvailable ? '#16a34a' : '#f1f5f9',
-                                                color: selectedChannel === 'whatsapp' && isWaAvailable ? '#fff' : '#16a34a',
+                                                borderRadius: '10px',
+                                                background: isSel ? '#16a34a' : (isWaAvailable ? '#f0fdf4' : '#f1f5f9'),
+                                                color: isSel ? '#ffffff' : (isWaAvailable ? '#16a34a' : '#94a3b8'),
                                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                fontSize: '19px'
+                                                fontSize: '19px',
+                                                flexShrink: 0
                                             }}>
                                                 <i className="bi bi-whatsapp"></i>
                                             </div>
-                                            <div style={{ flex: 1 }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <div style={{ flex: 1, minWidth: 0 }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                                     <span style={{ fontWeight: 600, fontSize: '14px', color: 'var(--text-primary)' }}>
                                                         WhatsApp OTP (Renflair)
                                                     </span>
                                                     {isWaAvailable ? (
-                                                        <span style={{ fontSize: '10.5px', background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0', padding: '1px 7px', borderRadius: '4px', fontWeight: 600 }}>
-                                                            3 • Active
+                                                        <span style={{ fontSize: '10.5px', background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0', padding: '1px 8px', borderRadius: '999px', fontWeight: 600 }}>
+                                                            Active
                                                         </span>
                                                     ) : (
-                                                        <span style={{ fontSize: '10.5px', background: '#fee2e2', color: '#991b1b', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>
-                                                            Disabled in Settings
+                                                        <span style={{ fontSize: '10.5px', background: '#f1f5f9', color: '#64748b', border: '1px solid #e2e8f0', padding: '1px 8px', borderRadius: '999px', fontWeight: 600 }}>
+                                                            <i className="bi bi-slash-circle me-1"></i>Turned Off
                                                         </span>
                                                     )}
                                                 </div>
-                                                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                                <div style={{ fontSize: '12px', color: isWaAvailable ? '#475569' : '#94a3b8', marginTop: '3px' }}>
                                                     {isWaAvailable
-                                                        ? `Instant WhatsApp message to ${maskPhone(userMobile)}`
-                                                        : `Disabled in http://localhost:5173/admin/settings`}
+                                                        ? <>Instant WhatsApp message to <strong style={{ color: '#1e293b' }}>{maskPhone(userMobile)}</strong></>
+                                                        : 'WhatsApp OTP channel is currently disabled in Admin Settings'}
                                                 </div>
                                             </div>
-                                            <div style={{ fontSize: '18px', color: selectedChannel === 'whatsapp' && isWaAvailable ? '#16a34a' : '#cbd5e1' }}>
-                                                <i className={`bi ${selectedChannel === 'whatsapp' && isWaAvailable ? 'bi-check-circle-fill' : 'bi-circle'}`}></i>
+                                            <div style={{ fontSize: '19px', color: isSel ? '#16a34a' : '#cbd5e1', flexShrink: 0 }}>
+                                                <i className={`bi ${isSel ? 'bi-check-circle-fill' : 'bi-circle'}`}></i>
                                             </div>
                                         </button>
                                     );

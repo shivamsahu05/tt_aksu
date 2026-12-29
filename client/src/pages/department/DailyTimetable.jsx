@@ -14,7 +14,7 @@ import { useReactToPrint } from 'react-to-print';
 import logoImg from '../../assets/logo.png';
 import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
 import { getDesignationShortCode, isLabStaffDesignation, getDesignationBadgeStyle } from '../../utils/teacherDesignationUtils';
-import { exportDailyTimetableExcel } from '../../utils/dailyTimetableExcel';
+import { exportDailyTimetableExcel, exportDailyTimetableRegisterExcel } from '../../utils/dailyTimetableExcel';
 
 
 const isNptelSubject = (item) => {
@@ -80,6 +80,18 @@ const DailyTimetable = () => {
 
     const [departmentSections, setDepartmentSections] = useState([]);
     const [currentPage, setCurrentPage] = useState(1);
+    const [showExcelMenu, setShowExcelMenu] = useState(false);
+    const excelMenuRef = useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (ev) => {
+            if (excelMenuRef.current && !excelMenuRef.current.contains(ev.target)) {
+                setShowExcelMenu(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
 
     const printRef = useRef();
 
@@ -147,45 +159,103 @@ const DailyTimetable = () => {
                     startY: 33,
                     theme: 'grid',
                     useCss: false,
-                    styles: { fontSize: 8, cellPadding: 2, halign: 'center', valign: 'middle', lineColor: [200, 200, 200], lineWidth: 0.1 },
-                    headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold' },
+                    margin: { top: 10, right: 8, bottom: 10, left: 8 },
+                    styles: {
+                        fontSize: 8.5,
+                        cellPadding: 2.2,
+                        halign: 'center',
+                        valign: 'middle',
+                        lineColor: [71, 85, 105],
+                        lineWidth: 0.35,
+                        textColor: [15, 23, 42]
+                    },
+                    headStyles: {
+                        fillColor: [30, 58, 138],
+                        textColor: [255, 255, 255],
+                        fontStyle: 'bold',
+                        lineColor: [30, 41, 59],
+                        lineWidth: 0.45,
+                        fontSize: 8.5
+                    },
                     didParseCell: function (data) {
+                        if (data.section === 'head') {
+                            if (data.column.index === 0) data.cell.styles.cellWidth = 34;
+                            if (data.cell.raw instanceof HTMLElement && data.cell.raw.classList.contains('daily-room-col')) {
+                                data.cell.styles.cellWidth = 18;
+                            }
+                            if (data.cell.raw instanceof HTMLElement && data.cell.raw.classList.contains('daily-strn-col')) {
+                                data.cell.styles.cellWidth = 18;
+                            }
+                        }
                         if (data.section === 'body') {
                             if (data.cell.raw && data.cell.raw instanceof HTMLElement) {
                                 let textStr = data.cell.raw.innerText || '';
-                                
+
                                 let lines = textStr.split('\n')
                                     .map(l => l.trim())
                                     .filter(l => l.length > 0 && l.toUpperCase() !== 'ENGAGE');
 
                                 const rawHtml = data.cell.raw.outerHTML || '';
-                                
-                                if (rawHtml.includes('bg-warning')) {
-                                    data.cell.styles.fillColor = [255, 193, 7];
-                                    data.cell.styles.textColor = [0, 0, 0];
-                                    if (lines.length >= 2) lines.splice(lines.length - 1, 0, '[ENGAGED]');
-                                } else if (rawHtml.includes('table-danger') || rawHtml.includes('btn-danger')) {
-                                    data.cell.styles.fillColor = [254, 226, 226];
-                                    if (lines.length >= 2) lines.push('[ON LEAVE]');
-                                } else if (rawHtml.includes('table-success')) {
-                                    data.cell.styles.fillColor = [187, 247, 208];
-                                } else if (rawHtml.includes('table-primary')) {
-                                    data.cell.styles.fillColor = [224, 242, 254];
-                                } else if (textStr.toUpperCase().includes('LUNCH') || textStr.toUpperCase().includes('BREAK')) {
+
+                                if (data.column.index === 0) {
+                                    data.cell.styles.halign = 'left';
+                                    data.cell.styles.fillColor = [248, 250, 252];
+                                    data.cell.styles.fontStyle = 'bold';
+                                    data.cell.styles.fontSize = 9;
+                                } else if (data.cell.raw.classList.contains('daily-room-col') || data.cell.raw.classList.contains('daily-strn-col')) {
+                                    data.cell.styles.fillColor = [248, 250, 252];
+                                    data.cell.styles.fontSize = 8.5;
+                                    if (data.cell.raw.classList.contains('daily-room-col')) {
+                                        data.cell.styles.fontStyle = 'bold';
+                                    }
+                                } else if (rawHtml.includes('bg-warning')) {
                                     data.cell.styles.fillColor = [254, 240, 138];
-                                    data.cell.styles.textColor = [133, 77, 14];
+                                    data.cell.styles.textColor = [120, 53, 15];
+                                    if (lines.length >= 2) lines.splice(lines.length - 1, 0, '[ENGAGED]');
+                                } else if (rawHtml.includes('table-danger') || rawHtml.includes('btn-danger') || rawHtml.includes('bg-danger')) {
+                                    data.cell.styles.fillColor = [254, 226, 226];
+                                    data.cell.styles.textColor = [153, 27, 27];
+                                    if (lines.length >= 2) lines.push('[ON LEAVE]');
+                                } else if (rawHtml.includes('table-success') || rawHtml.includes('bg-success')) {
+                                    data.cell.styles.fillColor = [209, 250, 229];
+                                    data.cell.styles.textColor = [6, 95, 70];
+                                } else if (rawHtml.includes('table-primary')) {
+                                    data.cell.styles.fillColor = [219, 234, 254];
+                                    data.cell.styles.textColor = [30, 58, 138];
+                                } else if (textStr.toUpperCase().includes('LUNCH') || textStr.toUpperCase().includes('BREAK')) {
+                                    data.cell.styles.fillColor = [254, 243, 199];
+                                    data.cell.styles.textColor = [146, 64, 14];
+                                } else if (lines[0] && (lines[0].includes('Library') || lines[0].includes('Self Learning'))) {
+                                    data.cell.styles.fillColor = [224, 242, 254];
+                                    data.cell.styles.textColor = [3, 105, 161];
                                 }
 
                                 data.cell.text = lines;
 
-                                if (lines.length > 0 && lines[0] !== '-' && !textStr.toUpperCase().includes('LUNCH')) {
-                                    data.cell.styles.fontSize = 9;
+                                if (data.column.index > 0 && !data.cell.raw.classList.contains('daily-room-col') && !data.cell.raw.classList.contains('daily-strn-col') && lines.length > 0 && lines[0] !== '-' && !textStr.toUpperCase().includes('LUNCH')) {
+                                    data.cell.styles.fontSize = 9.5;
                                     data.cell.styles.fontStyle = 'bold';
                                 } else if (textStr.toUpperCase().includes('LUNCH')) {
-                                    data.cell.styles.fontSize = 10;
+                                    data.cell.styles.fontSize = 9.5;
                                     data.cell.styles.fontStyle = 'bold';
                                 }
                             }
+                        }
+                    },
+                    didDrawCell: function (data) {
+                        const docCtx = data.doc;
+                        const { x, y, width, height } = data.cell;
+                        // Draw stronger dark separator line below each class row
+                        if (data.section === 'body') {
+                            docCtx.setDrawColor(51, 65, 85);
+                            docCtx.setLineWidth(0.5);
+                            docCtx.line(x, y + height, x + width, y + height);
+                        }
+                        // Draw crisp dark divider line right before the Room column
+                        if (data.cell.raw instanceof HTMLElement && data.cell.raw.classList.contains('daily-room-col')) {
+                            docCtx.setDrawColor(30, 41, 59);
+                            docCtx.setLineWidth(0.65);
+                            docCtx.line(x, y, x, y + height);
                         }
                     }
                 });
@@ -579,13 +649,17 @@ const DailyTimetable = () => {
         }
     };
 
-    const exportToExcel = () => {
+    const exportToExcel = (formatType = 'register') => {
         if (timetable.length === 0) return toast.warning('No data to export');
         if (!schema?.slots) return toast.warning('Timetable schema not loaded');
 
-        const deptName = selectedDepartment
-            ? (departments.find(d => d.id == selectedDepartment)?.name || 'Department')
-            : 'All Departments';
+        const selectedDeptObj = selectedDepartment
+            ? departments.find(d => d.id == selectedDepartment)
+            : null;
+        const deptName = selectedDeptObj?.name || 'All Departments';
+        const deptShortCode = selectedDeptObj?.short_code || (selectedDepartment ? '' : 'All_Depts');
+        const sessionObj = sessions.find(s => String(s.id) === String(selectedSession));
+        const sessionName = sessionObj?.name || '';
 
         let sectionsToExport = departmentSections;
         if (!sectionsToExport || sectionsToExport.length === 0) {
@@ -598,6 +672,7 @@ const DailyTimetable = () => {
                         program_name: t.program_name,
                         semester: t.semester,
                         section_name: t.section_name,
+                        merge_group_id: t.merge_group_id || null,
                         room_number: t.room_number,
                         room_building_id: t.room_building_id,
                         room_building_name: t.room_building_name,
@@ -610,17 +685,29 @@ const DailyTimetable = () => {
             sectionsToExport = Array.from(secMap.values());
         }
 
-        const ok = exportDailyTimetableExcel({
-            schema,
-            sectionsToExport,
-            timetable,
-            deptName,
-            date,
-            dayName,
-            generatedDateStr
-        });
-        if (!ok) return toast.warning('No data to export');
-        toast.success('Timetable Excel downloaded in proper matrix format');
+        const result = formatType === 'register'
+            ? exportDailyTimetableRegisterExcel({
+                schema,
+                sectionsToExport,
+                timetable,
+                deptName,
+                deptShortCode,
+                sessionName,
+                date,
+                dayName
+            })
+            : exportDailyTimetableExcel({
+                schema,
+                sectionsToExport,
+                timetable,
+                deptName,
+                deptShortCode,
+                date,
+                dayName,
+                generatedDateStr
+            });
+        if (!result) return toast.warning('No data to export');
+        toast.success(`Downloaded ${result}`);
     };
 
     const formatCompactClass = (row) => {
@@ -834,9 +921,55 @@ const DailyTimetable = () => {
                         <button className="btn btn-danger flex-grow-1 flex-sm-grow-0" onClick={handleDownloadPDF} disabled={timetable.length === 0} title={timetable.length === 0 ? "No Timetable Data" : "Download PDF"}>
                             <i className="bi bi-file-earmark-pdf"></i> <span className="d-none d-md-inline">PDF</span>
                         </button>
-                        <button className="btn btn-success flex-grow-1 flex-sm-grow-0" onClick={exportToExcel} disabled={timetable.length === 0} title={timetable.length === 0 ? "No Timetable Data" : "Download Excel"}>
-                            <i className="bi bi-file-earmark-excel"></i> <span className="d-none d-md-inline">Excel</span>
-                        </button>
+                        <div className="position-relative flex-grow-1 flex-sm-grow-0" ref={excelMenuRef}>
+                            <button
+                                type="button"
+                                className="btn btn-success w-100 d-flex align-items-center justify-content-center gap-1"
+                                onClick={() => setShowExcelMenu(prev => !prev)}
+                                disabled={timetable.length === 0}
+                                title={timetable.length === 0 ? "No Timetable Data" : "Download Excel Format"}
+                            >
+                                <i className="bi bi-file-earmark-excel"></i>
+                                <span className="d-none d-md-inline">Excel</span>
+                                <i className="bi bi-chevron-down ms-1" style={{ fontSize: '0.75rem' }}></i>
+                            </button>
+                            {showExcelMenu && (
+                                <div
+                                    className="dropdown-menu show shadow-lg border-0 p-2"
+                                    style={{ position: 'absolute', right: 0, top: '105%', minWidth: '290px', zIndex: 1050 }}
+                                >
+                                    <button
+                                        type="button"
+                                        className="dropdown-item rounded py-2 d-flex align-items-start gap-2"
+                                        onClick={() => {
+                                            setShowExcelMenu(false);
+                                            exportToExcel('register');
+                                        }}
+                                    >
+                                        <i className="bi bi-file-earmark-spreadsheet-fill text-success mt-1"></i>
+                                        <div>
+                                            <div className="fw-semibold text-dark">AKS Daily Register Format</div>
+                                            <div className="small text-muted">Engaged 2-row print layout (Day_Dept_Date.xlsx)</div>
+                                        </div>
+                                    </button>
+                                    <div className="dropdown-divider my-1"></div>
+                                    <button
+                                        type="button"
+                                        className="dropdown-item rounded py-2 d-flex align-items-start gap-2"
+                                        onClick={() => {
+                                            setShowExcelMenu(false);
+                                            exportToExcel('color');
+                                        }}
+                                    >
+                                        <i className="bi bi-grid-3x3-gap-fill text-primary mt-1"></i>
+                                        <div>
+                                            <div className="fw-semibold text-dark">Color Matrix Format</div>
+                                            <div className="small text-muted">Color-coded grid with Room &amp; Strength</div>
+                                        </div>
+                                    </button>
+                                </div>
+                            )}
+                        </div>
                     </div>
                 }
             />
@@ -972,17 +1105,65 @@ const DailyTimetable = () => {
                     // Matrix Grid View
                     <div className="card-body p-0" ref={printRef}>
                         <style>{`
+                            .daily-timetable-table {
+                                border-collapse: collapse !important;
+                                border: 1.5px solid #475569 !important;
+                            }
+                            .daily-timetable-table th,
+                            .daily-timetable-table td {
+                                border: 1px solid #64748b !important;
+                            }
+                            .daily-timetable-table thead th {
+                                border-top: 1.5px solid #334155 !important;
+                                border-bottom: 2px solid #1e293b !important;
+                                border-left: 1px solid #475569 !important;
+                                border-right: 1px solid #475569 !important;
+                            }
+                            .daily-timetable-table tbody tr > td {
+                                border-bottom: 1.5px solid #475569 !important;
+                            }
+                            .daily-timetable-table th.daily-room-col,
+                            .daily-timetable-table td.daily-room-col {
+                                border-left: 2px solid #1e293b !important;
+                            }
                             @media print {
                                 @page { size: ${orientation}; margin: 5mm; }
+                                * {
+                                    -webkit-print-color-adjust: exact !important;
+                                    print-color-adjust: exact !important;
+                                }
                                 .print-friendly-table {
-                                    zoom: ${orientation === 'portrait' ? '0.6' : '0.85'};
+                                    zoom: ${orientation === 'portrait' ? '0.62' : '0.86'};
                                     overflow: visible !important;
                                     max-height: none !important;
                                     height: auto !important;
                                     width: 100% !important;
                                 }
-                                thead { display: table-header-group; }
-                                tr { page-break-inside: avoid; }
+                                .daily-timetable-table {
+                                    width: 100% !important;
+                                    min-width: 0 !important;
+                                    border-collapse: collapse !important;
+                                    border: 1.8px solid #1e293b !important;
+                                }
+                                .daily-timetable-table thead {
+                                    display: table-header-group !important;
+                                    position: static !important;
+                                }
+                                .daily-timetable-table th,
+                                .daily-timetable-table td {
+                                    border: 1px solid #475569 !important;
+                                }
+                                .daily-timetable-table tbody tr > td {
+                                    border-bottom: 1.6px solid #334155 !important;
+                                }
+                                .daily-timetable-table th.daily-room-col,
+                                .daily-timetable-table td.daily-room-col {
+                                    border-left: 2.2px solid #0f172a !important;
+                                }
+                                .daily-timetable-table tr {
+                                    page-break-inside: avoid !important;
+                                    break-inside: avoid !important;
+                                }
                             }
                         `}</style>
                         {loading ? (
@@ -1064,15 +1245,17 @@ const DailyTimetable = () => {
                                                 <table className="table table-bordered text-center align-middle m-0 daily-timetable-table" style={{ minWidth: '1000px', fontSize: '0.85rem' }} data-dept={deptName}>
                                                     <thead className="table-light" style={{ position: 'sticky', top: 0, zIndex: 2 }}>
                                                         <tr>
-                                                            <th className="bg-light text-start sticky-header-md fw-bold text-dark" style={{ width: '180px' }}>Class</th>
+                                                            <th className="bg-light text-start sticky-header-md fw-bold text-dark" style={{ width: '165px' }}>Class</th>
                                                             {schema.slots.map(s => (
                                                                 <th key={s.id} className="bg-light fw-bold text-dark">
                                                                     <div>{s.slot_type === 'break' ? 'BREAK' : `P${s.slot_order}`}</div>
-                                                                    <div className="small fw-bold text-dark">{s.start_time.substring(0, 5)}</div>
+                                                                    <div className="small fw-bold text-dark text-nowrap" style={{ fontSize: '0.7rem' }}>
+                                                                        {s.start_time.substring(0, 5)}-{s.end_time.substring(0, 5)}
+                                                                    </div>
                                                                 </th>
                                                             ))}
-                                                            <th className="bg-light fw-bold text-dark" style={{ width: '100px' }}>Room</th>
-                                                            <th className="bg-light fw-bold text-dark" style={{ width: '150px' }}>Strn / Cap</th>
+                                                            <th className="bg-light fw-bold text-dark daily-room-col" style={{ width: '78px' }}>Room</th>
+                                                            <th className="bg-light fw-bold text-dark daily-strn-col" style={{ width: '82px' }}>Strn / Cap</th>
                                                         </tr>
                                                     </thead>
                                                     <tbody>
@@ -1351,8 +1534,8 @@ const DailyTimetable = () => {
                                                                                 );
                                                                             }
                                                                         })}
-                                                                        <td className="align-middle bg-light fw-medium" style={{ fontSize: '0.8rem' }}>{renderHomeRoomLabel(roomLabel)}</td>
-                                                                        <td className="align-middle bg-light text-muted small" style={{ fontSize: '0.8rem' }}>{strengthLabel}</td>
+                                                                        <td className="align-middle bg-light fw-semibold daily-room-col" style={{ fontSize: '0.82rem' }}>{renderHomeRoomLabel(roomLabel)}</td>
+                                                                        <td className="align-middle bg-light text-muted small daily-strn-col" style={{ fontSize: '0.8rem' }}>{strengthLabel}</td>
                                                                     </tr>
                                                                 </React.Fragment>
                                                             );

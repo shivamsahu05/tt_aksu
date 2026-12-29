@@ -12,18 +12,37 @@ import Swal from 'sweetalert2';
 import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel, formatTeacherClassLabel, renderTeacherRoomBadge } from '../../utils/roomDisplayUtils';
 
 
+const LAB_SLOT_STYLE = {
+    bg: '#ccfbf1',
+    border: '#14b8a6',
+    text: '#065f46'
+};
+
 const getSubjectColor = (subjectStr) => {
     if (!subjectStr) return { bg: 'var(--bs-primary-bg-subtle)', border: 'var(--bs-primary-border-subtle)', text: 'var(--bs-primary-text-emphasis)' };
     let hash = 0;
     for (let i = 0; i < subjectStr.length; i++) {
         hash = subjectStr.charCodeAt(i) + ((hash << 5) - hash);
     }
-    const hue = Math.abs(hash % 360);
+    // Keep hue outside the [135..199] green/teal band so ALL Labs share one visually distinct color
+    const rawHue = Math.abs(hash % 295);
+    const hue = rawHue < 135 ? rawHue : rawHue + 65;
     return {
-        bg: `hsl(${hue}, 85%, 95%)`,
-        border: `hsl(${hue}, 80%, 85%)`,
-        text: `hsl(${hue}, 85%, 25%)`
+        bg: `hsl(${hue}, 82%, 95%)`,
+        border: `hsl(${hue}, 75%, 84%)`,
+        text: `hsl(${hue}, 82%, 25%)`
     };
+};
+
+const isLabEntry = (e) => {
+    if (!e || isLibraryEntry(e) || isRemedialEntry(e) || isSelfLearningEntry(e) || isEngageEntry(e)) return false;
+    const aType = String(e.allocation_type || '').toLowerCase().trim();
+    const sType = String(e.subject_type || '').toLowerCase().trim();
+    const rType = String(e.room_type || '').toLowerCase().trim();
+    if (aType === 'lab') return true;
+    if (Boolean(e.lab_group_id)) return true;
+    if (aType === 'theory') return sType === 'both' && rType === 'lab';
+    return sType === 'lab' || sType === 'practical' || rType === 'lab' || Number(e.p_credit || e.weekly_practicals || 0) > 0;
 };
 
 const isNptelSubject = (item) => {
@@ -315,7 +334,26 @@ const TimetableReports = () => {
                             data.cell.styles.fillColor = [254, 240, 138];
                             data.cell.styles.textColor = [133, 77, 14];
                             data.cell.styles.fontStyle = 'bold';
+                        } else if (data.cell.raw?.dataset?.isLab === '1' || data.cell.raw?.querySelector?.('[data-is-lab="1"]')) {
+                            data.cell.styles.fillColor = [204, 251, 241];
+                            data.cell.styles.textColor = [6, 95, 70];
+                            data.cell.styles.fontStyle = 'bold';
+                            data.cell.styles.fontSize = 10;
+                        } else if (data.cell.raw?.dataset?.emptyDay === '1') {
+                            data.cell.styles.fillColor = [241, 245, 249];
+                        } else if (cellText.trim() === 'ONLINE') {
+                            data.cell.styles.fillColor = [219, 234, 254];
+                            data.cell.styles.textColor = [29, 78, 216];
+                            data.cell.styles.fontStyle = 'bold';
                         }
+                    }
+                },
+                didDrawCell: function (data) {
+                    if (data.section === 'body' && data.cell.raw?.dataset?.emptyDay === '1') {
+                        doc.setDrawColor(100, 116, 139);
+                        doc.setLineWidth(0.4);
+                        const midY = data.cell.y + data.cell.height / 2;
+                        doc.line(data.cell.x + 2.5, midY, data.cell.x + data.cell.width - 2.5, midY);
                     }
                 }
             });
@@ -399,6 +437,28 @@ const TimetableReports = () => {
                 ws['!merges'].push({ s: { r: legendRowIdx, c: 0 }, e: { r: legendRowIdx, c: range.e.c } });
             }
 
+            const periodStartC = group.isMasterGrid ? 2 : 1;
+            const periodEndC = group.isMasterGrid ? range.e.c - 2 : range.e.c;
+            const breakColIndices = new Set();
+            schema.slots.forEach((s, slotIdx) => {
+                if (s.slot_type === 'break') breakColIndices.add(periodStartC + slotIdx);
+            });
+            const dataRowEnd = legendRowIdx !== null ? legendRowIdx - 1 : range.e.r;
+            const emptyDayRows = new Set();
+            for (let R = 5; R <= dataRowEnd; ++R) {
+                let hasAnySlot = false;
+                for (let C = periodStartC; C <= periodEndC; ++C) {
+                    if (breakColIndices.has(C)) continue;
+                    const addr = XLSX.utils.encode_cell({ r: R, c: C });
+                    const v = ws[addr]?.v ? String(ws[addr].v).trim() : '';
+                    if (v !== '' && v !== '-') {
+                        hasAnySlot = true;
+                        break;
+                    }
+                }
+                if (!hasAnySlot) emptyDayRows.add(R);
+            }
+
             // Apply Styles across all rows and columns
             for (let R = range.s.r; R <= range.e.r; ++R) {
                 for (let C = range.s.c; C <= range.e.c; ++C) {
@@ -408,7 +468,12 @@ const TimetableReports = () => {
                     }
 
                     const cell = ws[cellAddress];
-                    const val = cell.v ? String(cell.v).trim() : '';
+                    let val = cell.v ? String(cell.v).trim() : '';
+                    if (R >= 5 && emptyDayRows.has(R) && C >= periodStartC && C <= periodEndC && !breakColIndices.has(C) && val === '') {
+                        cell.t = 's';
+                        cell.v = '──────────';
+                        val = cell.v;
+                    }
 
                     if (R === 0) {
                         cell.s = {
@@ -466,14 +531,29 @@ const TimetableReports = () => {
                             }
                         };
 
+                        // Empty day row horizontal line indicator
+                        if (emptyDayRows.has(R) && C >= periodStartC && C <= periodEndC && !breakColIndices.has(C)) {
+                            style.fill = { fgColor: { rgb: "F1F5F9" } };
+                            style.font = { name: 'Calibri', sz: 11, bold: true, color: { rgb: "64748B" } };
+                        }
                         // First column (Day/Class name)
-                        if (C === 0 || (group.isMasterGrid && C === 1)) {
+                        else if (C === 0 || (group.isMasterGrid && C === 1)) {
                             style.font.bold = true;
                             style.font.color = { rgb: "1E3A8A" };
                             style.fill = { fgColor: { rgb: "F8FAFC" } };
                             if (C === 0 && group.isMasterGrid && val.length > 2 && val !== 'DAY') {
                                 style.alignment.textRotation = 90; // Vertical text
                             }
+                        }
+                        // MasterGrid Room / Strn-Cap columns
+                        else if (group.isMasterGrid && C === range.e.c - 1) {
+                            const isOnlineRoom = val.toUpperCase() === 'ONLINE';
+                            style.fill = { fgColor: { rgb: isOnlineRoom ? "DBEAFE" : "F8FAFC" } };
+                            style.font = { name: 'Calibri', sz: 11.5, bold: true, color: { rgb: isOnlineRoom ? "1D4ED8" : "475569" } };
+                        }
+                        else if (group.isMasterGrid && C === range.e.c) {
+                            style.fill = { fgColor: { rgb: "F8FAFC" } };
+                            style.font = { name: 'Calibri', sz: 11.5, bold: true, color: { rgb: "0F172A" } };
                         }
                         // Break / Lunch
                         else if (val.toUpperCase().includes('LUNCH') || val.toUpperCase() === 'BREAK') {
@@ -499,16 +579,15 @@ const TimetableReports = () => {
                             style.font.bold = true;
                             style.font.color = { rgb: "5B21B6" };
                         }
-                        // Lab (detect bracket indicating room for labs or LAB keyword)
-                        else if ((val.includes('[') && val.includes(']')) || val.toUpperCase().includes('LAB')) {
-                            style.fill = { fgColor: { rgb: "DCFCE7" } }; // Mint green for Lab
-                            style.font.bold = true;
-                            style.font.color = { rgb: "146C43" };
+                        // Unified distinct color & larger font for ALL Labs (1-slot & 2-slot)
+                        else if (/\bLAB\b/i.test(val)) {
+                            style.fill = { fgColor: { rgb: "CCFBF1" } };
+                            style.font = { name: 'Calibri', sz: 13.5, bold: true, color: { rgb: "065F46" } };
                         }
                         // Theory (standard subject entry)
                         else if (val !== '' && val !== '-' && val !== 'DAY' && val !== 'CLASS') {
-                            style.fill = { fgColor: { rgb: "F0FDF4" } }; // Light green for Theory
-                            style.font.color = { rgb: "166534" };
+                            style.fill = { fgColor: { rgb: "EFF6FF" } };
+                            style.font = { name: 'Calibri', sz: 11.5, bold: true, color: { rgb: "1E293B" } };
                         }
                         // Empty cells
                         else {
@@ -599,6 +678,18 @@ const TimetableReports = () => {
                 return names.join(' & ');
             };
 
+            const isSecOnlineClass = (s) => {
+                if (String(s?.mode || '').trim().toLowerCase() === 'online') return true;
+                if (s?.room_number) return false;
+                const secEntries = visibleTimetable.filter(t => t.section_id === s?.id && !isLibraryEntry(t) && !isSelfLearningEntry(t));
+                if (secEntries.length === 0) return false;
+                return secEntries.every(t =>
+                    Number(t.is_online) === 1 ||
+                    String(t.teacher_name || '').trim().toLowerCase() === 'online' ||
+                    String(t.teacher_short_name || '').trim().toUpperCase() === 'ONLINE'
+                );
+            };
+
             // Build rows — collapsed merged sections into one entry each
             const processedGroupIds = new Set();
             const classes = [];
@@ -607,28 +698,34 @@ const TimetableReports = () => {
                     if (!processedGroupIds.has(sec.merge_group_id)) {
                         processedGroupIds.add(sec.merge_group_id);
                         const groupSecs = departmentSections.filter(s => s.merge_group_id === sec.merge_group_id);
+                        const allOnline = groupSecs.every(isSecOnlineClass);
+                        const mergedCap = Array.from(new Map(groupSecs.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || 0;
+                        const roomParts = [...new Set(groupSecs.map(s => isSecOnlineClass(s) ? 'Online' : formatHomeRoomName(s)))].filter(r => r && r !== '-');
                         classes.push({
                             id: sec.id,
                             mergeGroupId: sec.merge_group_id,
                             allSectionIds: groupSecs.map(s => s.id),
                             name: getShortMergedName(groupSecs),
                             isMerged: true,
-                            room_number: [...new Set(groupSecs.map(s => formatHomeRoomName(s)))].join(' / '),
+                            isOnline: allOnline,
+                            room_number: allOnline ? 'Online' : (roomParts.length > 0 ? roomParts.join(' / ') : '-'),
                             home_room_names: groupSecs.map(s => formatRoomName(s)).filter(Boolean),
                             strength: groupSecs.reduce((sum, s) => sum + (s.student_strength || 0), 0),
-                            capacity: Array.from(new Map(groupSecs.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || 0
+                            capacity: allOnline ? 0 : mergedCap
                         });
                     }
                 } else {
+                    const secOnline = isSecOnlineClass(sec);
                     classes.push({
                         id: sec.id,
                         allSectionIds: [sec.id],
                         name: getSectionDisplayName(sec),
                         isMerged: false,
-                        room_number: formatHomeRoomName(sec),
+                        isOnline: secOnline,
+                        room_number: secOnline ? 'Online' : formatHomeRoomName(sec),
                         home_room_names: [formatRoomName(sec)].filter(Boolean),
                         strength: sec.student_strength || 0,
-                        capacity: sec.capacity || 0
+                        capacity: secOnline ? 0 : (sec.capacity || 0)
                     });
                 }
             });
@@ -684,6 +781,18 @@ const TimetableReports = () => {
                     return names.join(' & ');
                 };
 
+                const isSecOnlineClass = (s) => {
+                    if (String(s?.mode || '').trim().toLowerCase() === 'online') return true;
+                    if (s?.room_number) return false;
+                    const secEntries = visibleTimetable.filter(t => t.section_id === s?.id && !isLibraryEntry(t) && !isSelfLearningEntry(t));
+                    if (secEntries.length === 0) return false;
+                    return secEntries.every(t =>
+                        Number(t.is_online) === 1 ||
+                        String(t.teacher_name || '').trim().toLowerCase() === 'online' ||
+                        String(t.teacher_short_name || '').trim().toUpperCase() === 'ONLINE'
+                    );
+                };
+
                 const processedGroupIds = new Set();
                 const classes = [];
                 deptSecs.forEach(sec => {
@@ -691,28 +800,34 @@ const TimetableReports = () => {
                         if (!processedGroupIds.has(sec.merge_group_id)) {
                             processedGroupIds.add(sec.merge_group_id);
                             const groupSecs = deptSecs.filter(s => s.merge_group_id === sec.merge_group_id);
+                            const allOnline = groupSecs.every(isSecOnlineClass);
+                            const mergedCap = Array.from(new Map(groupSecs.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || 0;
+                            const roomParts = [...new Set(groupSecs.map(s => isSecOnlineClass(s) ? 'Online' : formatHomeRoomName(s)))].filter(r => r && r !== '-');
                             classes.push({
                                 id: sec.id,
                                 mergeGroupId: sec.merge_group_id,
                                 allSectionIds: groupSecs.map(s => s.id),
                                 name: getShortMergedName(groupSecs),
                                 isMerged: true,
-                                room_number: [...new Set(groupSecs.map(s => formatHomeRoomName(s)))].join(' / '),
+                                isOnline: allOnline,
+                                room_number: allOnline ? 'Online' : (roomParts.length > 0 ? roomParts.join(' / ') : '-'),
                                 home_room_names: groupSecs.map(s => formatRoomName(s)).filter(Boolean),
                                 strength: groupSecs.reduce((sum, s) => sum + (s.student_strength || 0), 0),
-                                capacity: Array.from(new Map(groupSecs.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || 0
+                                capacity: allOnline ? 0 : mergedCap
                             });
                         }
                     } else {
+                        const secOnline = isSecOnlineClass(sec);
                         classes.push({
                             id: sec.id,
                             allSectionIds: [sec.id],
                             name: getSectionDisplayName(sec),
                             isMerged: false,
-                            room_number: formatHomeRoomName(sec),
+                            isOnline: secOnline,
+                            room_number: secOnline ? 'Online' : formatHomeRoomName(sec),
                             home_room_names: [formatRoomName(sec)].filter(Boolean),
                             strength: sec.student_strength || 0,
-                            capacity: sec.capacity || 0
+                            capacity: secOnline ? 0 : (sec.capacity || 0)
                         });
                     }
                 });
@@ -980,6 +1095,26 @@ const TimetableReports = () => {
                                 overflow: hidden;
                                 text-overflow: ellipsis;
                             }
+                            .report-table .slot-subject-text.lab-slot-text {
+                                font-size: 15px !important;
+                                font-weight: 800 !important;
+                                letter-spacing: 0.015em;
+                            }
+                            .report-table .slot-meta-text.lab-slot-meta {
+                                font-size: 13px !important;
+                                font-weight: 700 !important;
+                            }
+                            .report-table td.empty-day-cell {
+                                background-color: #f8fafc !important;
+                                vertical-align: middle !important;
+                            }
+                            .report-table td.empty-day-cell .empty-day-line {
+                                width: 78%;
+                                height: 0;
+                                margin: 0 auto;
+                                border-top: 2px solid #94a3b8;
+                                border-radius: 2px;
+                            }
                             @media print {
                                 @page { size: ${orientation}; margin: 5mm; }
                                 body { font-size: 9pt !important; }
@@ -991,6 +1126,10 @@ const TimetableReports = () => {
                                 .report-table tbody tr.day-divider-row > td { border-top: 2.5px solid #0f172a !important; }
                                 .report-table .slot-subject-text { font-size: 9.2pt !important; line-height: 1.15 !important; white-space: nowrap !important; }
                                 .report-table .slot-meta-text { font-size: 8.5pt !important; line-height: 1.12 !important; white-space: nowrap !important; }
+                                .report-table .slot-subject-text.lab-slot-text { font-size: 10.6pt !important; font-weight: 800 !important; }
+                                .report-table .slot-meta-text.lab-slot-meta { font-size: 9.2pt !important; font-weight: 700 !important; }
+                                .report-table td.empty-day-cell { background-color: #f1f5f9 !important; }
+                                .report-table td.empty-day-cell .empty-day-line { width: 80% !important; border-top: 1.8px solid #64748b !important; }
                                 .fw-bold { font-weight: bold !important; }
                                 .small { font-size: 7.5pt !important; }
                                 * { -webkit-print-color-adjust: exact !important; color-adjust: exact !important; }
@@ -1041,6 +1180,10 @@ const TimetableReports = () => {
                                                     return group.classes.map((cls, classIdx) => {
                                                         const isFirstClass = classIdx === 0;
                                                         const skipSlotIds = new Set();
+                                                        const dayHasSlots = cls.isMerged
+                                                            ? cls.allSectionIds.some(secId => group.entries.some(t => t.day_id === day.id && t.section_id === secId))
+                                                            : group.entries.some(t => t.day_id === day.id && t.section_id === cls.id);
+                                                        const isEmptyDay = !dayHasSlots;
                                                         return (
                                                             <tr key={`${day.id}-${cls.id}`} className={`${dayIdx > 0 && classIdx === 0 ? 'day-divider-row ' : ''}class-divider-row`}>
                                                                 {isFirstClass && (
@@ -1066,17 +1209,10 @@ const TimetableReports = () => {
                                                                         }
                                                                         return null;
                                                                     }
-                                                                    const isLabByCredit = (e) => {
-                                                                        if (!e) return false;
-                                                                        const aType = String(e.allocation_type || '').toLowerCase();
-                                                                        const sType = String(e.subject_type || '').toLowerCase();
-                                                                        const pCredit = Number(e.p_credit || e.weekly_practicals || 0);
-                                                                        return aType === 'lab' || (aType !== 'theory' && (sType === 'lab' || sType === 'practical' || pCredit > 0 || Boolean(e.lab_group_id)));
-                                                                    };
                                                                     if (!cls.isMerged) {
                                                                         const cellEntries = group.entries.filter(t => t.day_id === day.id && t.slot_order === slot.slot_order && t.section_id === cls.id);
                                                                         let colSpan = 1;
-                                                                        const labEntry = cellEntries.find(e => isLabByCredit(e));
+                                                                        const labEntry = cellEntries.find(e => isLabEntry(e));
                                                                         if (labEntry) {
                                                                             const nextSlot = schema.slots[index + 1];
                                                                             if (nextSlot && nextSlot.slot_type !== 'break') {
@@ -1091,17 +1227,33 @@ const TimetableReports = () => {
                                                                             }
                                                                         }
 
+                                                                        if (cellEntries.length === 0) {
+                                                                            return (
+                                                                                <td
+                                                                                    key={slot.id}
+                                                                                    colSpan={colSpan}
+                                                                                    data-empty-day={isEmptyDay ? '1' : undefined}
+                                                                                    className={`p-0 align-middle ${isEmptyDay ? 'empty-day-cell' : ''}`}
+                                                                                    style={{ minWidth: `${120 * colSpan}px`, height: '100%' }}
+                                                                                >
+                                                                                    {isEmptyDay && <div className="empty-day-line" aria-hidden="true"></div>}
+                                                                                </td>
+                                                                            );
+                                                                        }
+
                                                                         const firstEntry = cellEntries[0];
+                                                                        const firstIsLab = isLabEntry(firstEntry);
                                                                         const cellBgColor = firstEntry
-                                                                            ? (isLibraryEntry(firstEntry) ? '#e8f4f8' : isRemedialEntry(firstEntry) ? '#fff3e0' : isSelfLearningEntry(firstEntry) ? '#e8f4f8' : isEngageEntry(firstEntry) ? '#f3e8ff' : getSubjectColor(firstEntry.subject_code).bg)
+                                                                            ? (isLibraryEntry(firstEntry) ? '#e8f4f8' : isRemedialEntry(firstEntry) ? '#fff3e0' : isSelfLearningEntry(firstEntry) ? '#e8f4f8' : isEngageEntry(firstEntry) ? '#f3e8ff' : firstIsLab ? LAB_SLOT_STYLE.bg : getSubjectColor(firstEntry.subject_code).bg)
                                                                             : '';
                                                                         return (
-                                                                            <td key={slot.id} colSpan={colSpan} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
-                                                                                {cellEntries.length > 0 ? cellEntries.map((e, idx) => {
+                                                                            <td key={slot.id} colSpan={colSpan} data-is-lab={cellEntries.some(isLabEntry) ? '1' : undefined} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
+                                                                                {cellEntries.map((e, idx) => {
                                                                                     const isLib = isLibraryEntry(e);
                                                                                     const isRem = isRemedialEntry(e);
                                                                                     const isSL = isSelfLearningEntry(e);
                                                                                     const isEngage = isEngageEntry(e);
+                                                                                    const isLab = !isLib && !isRem && !isSL && !isEngage && isLabEntry(e);
                                                                                     const colorStyle = isLib
                                                                                         ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                         : isRem
@@ -1110,8 +1262,9 @@ const TimetableReports = () => {
                                                                                                 ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                                 : isEngage
                                                                                                     ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
-                                                                                                    : getSubjectColor(e.subject_code);
-                                                                                    const isLab = !isLib && !isRem && !isSL && !isEngage && isLabByCredit(e);
+                                                                                                    : isLab
+                                                                                                        ? LAB_SLOT_STYLE
+                                                                                                        : getSubjectColor(e.subject_code);
                                                                                     const baseName = e.subject_name || e.subject_code;
                                                                                     const shortName = getShortSubjectName(baseName);
                                                                                     const labDisplayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
@@ -1130,20 +1283,20 @@ const TimetableReports = () => {
                                                                                     const shouldShowSecondRow = Boolean(teacherPart || visibleRoom);
 
                                                                                     return (
-                                                                                        <div key={idx} className={`p-0 px-1 ${idx < cellEntries.length - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`} style={{ minHeight: '34px' }}>
-                                                                                            <div className="fw-bold slot-subject-text d-flex flex-nowrap justify-content-center align-items-center gap-1" style={{ color: colorStyle.text }} title={baseName}>
+                                                                                        <div key={idx} data-is-lab={isLab ? '1' : undefined} className={`p-0 px-1 ${idx < cellEntries.length - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`} style={{ minHeight: '34px', backgroundColor: colorStyle.bg }}>
+                                                                                            <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} style={{ color: colorStyle.text }} title={baseName}>
                                                                                                 <span>{labDisplayName}</span>
                                                                                                 {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
                                                                                             </div>
                                                                                             {shouldShowSecondRow && (
-                                                                                                <div className="text-dark fw-bold slot-meta-text d-flex flex-nowrap justify-content-center align-items-center gap-1" title={isRem ? 'Class Teacher' : e.teacher_name}>
+                                                                                                <div className={`text-dark fw-bold slot-meta-text ${isLab ? 'lab-slot-meta' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} title={isRem ? 'Class Teacher' : e.teacher_name}>
                                                                                                     {teacherPart && <span>{teacherPart}</span>}
                                                                                                     {visibleRoom && <span>{renderRoomBadge(visibleRoom)}</span>}
                                                                                                 </div>
                                                                                             )}
                                                                                         </div>
                                                                                     );
-                                                                                }) : null}
+                                                                                })}
                                                                             </td>
                                                                         );
                                                                     }
@@ -1154,7 +1307,7 @@ const TimetableReports = () => {
                                                                     );
 
                                                                     let colSpan = 1;
-                                                                    const labEntry = allEntries.find(e => isLabByCredit(e));
+                                                                    const labEntry = allEntries.find(e => isLabEntry(e));
                                                                     if (labEntry) {
                                                                         const nextSlot = schema.slots[index + 1];
                                                                         if (nextSlot && nextSlot.slot_type !== 'break') {
@@ -1169,7 +1322,17 @@ const TimetableReports = () => {
                                                                     }
 
                                                                     if (allEntries.length === 0) {
-                                                                        return <td key={slot.id} colSpan={colSpan} className="p-0" style={{ minWidth: `${120 * colSpan}px` }}></td>;
+                                                                        return (
+                                                                            <td
+                                                                                key={slot.id}
+                                                                                colSpan={colSpan}
+                                                                                data-empty-day={isEmptyDay ? '1' : undefined}
+                                                                                className={`p-0 align-middle ${isEmptyDay ? 'empty-day-cell' : ''}`}
+                                                                                style={{ minWidth: `${120 * colSpan}px` }}
+                                                                            >
+                                                                                {isEmptyDay && <div className="empty-day-line" aria-hidden="true"></div>}
+                                                                            </td>
+                                                                        );
                                                                     }
 
                                                                     const cleanName = (name) => String(name || '').replace(/^(SEC|MDC|VAC|AEC|C|M|DSE|GE|CC|DSC)[-\s\d:]+/i, '').trim().toLowerCase();
@@ -1186,6 +1349,7 @@ const TimetableReports = () => {
                                                                         const isRem = isRemedialEntry(e0);
                                                                         const isSL0 = isSelfLearningEntry(e0);
                                                                         const isEngage0 = isEngageEntry(e0);
+                                                                        const isLab = !isLib && !isRem && !isSL0 && !isEngage0 && isLabEntry(e0);
                                                                         const colorStyle = isLib
                                                                             ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                             : isRem
@@ -1194,8 +1358,9 @@ const TimetableReports = () => {
                                                                                     ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                     : isEngage0
                                                                                         ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
-                                                                                        : getSubjectColor(e0.subject_code);
-                                                                        const isLab = !isLib && !isRem && !isSL0 && !isEngage0 && isLabByCredit(e0);
+                                                                                        : isLab
+                                                                                            ? LAB_SLOT_STYLE
+                                                                                            : getSubjectColor(e0.subject_code);
                                                                         const baseName0 = e0.subject_name || e0.subject_code;
                                                                         const shortName = getShortSubjectName(baseName0);
                                                                         const displayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL0 ? 'Self Learning' : isEngage0 ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
@@ -1221,14 +1386,14 @@ const TimetableReports = () => {
                                                                         const shouldShowSecondRow0 = Boolean(teacherPart0 || displayRooms.length > 0);
 
                                                                         return (
-                                                                            <div key={cardIdx} className={`p-0 px-1 ${cardIdx < subjectMap.size - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
-                                                                                style={{ minHeight: '34px' }}>
-                                                                                <div className="fw-bold slot-subject-text d-flex flex-nowrap justify-content-center align-items-center gap-1" style={{ color: colorStyle.text }} title={baseName0}>
+                                                                            <div key={cardIdx} data-is-lab={isLab ? '1' : undefined} className={`p-0 px-1 ${cardIdx < subjectMap.size - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
+                                                                                style={{ minHeight: '34px', backgroundColor: colorStyle.bg }}>
+                                                                                <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} style={{ color: colorStyle.text }} title={baseName0}>
                                                                                     <span>{displayName}</span>
                                                                                     {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
                                                                                 </div>
                                                                                 {shouldShowSecondRow0 && (
-                                                                                    <div className="text-dark fw-bold slot-meta-text d-flex flex-nowrap justify-content-center align-items-center gap-1" title={isRem ? 'Class Teacher' : e0.teacher_name}>
+                                                                                    <div className={`text-dark fw-bold slot-meta-text ${isLab ? 'lab-slot-meta' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} title={isRem ? 'Class Teacher' : e0.teacher_name}>
                                                                                         {teacherPart0 && <span>{teacherPart0}</span>}
                                                                                         {displayRooms.length > 0 && (
                                                                                             <span>
@@ -1242,19 +1407,26 @@ const TimetableReports = () => {
                                                                     });
 
                                                                     const firstCardEntry = Array.from(subjectMap.values())[0]?.[0];
+                                                                    const firstCardIsLab = isLabEntry(firstCardEntry);
                                                                     const cellBgColor = firstCardEntry
-                                                                        ? (isLibraryEntry(firstCardEntry) ? '#e8f4f8' : isRemedialEntry(firstCardEntry) ? '#fff3e0' : isSelfLearningEntry(firstCardEntry) ? '#e8f4f8' : isEngageEntry(firstCardEntry) ? '#f3e8ff' : getSubjectColor(firstCardEntry.subject_code).bg)
+                                                                        ? (isLibraryEntry(firstCardEntry) ? '#e8f4f8' : isRemedialEntry(firstCardEntry) ? '#fff3e0' : isSelfLearningEntry(firstCardEntry) ? '#e8f4f8' : isEngageEntry(firstCardEntry) ? '#f3e8ff' : firstCardIsLab ? LAB_SLOT_STYLE.bg : getSubjectColor(firstCardEntry.subject_code).bg)
                                                                         : '';
 
                                                                     return (
-                                                                        <td key={slot.id} colSpan={colSpan} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
+                                                                        <td key={slot.id} colSpan={colSpan} data-is-lab={allEntries.some(isLabEntry) ? '1' : undefined} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
                                                                             {cards}
                                                                         </td>
                                                                     );
                                                                 })}
-                                                                <td className="bg-light text-center fw-bold align-middle text-muted">{renderHomeRoomLabel(cls.room_number)}</td>
+                                                                <td className="bg-light text-center fw-bold align-middle text-muted">
+                                                                    {cls.isOnline || cls.room_number === 'Online' ? <span className="text-primary fw-bold">Online</span> : renderHomeRoomLabel(cls.room_number)}
+                                                                </td>
                                                                 <td className="bg-light text-center align-middle">
-                                                                    <span className={cls.strength > cls.capacity && cls.capacity > 0 ? 'text-danger fw-bold' : ''}>{cls.strength}</span> / {cls.capacity || '-'}
+                                                                    {cls.isOnline ? (
+                                                                        <span className="fw-semibold text-dark">{cls.strength} / *</span>
+                                                                    ) : (
+                                                                        <><span className={cls.strength > cls.capacity && cls.capacity > 0 ? 'text-danger fw-bold' : ''}>{cls.strength}</span> / {cls.capacity || '-'}</>
+                                                                    )}
                                                                 </td>
                                                             </tr>
                                                         );
@@ -1263,6 +1435,8 @@ const TimetableReports = () => {
                                             ) : (
                                                 schema.days.map(day => {
                                                     const skipSlotIds = new Set();
+                                                    const dayHasSlots = group.entries.some(t => t.day_id === day.id);
+                                                    const isEmptyDay = !dayHasSlots;
                                                     return (
                                                         <tr key={day.id} className="class-divider-row">
                                                             <td className="fw-bold bg-light">{day.name}</td>
@@ -1275,11 +1449,14 @@ const TimetableReports = () => {
                                                                 const cellEntries = group.entries.filter(t => t.day_id === day.id && t.slot_order === slot.slot_order);
 
                                                                 let colSpan = 1;
-                                                                const labEntry = cellEntries.find(e => e.lab_group_id);
+                                                                const labEntry = cellEntries.find(e => isLabEntry(e));
                                                                 if (labEntry) {
                                                                     const nextSlot = schema.slots[index + 1];
                                                                     if (nextSlot && nextSlot.slot_type !== 'break') {
-                                                                        const hasNextSlot = group.entries.some(t => t.lab_group_id === labEntry.lab_group_id && t.day_id === day.id && t.time_slot_id === nextSlot.id);
+                                                                        const hasNextSlot = group.entries.some(t =>
+                                                                            ((labEntry.lab_group_id && t.lab_group_id === labEntry.lab_group_id) || t.subject_id === labEntry.subject_id) &&
+                                                                            t.day_id === day.id && t.time_slot_id === nextSlot.id
+                                                                        );
                                                                         if (hasNextSlot) {
                                                                             colSpan = 2;
                                                                             skipSlotIds.add(nextSlot.id);
@@ -1287,13 +1464,28 @@ const TimetableReports = () => {
                                                                     }
                                                                 }
 
+                                                                if (cellEntries.length === 0) {
+                                                                    return (
+                                                                        <td
+                                                                            key={slot.id}
+                                                                            colSpan={colSpan}
+                                                                            data-empty-day={isEmptyDay ? '1' : undefined}
+                                                                            className={`p-1 ${isEmptyDay ? 'empty-day-cell' : ''}`}
+                                                                            style={{ minWidth: `${120 * colSpan}px` }}
+                                                                        >
+                                                                            {isEmptyDay && <div className="empty-day-line" aria-hidden="true"></div>}
+                                                                        </td>
+                                                                    );
+                                                                }
+
                                                                 return (
-                                                                    <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>
-                                                                        {cellEntries.length > 0 ? cellEntries.map((e, idx) => {
+                                                                    <td key={slot.id} colSpan={colSpan} data-is-lab={cellEntries.some(isLabEntry) ? '1' : undefined} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>
+                                                                        {cellEntries.map((e, idx) => {
                                                                             const isLib = isLibraryEntry(e);
                                                                             const isRem = isRemedialEntry(e);
                                                                             const isSL = isSelfLearningEntry(e);
                                                                             const isEngage = isEngageEntry(e);
+                                                                            const isLab = !isLib && !isRem && !isSL && !isEngage && isLabEntry(e);
                                                                             const colorStyle = isLib 
                                                                                 ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' } 
                                                                                 : isRem 
@@ -1302,22 +1494,26 @@ const TimetableReports = () => {
                                                                                         ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                         : isEngage
                                                                                             ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
-                                                                                            : getSubjectColor(e.subject_code);
-                                                                            const isLab = !isLib && !isRem && !isSL && !isEngage && (e.subject_type === 'lab' || (e.subject_type === 'both' && e.lab_group_id));
+                                                                                            : isLab
+                                                                                                ? LAB_SLOT_STYLE
+                                                                                                : getSubjectColor(e.subject_code);
+                                                                            const baseName = e.subject_name || e.subject_code;
+                                                                            const shortName = getShortSubjectName(baseName);
+                                                                            const labDisplayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
                                                                             const shouldShowTeacher = reportType !== 'teacher';
                                                                             const isOnlineVirtual = String(e.teacher_name || '').trim().toLowerCase() === 'online' || String(e.teacher_short_name || '').trim().toUpperCase() === 'ONLINE';
                                                                             const classLabel = reportType === 'teacher' ? formatTeacherClassLabel(e) : '';
                                                                             return (
-                                                                                <div key={idx} className={`p-2 rounded ${idx < cellEntries.length - 1 ? 'mb-2' : ''} h-100 d-flex flex-column justify-content-center`} style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '60px' }}>
-                                                                                    <div className="fw-bold slot-subject-text" style={{ color: colorStyle.text }}>{isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (e.subject_name || e.subject_code) : e.subject_code)}</div>
+                                                                                <div key={idx} data-is-lab={isLab ? '1' : undefined} className={`p-2 rounded ${idx < cellEntries.length - 1 ? 'mb-2' : ''} h-100 d-flex flex-column justify-content-center`} style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '60px' }}>
+                                                                                    <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''}`} style={{ color: colorStyle.text }}>{labDisplayName}</div>
                                                                                     {reportType === 'teacher' && classLabel && (
-                                                                                        <div className="fw-bold text-dark mt-1 slot-meta-text">{classLabel}</div>
+                                                                                        <div className={`fw-bold text-dark mt-1 slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`}>{classLabel}</div>
                                                                                     )}
                                                                                     {!isLib && !isSL && !isOnlineVirtual && shouldShowTeacher && (
-                                                                                        <div className="fw-bold text-dark slot-meta-text">{isRem ? 'Class Teacher' : (isLab ? (e.teacher_name || e.teacher_short_name) : e.teacher_short_name)}</div>
+                                                                                        <div className={`fw-bold text-dark slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`}>{isRem ? 'Class Teacher' : (isLab ? (e.teacher_name || e.teacher_short_name) : e.teacher_short_name)}</div>
                                                                                     )}
                                                                                     {e.room_number && (
-                                                                                        <div className="fw-bold mt-1 slot-meta-text" style={{ color: colorStyle.text }}>
+                                                                                        <div className={`fw-bold mt-1 slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`} style={{ color: colorStyle.text }}>
                                                                                             {reportType === 'teacher' ? renderTeacherRoomBadge(e) : renderRoomBadge(formatRoomName(e))}
                                                                                         </div>
                                                                                     )}
@@ -1333,7 +1529,7 @@ const TimetableReports = () => {
                                                                                     )}
                                                                                 </div>
                                                                             );
-                                                                        }) : null}
+                                                                        })}
                                                                     </td>
                                                                 );
                                                             })}
