@@ -2104,18 +2104,39 @@ export const getSlotSuggestions = async (req, res, next) => {
         const allocRoomObj = allocInfo?.room_id ? context.rooms.get(Number(allocInfo.room_id)) : null;
         const expectedLabType = isLabRequest ? (prefRoomObj?.lab_type || allocRoomObj?.lab_type || null) : null;
 
+        const allAllocatedHomeRoomIds = new Set(
+            Array.from(context.sections.values())
+                .map(s => Number(s?.home_room_id))
+                .filter(Boolean)
+        );
+        const isFirstYearReq = targetSectionIds.some(sId => {
+            const s = context.sections.get(sId);
+            const sem = parseInt(s?.semester, 10);
+            return !isNaN(sem) && sem > 0 && (s?.term_type === 'yearly' ? sem === 1 : sem <= 2);
+        });
+
+        const getRoomDeptIds = (r) => Array.isArray(r.department_ids) && r.department_ids.length > 0
+            ? r.department_ids.map(Number)
+            : (r.department_id ? [Number(r.department_id)] : []);
+
+        const isRoomStrictlyOwnedByDept = (r) => {
+            if (!targetDeptId) return false;
+            const rDepts = getRoomDeptIds(r);
+            return rDepts.length === 1 && rDepts[0] === targetDeptId;
+        };
+
         const isRoomOwnedByDept = (r) => {
             if (!targetDeptId) return false;
-            const rDepts = Array.isArray(r.department_ids) && r.department_ids.length > 0
-                ? r.department_ids.map(Number)
-                : (r.department_id ? [Number(r.department_id)] : []);
-            return rDepts.includes(targetDeptId);
+            return getRoomDeptIds(r).includes(targetDeptId);
+        };
+
+        const isRoomSharedWithDept = (r) => {
+            const rDepts = getRoomDeptIds(r);
+            return rDepts.length === 0 || (targetDeptId && rDepts.includes(targetDeptId) && rDepts.length > 1);
         };
 
         const isRoomOwnedOrShared = (r) => {
-            const rDepts = Array.isArray(r.department_ids) && r.department_ids.length > 0
-                ? r.department_ids.map(Number)
-                : (r.department_id ? [Number(r.department_id)] : []);
+            const rDepts = getRoomDeptIds(r);
             return rDepts.length === 0 || (targetDeptId && rDepts.includes(targetDeptId));
         };
 
@@ -2137,17 +2158,31 @@ export const getSlotSuggestions = async (req, res, next) => {
             return r.room_type === 'theory' || r.room_type === 'both';
         };
 
+        const forMove = req.query.for_move === '1' || req.query.for_move === 'true';
         let allMatchingRooms = Array.from(context.rooms.values()).filter(r => {
             if (!matchesSlotType(r)) return false;
             if (preferredRoomId && Number(r.id) === Number(preferredRoomId)) return true;
-            if (!isRoomOwnedOrShared(r)) return false;
+            if (homeRoomIds.has(Number(r.id))) return true;
+            // First-Year Theory slots/moves should NOT move into multi-dept shared rooms (e.g. AG+CSE) or other departments
+            if (!isLabRequest && isFirstYearReq && !isRoomStrictlyOwnedByDept(r)) {
+                return false;
+            }
+            if (!isRoomOwnedOrShared(r)) {
+                // For explicit Manual Move on non-First-Year Theory slots, allow any free classroom in the same building as a last-resort fallback
+                if (forMove && !isLabRequest && !isFirstYearReq && targetBuildingId && Number(r.building_id) === targetBuildingId) return true;
+                return false;
+            }
             if (isLabRequest && expectedLabType && !isLabTypeCompatible(r, expectedLabType)) return false;
             return true;
         });
 
-        // Fallback within department/shared rooms matching type if strict lab_type filter yielded empty
+        // Fallback within department/shared rooms matching type if strict filter yielded empty
         if (allMatchingRooms.length === 0) {
-            allMatchingRooms = Array.from(context.rooms.values()).filter(r => matchesSlotType(r) && isRoomOwnedOrShared(r));
+            allMatchingRooms = Array.from(context.rooms.values()).filter(r => {
+                if (!matchesSlotType(r)) return false;
+                if (!isLabRequest && isFirstYearReq) return isRoomStrictlyOwnedByDept(r) || homeRoomIds.has(Number(r.id));
+                return isRoomOwnedOrShared(r);
+            });
         }
 
         // Exclude zero-capacity placeholder rooms (e.g. cap=0 legacy rooms) when valid capacity rooms exist
@@ -2163,7 +2198,13 @@ export const getSlotSuggestions = async (req, res, next) => {
             let score = 0;
             const sameBuilding = targetBuildingId && Number(r.building_id) === targetBuildingId;
             if (!sameBuilding) score += 1000;
-            if (!isRoomOwnedByDept(r)) score += isRoomOwnedOrShared(r) ? 150 : 600;
+            const isStrictOwn = isRoomStrictlyOwnedByDept(r);
+            const isShared = isRoomSharedWithDept(r);
+            const isUnallocatedShared = isShared && !allAllocatedHomeRoomIds.has(Number(r.id));
+            if (isStrictOwn) score += 0;
+            else if (isUnallocatedShared) score += 80; // Unallocated shared classrooms (e.g. AG+CSE) available cleanly for Senior moves
+            else if (isRoomOwnedOrShared(r)) score += 150;
+            else score += 600;
             if (isLabRequest && r.room_type !== 'lab') score += 300;
             if (!isLabRequest && r.room_type !== 'theory') score += 50;
             if (Number(r.capacity || 0) <= 0) score += 1200;
@@ -2390,21 +2431,20 @@ export const getSlotSuggestions = async (req, res, next) => {
         };
 
         collectSuggestions(false, false);
-        const forMove = req.query.for_move === '1' || req.query.for_move === 'true';
         const allowSameDayQuery = req.query.allow_same_day === '1' || req.query.allow_same_day === 'true';
         const sameBldgWeekdayStrict = suggestions.filter(s =>
             Number(s.room.building_id) === targetBuildingId &&
             Number(s.room.capacity || 0) > 0 &&
             !/sat/i.test(String(s.day.name || ''))
         );
-        if (parsedTeacherId && (suggestions.length === 0 || (forMove && sameBldgWeekdayStrict.length < 3))) {
+        if (parsedTeacherId && (forMove || suggestions.length === 0 || sameBldgWeekdayStrict.length < 3)) {
             collectSuggestions(true, false);
         }
         // Always include optional Same-Day (Consecutive or Separate Time) Theory slots when moving manually,
         // explicitly requested, or when 0 spread-across-days slots remain for an unassigned workload!
         if (allocation_type === 'theory' && (forMove || allowSameDayQuery || suggestions.length === 0)) {
             collectSuggestions(false, true);
-            if (parsedTeacherId && suggestions.length === 0) {
+            if (parsedTeacherId && (forMove || suggestions.length === 0)) {
                 collectSuggestions(true, true);
             }
         }

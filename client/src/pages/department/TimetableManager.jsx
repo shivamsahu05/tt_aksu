@@ -1442,11 +1442,6 @@ const TimetableManager = () => {
                                                                                                 </div>
                                                                                                 <div className="fw-bold d-flex flex-wrap align-items-center gap-1" style={{ color: colorStyle.text, fontSize: '12px', lineHeight: '1.2' }} title={baseName}>
                                                                                                     <span>{displayName}</span>
-                                                                                                    {secSuffixLabel && (
-                                                                                                        <span className="badge bg-white text-dark border border-secondary-subtle px-1 py-0" style={{ fontSize: '9.5px' }}>
-                                                                                                            {secSuffixLabel}
-                                                                                                        </span>
-                                                                                                    )}
                                                                                                     {rooms.length > 0 && shouldShowRoom && !isLibrary && (
                                                                                                         <span style={{ fontSize: '11px' }}>
                                                                                                             {isShared ? rooms.map((r, ri) => <React.Fragment key={ri}>{ri > 0 ? ', ' : ''}{renderRoomBadge(r)}</React.Fragment>) : rooms.map((r, ri) => <span key={ri} className="me-1">{renderRoomBadge(r)}</span>)}
