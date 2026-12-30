@@ -511,14 +511,22 @@ export const buildBalancedLabSuggestionsMap = ({
                     if (!seen.has(sub.id)) {
                         seen.add(sub.id);
                         const norm = normalizeSubjectName(sub.full_name);
+                        const sameProgInGroup = item.originalSections.filter(os => os.program_name === sec.program_name).length;
+                        const secSuffix = (sameProgInGroup > 1 && sec.section_name)
+                            ? ` ${sec.section_name}`
+                            : (sec.section_name && sec.section_name.toUpperCase() !== 'A' ? ` ${sec.section_name}` : '');
+                        const secLabel = `${sec.semester ? sec.semester + ' ' : ''}${sec.program_name || ''}${secSuffix}`.trim();
                         if (!labMap[norm]) {
-                            labMap[norm] = { subject: { ...sub }, totalStrength: 0, sectionsCount: 0, originalIds: new Set() };
+                            labMap[norm] = { subject: { ...sub }, totalStrength: 0, sectionsCount: 0, originalIds: new Set(), ownerLabels: [] };
                         } else if (!labMap[norm].subject.saved_room_id && sub.saved_room_id) {
                             labMap[norm].subject = { ...labMap[norm].subject, saved_room_id: sub.saved_room_id };
                         }
                         labMap[norm].totalStrength += (sec.student_strength || 0);
                         labMap[norm].sectionsCount += 1;
                         labMap[norm].originalIds.add(sub.id);
+                        if (secLabel && !labMap[norm].ownerLabels.includes(secLabel)) {
+                            labMap[norm].ownerLabels.push(secLabel);
+                        }
                     }
                 }
             });
@@ -527,6 +535,7 @@ export const buildBalancedLabSuggestionsMap = ({
                     subject: labObj.subject,
                     strength: labObj.totalStrength,
                     sectionsCount: labObj.sectionsCount,
+                    ownerLabels: labObj.ownerLabels,
                     originalIds: Array.from(labObj.originalIds),
                     sectionForLab: null
                 });
@@ -603,6 +612,7 @@ export const buildBalancedLabSuggestionsMap = ({
                 labStrength: labObj.strength,
                 weeklyBlocks,
                 isSharedInGroup: item.isMergedGroup && labObj.sectionsCount > 1,
+                ownerSectionLabel: (labObj.ownerLabels && labObj.ownerLabels.length === 1) ? labObj.ownerLabels[0] : null,
                 originalIds: labObj.originalIds
             };
         });

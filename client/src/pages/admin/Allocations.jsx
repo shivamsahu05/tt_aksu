@@ -1056,7 +1056,7 @@ const Allocations = () => {
                                                                     <span className="text-muted small">
                                                                         <i className="bi bi-star-fill text-warning me-1"></i>
                                                                         {allocType === 'theory' 
-                                                                            ? parseFloat(subject.l_credit || 0).toFixed(1)
+                                                                            ? (parseFloat(subject.l_credit || 0) + parseFloat(subject.t_credit || 0)).toFixed(1)
                                                                             : parseFloat(subject.p_credit || 0).toFixed(1)} Cr
                                                                     </span>
                                                                 </div>
@@ -1517,7 +1517,7 @@ const Allocations = () => {
                                                                 </span>
                                                             </div>
                                                             <div className="text-muted small mb-2">
-                                                                {alloc.subject_code} • {alloc.allocation_type === 'theory' ? alloc.l_credit : alloc.p_credit} Credits
+                                                                {alloc.subject_code} • {alloc.allocation_type === 'theory' ? (Number(alloc.l_credit || 0) + Number(alloc.t_credit || 0)) : alloc.p_credit} Credits
                                                             </div>
                                                             <div className="d-flex align-items-center gap-2 mt-3 p-2 bg-light rounded-3 border">
                                                                 <i className="bi bi-mortarboard text-secondary"></i>

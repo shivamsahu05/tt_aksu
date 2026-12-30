@@ -2519,6 +2519,28 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                                     s -= (item.slot1.slot_order > firstBreakOrder + 1 ? 35000 : 12000);
                                 }
                             }
+
+                            // Merged Group Unshared Lab Pairing Bonus:
+                            // When a partner section in the same merge_group_id already has an unshared 2-slot Lab
+                            // at (day, [slot1, slot2]), schedule this section's unshared Lab in the SAME window
+                            // (separate lab room & teacher) so OS Lab + OSNCB Lab or DLL Lab + ACL Lab run in parallel!
+                            const secIdForLabPair = block.allocations[0].section_id;
+                            const secObjForLabPair = context.sections.get(secIdForLabPair);
+                            if (!block.isShared && secObjForLabPair?.merge_group_id) {
+                                const partners = Array.from(context.sections.values()).filter(
+                                    ps => ps.merge_group_id === secObjForLabPair.merge_group_id && ps.id !== secIdForLabPair
+                                );
+                                const partnerHasLabAtWindow = partners.some(ps =>
+                                    newEntries.some(e => e.section_id === ps.id && e.day_id === item.day.id && e.time_slot_id === item.slot1.id && Boolean(e.lab_group_id) && !e.isShared) &&
+                                    newEntries.some(e => e.section_id === ps.id && e.day_id === item.day.id && e.time_slot_id === item.slot2.id && Boolean(e.lab_group_id) && !e.isShared)
+                                );
+                                const selfBusyAtWindow = newEntries.some(e =>
+                                    e.section_id === secIdForLabPair && e.day_id === item.day.id && (e.time_slot_id === item.slot1.id || e.time_slot_id === item.slot2.id)
+                                );
+                                if (partnerHasLabAtWindow && !selfBusyAtWindow) {
+                                    s += 85000;
+                                }
+                            }
                             const secId = block.allocations[0].section_id;
                             const secTotalDailySlots = newEntries.filter(e => e.section_id === secId && e.day_id === item.day.id).length;
 
@@ -6625,7 +6647,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                                 }
                             }
 
-                            // Pass 3f-Lab: Pair unshared 2-slot Lab blocks across merged partner sections (e.g. DLL Lab + ACL Lab in same P1-P2/P6-P7)
+                            // Pass 3f-Lab: Pair unshared 2-slot Lab blocks across merged partner sections (e.g. OS Lab + OSNCB Lab or DLL Lab + ACL Lab in same P3-P4/P1-P2)
                             const unsharedLabGroupsA = [...new Set(unsharedA.filter(e => Boolean(e.lab_group_id)).map(e => e.lab_group_id))];
                             for (const lgA of unsharedLabGroupsA) {
                                 const pairA = unsharedA.filter(e => e.lab_group_id === lgA).sort((a, b) => getOrder(a.time_slot_id) - getOrder(b.time_slot_id));
@@ -6633,7 +6655,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                                 const sA1 = sortedNonBreak.find(s => s.id === pairA[0].time_slot_id);
                                 const sA2 = sortedNonBreak.find(s => s.id === pairA[1].time_slot_id);
                                 if (!sA1 || !sA2 || sA2.slot_order - sA1.slot_order !== 1) continue;
-                                if (newEntries.some(e => e.section_id === secB.id && e.day_id === day.id && (e.time_slot_id === sA1.id || e.time_slot_id === sA2.id))) continue;
+                                const secBAtWindow = newEntries.filter(e => e.section_id === secB.id && e.day_id === day.id && (e.time_slot_id === sA1.id || e.time_slot_id === sA2.id));
+                                if (secBAtWindow.some(e => e.isShared || Boolean(e.lab_group_id) || e.isParallelElective || isEntryPinnedByPreference(e))) continue;
 
                                 const secBLabGroups = [...new Set(
                                     newEntries
@@ -6643,20 +6666,44 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                                 for (const lgB of secBLabGroups) {
                                     const pairB = newEntries.filter(e => e.lab_group_id === lgB).sort((a, b) => getOrder(a.time_slot_id) - getOrder(b.time_slot_id));
                                     if (pairB.length !== 2) continue;
-                                    // Only move if partner A was NOT busy during pairB's original window (avoids breaking already paired labs)
-                                    const partnerBusyAtOrig = newEntries.some(ea => ea.section_id === secA.id && ea.day_id === pairB[0].day_id && (ea.time_slot_id === pairB[0].time_slot_id || ea.time_slot_id === pairB[1].time_slot_id));
-                                    if (partnerBusyAtOrig) continue;
-                                    const remB = newEntries.filter(x => x.section_id === secB.id && x.day_id === pairB[0].day_id && !pairB.includes(x) && !x.isLibrary && !x.isRemedial && !x.isSelfLearning);
-                                    if (remB.length === 1) continue;
-                                    if (remB.length >= 2) {
-                                        const rOrds = remB.map(x => getOrder(x.time_slot_id)).sort((a, b) => a - b);
-                                        if (firstBreakOrder > 0 && Math.min(...rOrds) >= firstBreakOrder) continue;
-                                        if (rOrds.length === 2 && crossesLunchBreak(rOrds[0], rOrds[1])) continue;
-                                        if (sortedNonBreak.some(s => s.slot_order > rOrds[0] && s.slot_order < rOrds[rOrds.length - 1] && !rOrds.includes(s.slot_order))) continue;
-                                    }
-                                    if (tryMoveLabPair(pairB[0], pairB[1], secB, day.id, sA1, sA2)) {
-                                        fixedInternalGaps++;
-                                        break;
+                                    // Only move if partner A was NOT having another Lab during pairB's original window (avoids breaking already paired labs)
+                                    const partnerHasLabAtOrig = newEntries.some(ea => ea.section_id === secA.id && ea.day_id === pairB[0].day_id && Boolean(ea.lab_group_id) && (ea.time_slot_id === pairB[0].time_slot_id || ea.time_slot_id === pairB[1].time_slot_id));
+                                    if (partnerHasLabAtOrig) continue;
+
+                                    if (secBAtWindow.length === 0) {
+                                        const remB = newEntries.filter(x => x.section_id === secB.id && x.day_id === pairB[0].day_id && !pairB.includes(x) && !x.isLibrary && !x.isRemedial && !x.isSelfLearning);
+                                        if (remB.length === 1) continue;
+                                        if (remB.length >= 2) {
+                                            const rOrds = remB.map(x => getOrder(x.time_slot_id)).sort((a, b) => a - b);
+                                            if (firstBreakOrder > 0 && Math.min(...rOrds) >= firstBreakOrder) continue;
+                                            if (rOrds.length === 2 && crossesLunchBreak(rOrds[0], rOrds[1])) continue;
+                                            if (sortedNonBreak.some(s => s.slot_order > rOrds[0] && s.slot_order < rOrds[rOrds.length - 1] && !rOrds.includes(s.slot_order))) continue;
+                                        }
+                                        if (tryMoveLabPair(pairB[0], pairB[1], secB, day.id, sA1, sA2)) {
+                                            fixedInternalGaps++;
+                                            break;
+                                        }
+                                    } else if (secBAtWindow.length === 1 && !secBAtWindow[0].lab_group_id) {
+                                        // Swap secB's single unshared Theory inside partner's Lab window into pairB's original window (e.g. OSNCB@ThuP3 <-> OSNCB_Lab@FriP3-4)
+                                        const blkTh = secBAtWindow[0];
+                                        const dayBId = pairB[0].day_id;
+                                        if (dayBId !== day.id && newEntries.some(x => x.section_id === secB.id && x.day_id === dayBId && x.subject_id === blkTh.subject_id)) continue;
+                                        const bakPair = pairB.map(x => ({ x, d: x.day_id, s: x.time_slot_id, r: x.room_id }));
+                                        const bakBlk = { d: blkTh.day_id, s: blkTh.time_slot_id, r: blkTh.room_id };
+                                        const origLabSlot = sortedNonBreak.find(s => s.id === bakPair[0].s);
+                                        if (!origLabSlot) continue;
+                                        pairB.forEach(x => { x.day_id = -1; x.time_slot_id = -1; });
+                                        blkTh.day_id = -1; blkTh.time_slot_id = -1;
+                                        this.conflictEngine.updateContext(newEntries);
+                                        const movedLabOk = tryMoveLabPair(pairB[0], pairB[1], secB, day.id, sA1, sA2);
+                                        const movedThOk = movedLabOk && tryMoveTheoryEntry(blkTh, secB, dayBId, origLabSlot, true);
+                                        if (movedThOk) {
+                                            fixedInternalGaps++;
+                                            break;
+                                        }
+                                        bakPair.forEach(b => { b.x.day_id = b.d; b.x.time_slot_id = b.s; b.x.room_id = b.r; });
+                                        blkTh.day_id = bakBlk.d; blkTh.time_slot_id = bakBlk.s; blkTh.room_id = bakBlk.r;
+                                        this.conflictEngine.updateContext(newEntries);
                                     }
                                 }
                             }

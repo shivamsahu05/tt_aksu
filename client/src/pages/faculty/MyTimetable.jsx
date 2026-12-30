@@ -3,9 +3,8 @@ import { useAuth } from '../../context/AuthContext';
 import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
 import { useReactToPrint } from 'react-to-print';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import XLSX from 'xlsx-js-style';
+import { exportTimetableReportPDF } from '../../utils/reportPdfExport';
 import { useLocation } from 'react-router-dom';
 import logoImg from '../../assets/logo.png';
 import Swal from 'sweetalert2';
@@ -96,24 +95,11 @@ const MyTimetable = () => {
 
     const [timetable, setTimetable] = useState([]);
     const [loading, setLoading] = useState(false);
+    const [exportingPdf, setExportingPdf] = useState(false);
 
     const [schema, setSchema] = useState({ days: [], slots: [] });
-    const [logoBase64, setLogoBase64] = useState(null);
 
     const printRef = useRef();
-
-    useEffect(() => {
-        const loadLogo = async () => {
-            try {
-                const response = await fetch(logoImg);
-                const blob = await response.blob();
-                const reader = new FileReader();
-                reader.onloadend = () => { setLogoBase64(reader.result); };
-                reader.readAsDataURL(blob);
-            } catch (e) { console.error("Error loading logo", e); }
-        };
-        loadLogo();
-    }, []);
 
     useEffect(() => {
         const fetchInitial = async () => {
@@ -255,54 +241,21 @@ const MyTimetable = () => {
         pageStyle: () => `@page { size: ${orientationRef.current}; margin: 5mm; }`,
     });
 
-    const handleDownloadPDF = () => {
-        const doc = new jsPDF(orientation, 'mm', 'a3');
-        const tables = document.querySelectorAll('.report-table');
-
-        groupedTimetables.forEach((group, idx) => {
-            if (idx > 0) doc.addPage();
-
-            const printDate = new Date().toLocaleString('en-IN');
-
-            let startX = 14;
-            if (logoBase64) {
-                doc.addImage(logoBase64, 'PNG', 14, 8, 16, 16);
-                startX = 34;
-            }
-
-            doc.setFontSize(18);
-            doc.setTextColor(30, 58, 138);
-            doc.text("AKS University", startX, 15);
-
-            doc.setTextColor(0, 0, 0);
-            doc.setFontSize(14);
-            doc.text(group.title, startX, 22);
-
-            doc.setFontSize(10);
-            doc.setTextColor(100, 100, 100);
-            doc.text(`Generated on: ${generatedDateStr} | Printed on: ${printDate}`, startX, 27);
-
-            autoTable(doc, {
-                html: tables[idx],
-                startY: 32,
-                theme: 'grid',
-                useCss: true,
-                styles: { fontSize: 8, cellPadding: 2, halign: 'center', valign: 'middle' },
-                headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold' },
-                didParseCell: function (data) {
-                    if (data.section === 'body') {
-                        const cellText = data.cell.text ? data.cell.text.join('').toUpperCase() : '';
-                        if (cellText.includes('LUNCH') || cellText === 'BREAK') {
-                            data.cell.styles.fillColor = [254, 240, 138];
-                            data.cell.styles.textColor = [133, 77, 14];
-                            data.cell.styles.fontStyle = 'bold';
-                        }
-                    }
-                }
+    const handleDownloadPDF = async () => {
+        if (!printRef.current || exportingPdf) return;
+        setExportingPdf(true);
+        try {
+            await exportTimetableReportPDF({
+                printEl: printRef.current,
+                orientation,
+                fileName: `Timetable_Report_${reportType}.pdf`,
             });
-        });
-
-        doc.save(`Timetable_Report_${reportType}.pdf`);
+        } catch (err) {
+            console.error('PDF export failed:', err);
+            Swal.fire('PDF Export Error', 'Failed to generate A3 PDF. Please try Print or retry.', 'error');
+        } finally {
+            setExportingPdf(false);
+        }
     };
 
     const handleExportExcel = async () => {
@@ -807,8 +760,12 @@ const MyTimetable = () => {
                             <button className="btn btn-outline-primary flex-grow-1 flex-sm-grow-0" onClick={handlePrint} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
                                 <i className="bi bi-printer me-1"></i> Print
                             </button>
-                            <button className="btn btn-outline-danger flex-grow-1 flex-sm-grow-0" onClick={handleDownloadPDF} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
-                                <i className="bi bi-file-pdf me-1"></i> PDF
+                            <button className="btn btn-outline-danger flex-grow-1 flex-sm-grow-0" onClick={handleDownloadPDF} disabled={exportingPdf || (!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
+                                {exportingPdf ? (
+                                    <><span className="spinner-border spinner-border-sm me-1"></span> Generating...</>
+                                ) : (
+                                    <><i className="bi bi-file-pdf me-1"></i> PDF</>
+                                )}
                             </button>
                             <button className="btn btn-outline-success flex-grow-1 flex-sm-grow-0" onClick={handleExportExcel} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
                                 <i className="bi bi-file-excel me-1"></i> Excel

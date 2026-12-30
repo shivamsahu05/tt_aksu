@@ -115,7 +115,7 @@ export const analyzePreGeneration = async (req, res, next) => {
                 totalAssignedSlots += 1; // NPTEL = 1 slot/week
             } else {
                 if (alloc.subject_type === 'theory' || alloc.subject_type === 'both') {
-                    const lc = alloc.l_credit || 0;
+                    const lc = Number(alloc.l_credit || 0) + Number(alloc.t_credit || 0);
                     theoryCredits += lc;
                     totalAssignedSlots += lc;
                 }
@@ -890,7 +890,7 @@ export const getTimetable = async (req, res, next) => {
 
         let query = `
             SELECT t.*, 
-                   sub.full_name as subject_name, sub.short_code as subject_code, sub.subject_type, sub.is_nptel, sub.total_credits, sub.p_credit, sub.l_credit, sub.is_elective,
+                   sub.full_name as subject_name, sub.short_code as subject_code, sub.subject_type, sub.is_nptel, sub.total_credits, sub.p_credit, sub.l_credit, sub.t_credit, sub.is_elective,
                    ce.elective_group, ce.student_percent as elective_student_percent, ce.student_count as elective_student_count, ce.batch_code as elective_batch_code, ce.section_configs as elective_section_configs,
                    teach.full_name as teacher_name, teach.short_name as teacher_short_name, teach.department_id,
                    td.building_id as teacher_building_id, tb.name as teacher_building_name,
@@ -1546,7 +1546,7 @@ export const getDailyTimetable = async (req, res, next) => {
             SELECT t.id, t.session_id, t.section_id, t.subject_id, t.teacher_id, t.room_id, t.is_online, t.day_id, t.time_slot_id, t.lab_group_id,
                    c.department_id as class_department_id, c.program_name, c.semester, c.term_type, sec.section_name, sec.student_strength,
                    (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
-                   sub.full_name as subject_name, sub.short_code as subject_code, sub.subject_type, sub.p_credit, sub.l_credit, sub.is_elective,
+                   sub.full_name as subject_name, sub.short_code as subject_code, sub.subject_type, sub.p_credit, sub.l_credit, sub.t_credit, sub.is_elective,
                    ce.elective_group, ce.student_percent as elective_student_percent, ce.student_count as elective_student_count, ce.batch_code as elective_batch_code,
                    tch.full_name as teacher_name, tch.short_name as teacher_short_name,
                    r.room_number, r.building_id as room_building_id, b.name as room_building_name, d.name as department_name, d.short_code as department_code,
@@ -1710,7 +1710,7 @@ export const getUnassignedWorkloads = async (req, res, next) => {
         // 3. Active subjects for these departments (plus any active subjects explicitly referenced in section_subjects / class_electives)
         const [subjects] = await db.query(`
             SELECT id, department_id, program_name, semester, full_name, short_code, subject_type,
-                   is_nptel, l_credit, p_credit, is_elective
+                   is_nptel, l_credit, t_credit, p_credit, is_elective
             FROM subjects
             WHERE is_active = 1
               AND (department_id IN (?) OR id IN (SELECT DISTINCT subject_id FROM section_subjects WHERE section_id IN (?)))
@@ -1861,11 +1861,12 @@ export const getUnassignedWorkloads = async (req, res, next) => {
             for (const sub of matchedSubjects) {
                 const isNptel = Number(sub.is_nptel) === 1 || /nptel|mooc|swayam/i.test(`${sub.full_name || ''} ${sub.short_code || ''}`);
                 const reqModes = [];
+                const theoryCreditsTotal = Number(sub.l_credit || 0) + Number(sub.t_credit || 0);
                 if (isNptel) {
                     reqModes.push({ allocation_type: 'theory', effective_required: 1 });
                 } else {
-                    if ((sub.subject_type === 'theory' || sub.subject_type === 'both') && Number(sub.l_credit || 0) > 0) {
-                        reqModes.push({ allocation_type: 'theory', effective_required: Number(sub.l_credit) });
+                    if ((sub.subject_type === 'theory' || sub.subject_type === 'both') && theoryCreditsTotal > 0) {
+                        reqModes.push({ allocation_type: 'theory', effective_required: theoryCreditsTotal });
                     }
                     if ((sub.subject_type === 'lab' || sub.subject_type === 'both') && Number(sub.p_credit || 0) > 0) {
                         reqModes.push({ allocation_type: 'lab', effective_required: Number(sub.p_credit) });
@@ -1891,7 +1892,7 @@ export const getUnassignedWorkloads = async (req, res, next) => {
                             subject_type: sub.subject_type,
                             is_elective: sub.is_elective,
                             is_nptel: sub.is_nptel,
-                            weekly_lectures: sub.l_credit,
+                            weekly_lectures: theoryCreditsTotal,
                             weekly_practicals: sub.p_credit,
                             teacher_name: teacherId ? ss.teacher_name : 'Faculty Not Assigned',
                             designation: ss?.designation || null,

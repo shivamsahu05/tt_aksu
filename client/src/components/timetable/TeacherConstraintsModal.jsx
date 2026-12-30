@@ -1518,7 +1518,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                                             section_name: alloc.section_name,
                                                                             section_mode: alloc.section_mode,
                                                                             total_sections: alloc.total_sections,
-                                                                            weekly_lectures: Number(alloc.weekly_lectures || alloc.l_credit || 0),
+                                                                            weekly_lectures: Number(alloc.weekly_lectures || (Number(alloc.l_credit || 0) + Number(alloc.t_credit || 0)) || 0),
                                                                             combined_theory_slots: Number(alloc.combined_theory_slots || 0),
                                                                             is_online: Number(alloc.is_online || 0),
                                                                             is_mooc: isMoocSubj,

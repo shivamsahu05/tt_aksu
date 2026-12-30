@@ -213,9 +213,9 @@ export const getSubjectStats = async (req, res, next) => {
                 d.name as dept_name,
                 d.short_code,
                 COUNT(s.id) as total,
-                SUM(CASE WHEN s.l_credit > 0 THEN 1 ELSE 0 END) as theory,
+                SUM(CASE WHEN (IFNULL(s.l_credit, 0) + IFNULL(s.t_credit, 0)) > 0 THEN 1 ELSE 0 END) as theory,
                 SUM(CASE WHEN s.p_credit > 0 THEN 1 ELSE 0 END) as lab,
-                SUM(CASE WHEN s.l_credit > 0 AND s.p_credit > 0 THEN 1 ELSE 0 END) as both_type,
+                SUM(CASE WHEN (IFNULL(s.l_credit, 0) + IFNULL(s.t_credit, 0)) > 0 AND s.p_credit > 0 THEN 1 ELSE 0 END) as both_type,
                 SUM(CASE WHEN s.is_nptel = 1 THEN 1 ELSE 0 END) as nptel_count,
                 SUM(CASE WHEN s.is_nptel = 1 THEN IFNULL(s.total_credits, 0) ELSE 0 END) as nptel_credits,
                 SUM(CASE WHEN s.is_nptel = 1 AND (s.subject_type = 'theory' OR UPPER(IFNULL(s.nptel_mode, 'BOTH')) IN ('THEORY', 'LECTURE')) THEN 1 ELSE 0 END) as nptel_theory,
@@ -250,7 +250,7 @@ export const getSubjectStats = async (req, res, next) => {
                 d.name as dept_name,
                 d.short_code,
                 COUNT(s.id) as elective_count,
-                SUM(CASE WHEN s.l_credit > 0 THEN 1 ELSE 0 END) as elective_theory,
+                SUM(CASE WHEN (IFNULL(s.l_credit, 0) + IFNULL(s.t_credit, 0)) > 0 THEN 1 ELSE 0 END) as elective_theory,
                 SUM(CASE WHEN s.p_credit > 0 THEN 1 ELSE 0 END) as elective_lab
             FROM subjects s
             JOIN departments d ON s.department_id = d.id
@@ -533,7 +533,7 @@ export const bulkUploadSubjects = async (req, res, next) => {
                         const p_credit = parseFloat(row['P']?.toString().trim() || row['Practical Credits']?.toString().trim() || 0);
                         let total_credits = parseFloat(row['Total Credits']?.toString().trim() || row['Credits']?.toString().trim());
                         if (isNaN(total_credits)) {
-                            total_credits = l_credit + p_credit; // Tutorial (T) is not counted towards total credits
+                            total_credits = l_credit + t_credit + p_credit; // Theory = L + T, Practical = P
                         }
 
                         let semesterStr = row['Semester']?.toString().trim() || '';
@@ -596,8 +596,8 @@ export const bulkUploadSubjects = async (req, res, next) => {
                         }
 
                         // Validation for Credits vs Type
-                        if (type === 'lab' && l_credit > 0) {
-                            errors.push(`Row ${rowIndex}: Subject '${name}' (Class: '${rawProgramStr || 'N/A'}') is a 'Lab' but has Lecture credits (L=${l_credit}). Lab subjects should have 0 Lecture credits.`);
+                        if (type === 'lab' && (l_credit + t_credit) > 0) {
+                            errors.push(`Row ${rowIndex}: Subject '${name}' (Class: '${rawProgramStr || 'N/A'}') is a 'Lab' but has Theory credits (L=${l_credit}, T=${t_credit}). Lab subjects should have 0 L/T credits.`);
                             continue;
                         }
                         if (type === 'lab' && p_credit === 0) {
@@ -608,8 +608,8 @@ export const bulkUploadSubjects = async (req, res, next) => {
                             errors.push(`Row ${rowIndex}: Subject '${name}' (Class: '${rawProgramStr || 'N/A'}') is a 'Theory' but has Practical credits (P=${p_credit}). Theory subjects should have 0 Practical credits.`);
                             continue;
                         }
-                        if (l_credit > 6) {
-                            errors.push(`Row ${rowIndex}: Subject '${name}' (Class: '${rawProgramStr || 'N/A'}') has invalid Lecture credits (L=${l_credit}). Maximum allowed is 6.`);
+                        if ((l_credit + t_credit) > 8) {
+                            errors.push(`Row ${rowIndex}: Subject '${name}' (Class: '${rawProgramStr || 'N/A'}') has invalid Theory credits (L+T=${l_credit + t_credit}). Maximum allowed is 8.`);
                             continue;
                         }
                         if (p_credit > 3) {
@@ -856,7 +856,7 @@ export const getOverviewDetails = async (req, res, next) => {
                 d.short_code,
                 COUNT(s.id) as total_subjects,
                 SUM(CASE WHEN s.is_elective = 1 THEN 1 ELSE 0 END) as total_active_electives,
-                SUM(CASE WHEN s.l_credit > 0 THEN 1 ELSE 0 END) as theory,
+                SUM(CASE WHEN (IFNULL(s.l_credit, 0) + IFNULL(s.t_credit, 0)) > 0 THEN 1 ELSE 0 END) as theory,
                 SUM(CASE WHEN s.p_credit > 0 THEN 1 ELSE 0 END) as lab,
                 SUM(CASE WHEN s.is_nptel = 1 THEN 1 ELSE 0 END) as nptel,
                 SUM(CASE WHEN EXISTS (${allocatedCondition}) THEN 1 ELSE 0 END) as allocated,

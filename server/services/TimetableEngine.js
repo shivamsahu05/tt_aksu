@@ -154,7 +154,9 @@ class TimetableEngine {
         // 7. Allocations (Teacher -> Subject -> Section mappings)
         await ensureCombinedTheoryColumn(this.db);
         const [allocations] = await this.db.query(`
-            SELECT ss.*, sub.subject_type, sub.l_credit as weekly_lectures, sub.p_credit as weekly_practicals, sub.full_name as subject_name,
+            SELECT ss.*, sub.subject_type, sub.l_credit, sub.t_credit,
+                   (COALESCE(sub.l_credit, 0) + COALESCE(sub.t_credit, 0)) as weekly_lectures,
+                   sub.p_credit as weekly_practicals, sub.full_name as subject_name,
                    sub.short_code as subject_code, sub.is_nptel, sub.nptel_mode, sub.is_elective, sec.section_name, c.session_id
             FROM section_subjects ss
             JOIN subjects sub ON ss.subject_id = sub.id

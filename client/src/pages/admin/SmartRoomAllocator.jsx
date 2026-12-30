@@ -352,8 +352,9 @@ const SmartRoomAllocator = () => {
         }
     };
 
-    const handleViewLabs = (section) => {
+    const handleViewLabs = (section, focusSubjectId = null) => {
         setActiveSection(section);
+        setExpandedLabSubject(focusSubjectId ? `${focusSubjectId}_all` : null);
         setShowLabModal(true);
     };
 
@@ -1345,12 +1346,51 @@ const SmartRoomAllocator = () => {
                                                     )}
                                                 </td>
                                                 <td className="px-4 text-center">
+                                                    {!sec.noStrength && !sec.isOnline && (sec.labSubjectSuggs || []).length > 0 && (
+                                                        <div className="d-flex flex-wrap justify-content-center gap-1 mb-2" style={{ maxWidth: '340px', margin: '0 auto' }}>
+                                                            {sec.labSubjectSuggs.map(subObj => {
+                                                                const key = `${sec.id}_${subObj.subject.id}_all`;
+                                                                const curLabId = selectedLabRooms[key] || subObj.subject.saved_room_id || subObj.suggestions?.[0]?.id;
+                                                                const allLabPoolChip = labRooms.length > 0 ? labRooms : rooms.filter(r => r.room_type === 'lab');
+                                                                const curLabObj = curLabId ? allLabPoolChip.find(r => String(r.id) === String(curLabId)) : null;
+                                                                const margin = subObj.labStrength > 60 ? 0.85 : 0.90;
+                                                                const isWarn = Boolean(curLabObj && (
+                                                                    (Number(curLabObj.capacity) > 0 && Number(curLabObj.capacity) < subObj.labStrength * margin) ||
+                                                                    (currentLabLoadMap[String(curLabObj.id)] || 0) > MAX_WEEKLY_LAB_BLOCKS
+                                                                ));
+                                                                const ownerChipTag = sec.isMergedGroup
+                                                                    ? (subObj.isSharedInGroup ? 'Shared' : (subObj.ownerSectionLabel || `${subObj.labStrength} st.`))
+                                                                    : '';
+                                                                const badgeCls = isWarn
+                                                                    ? 'bg-danger bg-opacity-10 text-danger border-danger'
+                                                                    : sec.isMergedGroup && !subObj.isSharedInGroup
+                                                                        ? 'bg-info bg-opacity-10 text-dark border-info'
+                                                                        : 'bg-success bg-opacity-10 text-success border-success';
+                                                                return (
+                                                                    <button
+                                                                        key={subObj.subject.id}
+                                                                        type="button"
+                                                                        className={`btn btn-sm py-0 px-2 border rounded-pill d-inline-flex align-items-center gap-1 ${badgeCls}`}
+                                                                        style={{ fontSize: '0.72rem', lineHeight: '1.5' }}
+                                                                        onClick={() => handleViewLabs(sec, subObj.subject.id)}
+                                                                        title={`${subObj.subject.full_name} (${subObj.labStrength} students${ownerChipTag ? ` · ${ownerChipTag}` : ''})`}
+                                                                    >
+                                                                        <span className="fw-bold">{subObj.subject.short_code}</span>
+                                                                        {ownerChipTag && <span className="opacity-75">· {ownerChipTag}</span>}
+                                                                        <span className="fw-semibold">
+                                                                            → {curLabObj ? `${curLabObj.room_number} (${curLabObj.capacity})` : 'None'}
+                                                                        </span>
+                                                                    </button>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
                                                     <button
                                                         className="btn btn-outline-primary btn-sm rounded-pill px-3 fw-medium"
                                                         onClick={() => handleViewLabs(sec)}
                                                         disabled={sec.noStrength || sec.isOnline}
                                                     >
-                                                        <i className="bi bi-pc-display me-1"></i> View Labs
+                                                        <i className="bi bi-pc-display me-1"></i> View Labs{(sec.labSubjectSuggs || []).length > 0 ? ` (${sec.labSubjectSuggs.length})` : ''}
                                                     </button>
                                                 </td>
                                             </tr>
@@ -1650,7 +1690,7 @@ const SmartRoomAllocator = () => {
                                                             <i className="bi bi-journal-code text-primary fs-5"></i>
                                                             <span>{labSubj.subject.full_name} ({labSubj.subject.short_code})</span>
                                                             <span className="badge bg-secondary bg-opacity-10 text-dark border ms-2" style={{ fontSize: '0.72rem' }}>
-                                                                {labSubj.labStrength} students{activeSection.isMergedGroup ? (labSubj.isSharedInGroup ? ' · Shared' : ' · Single Section') : ''}
+                                                                {labSubj.labStrength} students{activeSection.isMergedGroup ? (labSubj.isSharedInGroup ? ' · Shared' : ` · ${labSubj.ownerSectionLabel || 'Single Section'}`) : ''}
                                                             </span>
                                                             {curLabObj && (
                                                                 <span className={`badge ${(isCurLabTooSmall || isCurLabOverloaded) ? 'bg-danger text-white' : 'bg-success bg-opacity-10 text-success border border-success-subtle'} ms-auto me-2`} style={{ fontSize: '0.72rem' }}>

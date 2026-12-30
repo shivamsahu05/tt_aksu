@@ -280,7 +280,7 @@ export const getTeachersWorkload = async (req, res, next) => {
         let query = `
             SELECT t.id, t.department_id, t.full_name, t.short_name, t.employee_code, t.designation, t.photo, d.name as department_name,
                    COUNT(ss.id) as subject_count,
-                   SUM(CASE WHEN ss.allocation_type = 'theory' THEN IFNULL(s.l_credit, s.total_credits) ELSE 0 END) as total_theory_credits,
+                   SUM(CASE WHEN ss.allocation_type = 'theory' THEN (CASE WHEN s.l_credit IS NOT NULL OR s.t_credit IS NOT NULL THEN IFNULL(s.l_credit, 0) + IFNULL(s.t_credit, 0) ELSE s.total_credits END) ELSE 0 END) as total_theory_credits,
                    SUM(CASE WHEN ss.allocation_type = 'lab' THEN IFNULL(s.p_credit, 1) ELSE 0 END) as total_lab_credits
             FROM teachers t
             LEFT JOIN departments d ON t.department_id = d.id
@@ -706,11 +706,11 @@ export const bulkTemplate = async (req, res, next) => {
                     const subName = `"${sub.full_name}"`;
                     
                     // Show correct credits per allocation type:
-                    // Theory (Lecture) rows → l_credit (lecture credits only)
-                    // Lab (Practical) rows  → p_credit (practical credits only)
+                    // Theory rows -> l_credit + t_credit (lecture + tutorial credits)
+                    // Lab (Practical) rows  -> p_credit (practical credits only)
                     let credits;
                     if (type === 'theory') {
-                        credits = sub.l_credit || sub.total_credits || 0;
+                        credits = (Number(sub.l_credit || 0) + Number(sub.t_credit || 0)) || sub.total_credits || 0;
                     } else {
                         credits = sub.p_credit || 0;
                     }

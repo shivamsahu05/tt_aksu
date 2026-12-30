@@ -956,7 +956,7 @@ export const runClassMergeAnalysis = async (req, res, next) => {
         const subjMap = new Map(); // section_id -> Map(subject_id -> { name, code, l_credit })
         if (sectionIds.length > 0) {
             const [allocRows] = await db.query(
-                `SELECT ss.section_id, ss.subject_id, sub.full_name, sub.short_code, sub.l_credit, ss.allocation_type
+                `SELECT ss.section_id, ss.subject_id, sub.full_name, sub.short_code, sub.l_credit, sub.t_credit, ss.allocation_type
                  FROM section_subjects ss
                  JOIN subjects sub ON ss.subject_id = sub.id
                  WHERE ss.section_id IN (?)`,
@@ -964,7 +964,7 @@ export const runClassMergeAnalysis = async (req, res, next) => {
             );
             allocRows.forEach(a => {
                 if (!subjMap.has(a.section_id)) subjMap.set(a.section_id, new Map());
-                subjMap.get(a.section_id).set(a.subject_id, { name: a.full_name, code: a.short_code, credits: Number(a.l_credit || 1) });
+                subjMap.get(a.section_id).set(a.subject_id, { name: a.full_name, code: a.short_code, credits: (Number(a.l_credit || 0) + Number(a.t_credit || 0)) || 1 });
             });
         }
 

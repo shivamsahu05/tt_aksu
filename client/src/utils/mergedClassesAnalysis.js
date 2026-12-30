@@ -41,7 +41,7 @@ export const computeMergedClassesAnalysis = (matrixData = []) => {
         for (const member of members) {
             for (const sub of member.subjects) {
                 const subType = String(sub.subject_type || 'theory').toLowerCase();
-                const needTheory = subType === 'theory' || subType === 'both' || Number(sub.l_credit || 0) > 0;
+                const needTheory = subType === 'theory' || subType === 'both' || (Number(sub.l_credit || 0) + Number(sub.t_credit || 0)) > 0;
                 const needLab = subType === 'lab' || subType === 'both' || Number(sub.p_credit || 0) > 0;
 
                 const types = [];

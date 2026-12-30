@@ -62,6 +62,7 @@ const Subjects = () => {
     const { register, handleSubmit, reset, watch, setValue, formState: { errors, isSubmitting } } = useForm();
     const subjectType = watch('subject_type');
     const watchL = watch('l_credit');
+    const watchT = watch('t_credit');
     const watchP = watch('p_credit');
     const watchProgramName = watch('program_name');
     const watchSemester = watch('semester');
@@ -80,16 +81,19 @@ const Subjects = () => {
             prevSubjectTypeRef.current = subjectType;
             if (subjectType === 'lab') {
                 setValue('l_credit', 0);
+                setValue('t_credit', 0);
                 setValue('p_credit', 1);
                 setValue('total_credits', 1);
                 setValue('nptel_mode', 'LAB');
             } else if (subjectType === 'theory') {
                 setValue('l_credit', 3);
+                setValue('t_credit', 0);
                 setValue('p_credit', 0);
                 setValue('total_credits', 3);
                 setValue('nptel_mode', 'THEORY');
             } else if (subjectType === 'both') {
                 setValue('l_credit', 3);
+                setValue('t_credit', 0);
                 setValue('p_credit', 1);
                 setValue('total_credits', 4);
                 setValue('nptel_mode', 'BOTH');
@@ -100,11 +104,12 @@ const Subjects = () => {
     useEffect(() => {
         if (!showModal) return;
         const l = parseFloat(watchL || 0);
+        const t = parseFloat(watchT || 0);
         const p = parseFloat(watchP || 0);
-        if (!isNaN(l) && !isNaN(p)) {
-            setValue('total_credits', l + p);
+        if (!isNaN(l) && !isNaN(t) && !isNaN(p)) {
+            setValue('total_credits', l + t + p);
         }
-    }, [watchL, watchP, showModal, setValue]);
+    }, [watchL, watchT, watchP, showModal, setValue]);
 
     useEffect(() => {
         if (!editItem && watchProgramName && watchSemester && showModal) {
@@ -1181,9 +1186,10 @@ const Subjects = () => {
                                 min: { value: 0, message: 'Minimum 0' },
                                 validate: (value) => {
                                     const l = parseFloat(watch('l_credit') || 0);
+                                    const t = parseFloat(watch('t_credit') || 0);
                                     const p = parseFloat(watch('p_credit') || 0);
-                                    if (parseFloat(value) > (l + p)) {
-                                        return 'Credits cannot be greater than L + P. Tutorial (T) is not counted towards total credits.';
+                                    if (parseFloat(value) > (l + t + p)) {
+                                        return 'Credits cannot be greater than L + T + P.';
                                     }
                                     return true;
                                 }
@@ -1223,7 +1229,7 @@ const Subjects = () => {
                         />
                     </div>
                     <div className="col-12 mt-2">
-                        <div className="small text-muted fst-italic">Note: Tutorial (T) is not counted towards Total Credits.</div>
+                        <div className="small text-muted fst-italic">Note: Total Credits = L + T + P (Weekly Theory timetable slots = L + T; Practical = P lab block).</div>
                     </div>
                 </div>
 

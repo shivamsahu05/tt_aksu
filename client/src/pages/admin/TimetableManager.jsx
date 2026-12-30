@@ -1314,6 +1314,7 @@ const TimetableManager = () => {
 
                                                                 // Lab colSpan check across any section in group
                                                                 let colSpan = 1;
+                                                                let pairedNextSlot = null;
                                                                 const isLabByCredit = (e) => {
                                                                     if (!e) return false;
                                                                     const aType = String(e.allocation_type || '').toLowerCase();
@@ -1331,7 +1332,7 @@ const TimetableManager = () => {
                                                                                 t.day_id === day.id && t.section_id === secId && t.time_slot_id === nextSlot.id
                                                                             )
                                                                         );
-                                                                        if (hasNextSlot) { colSpan = 2; skipSlotIds.add(nextSlot.id); }
+                                                                        if (hasNextSlot) { colSpan = 2; pairedNextSlot = nextSlot; skipSlotIds.add(nextSlot.id); }
                                                                     }
                                                                 }
 
@@ -1381,14 +1382,41 @@ const TimetableManager = () => {
                                                                 }
 
                                                                 const cleanName = (name) => String(name || '').replace(/^(SEC|MDC|VAC|AEC|C|M|DSE|GE|CC|DSC)[-\s\d:]+/i, '').trim().toLowerCase();
-                                                                const subjectMap = new Map();
-                                                                allEntries.forEach(e => {
-                                                                    const key = `${cleanName(e.subject_name || e.subject_code)}_${e.teacher_id}_${e.room_id}`;
-                                                                    if (!subjectMap.has(key)) subjectMap.set(key, []);
-                                                                    subjectMap.get(key).push(e);
-                                                                });
+                                                                const buildMergedSubjMap = (list) => {
+                                                                    const m = new Map();
+                                                                    list.forEach(e => {
+                                                                        const key = `${cleanName(e.subject_name || e.subject_code)}_${e.teacher_id}_${e.room_id}`;
+                                                                        if (!m.has(key)) m.set(key, []);
+                                                                        m.get(key).push(e);
+                                                                    });
+                                                                    return m;
+                                                                };
+                                                                const subjectMap = buildMergedSubjMap(allEntries);
+                                                                const nextAllRaw = pairedNextSlot
+                                                                    ? allSectionIds.flatMap(secId =>
+                                                                        departmentTimetable.filter(t => t.day_id === day.id && t.slot_order === pairedNextSlot.slot_order && t.section_id === secId)
+                                                                    )
+                                                                    : [];
+                                                                const spansIntoNext = (entries) => Boolean(pairedNextSlot && entries.some(e =>
+                                                                    isLabByCredit(e) && nextAllRaw.some(nt =>
+                                                                        (e.lab_group_id && nt.lab_group_id === e.lab_group_id) || (nt.subject_id === e.subject_id && nt.section_id === e.section_id)
+                                                                    )
+                                                                ));
+                                                                const spanningIds = new Set(
+                                                                    Array.from(subjectMap.values())
+                                                                        .filter(spansIntoNext)
+                                                                        .flatMap(es => es.flatMap(e => nextAllRaw.filter(nt =>
+                                                                            (e.lab_group_id && nt.lab_group_id === e.lab_group_id) || (nt.subject_id === e.subject_id && nt.section_id === e.section_id)
+                                                                        ).map(nt => nt.id)))
+                                                                );
+                                                                const nextOnlyEntries = nextAllRaw.filter(nt => !spanningIds.has(nt.id));
+                                                                const nextSubjectMap = buildMergedSubjMap(nextOnlyEntries);
+                                                                const useTwoColSubGrid = colSpan === 2 && (
+                                                                    Array.from(subjectMap.values()).some(es => !spansIntoNext(es)) ||
+                                                                    nextSubjectMap.size > 0
+                                                                );
 
-                                                                const cards = Array.from(subjectMap.entries()).map(([, entries], cardIdx) => {
+                                                                const renderMergedCard = (entries, cardKey, targetSlotObj, gridCol = null, addBottomMargin = false) => {
                                                                     const e0 = entries[0];
                                                                     const isLibrary = isLibraryEntry(e0);
                                                                     const isRem = isRemedialEntry(e0);
@@ -1407,9 +1435,6 @@ const TimetableManager = () => {
                                                                     const shortName = getShortSubjectName(baseName);
                                                                     const displayName = isLibrary ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
                                                                     const isShared = entries.length === allSectionIds.length; // same subject for all merged sections
-                                                                    const secSuffixLabel = (!isShared && !isLibrary && !isSL && isMerged)
-                                                                        ? [...new Set(entries.map(e => mergedSuffixMap.get(e.section_id)).filter(Boolean))].join(' & ')
-                                                                        : '';
 
                                                                     // Collect unique rooms
                                                                     const rooms = [...new Set(entries.map(e => formatRoomName(e)).filter(Boolean))];
@@ -1427,9 +1452,16 @@ const TimetableManager = () => {
                                                                     const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
 
                                                                     return (
-                                                                        <div key={cardIdx}
-                                                                            className={`p-0 px-1 py-1 rounded ${cardIdx < subjectMap.size - 1 ? 'mb-1' : ''} d-flex flex-column justify-content-center position-relative`}
-                                                                            style={{ backgroundColor: colorStyle.bg, border: colorStyle.isDashed ? `2px dashed ${colorStyle.border}` : `1px solid ${colorStyle.border}`, minHeight: '40px', overflow: 'hidden', opacity: e0.is_hidden ? 0.45 : 1 }}
+                                                                        <div key={cardKey}
+                                                                            className={`p-0 px-1 py-1 rounded ${addBottomMargin ? 'mb-1' : ''} d-flex flex-column justify-content-center position-relative`}
+                                                                            style={{
+                                                                                backgroundColor: colorStyle.bg,
+                                                                                border: colorStyle.isDashed ? `2px dashed ${colorStyle.border}` : `1px solid ${colorStyle.border}`,
+                                                                                minHeight: '40px',
+                                                                                overflow: 'hidden',
+                                                                                opacity: e0.is_hidden ? 0.45 : 1,
+                                                                                ...(gridCol ? { gridColumn: gridCol } : {})
+                                                                            }}
                                                                             onMouseEnter={(e) => e.currentTarget.querySelector('.edit-btn')?.classList.remove('d-none')}
                                                                             onMouseLeave={(e) => e.currentTarget.querySelector('.edit-btn')?.classList.add('d-none')}
                                                                         >
@@ -1454,7 +1486,7 @@ const TimetableManager = () => {
                                                                                     style={{ padding: '1px 4px', fontSize: '9px' }}
                                                                                     onClick={() => {
                                                                                         setEditingEntries(entries);
-                                                                                        setEditMeta({ day: day.name, time: `${slot.start_time} - ${slot.end_time}`, class: rowLabel });
+                                                                                        setEditMeta({ day: day.name, time: `${targetSlotObj.start_time} - ${targetSlotObj.end_time}`, class: rowLabel });
                                                                                         setShowManualEditModal(true);
                                                                                     }}
                                                                                     title="Edit Merged Slot"
@@ -1484,8 +1516,20 @@ const TimetableManager = () => {
                                                                             )}
                                                                         </div>
                                                                     );
-                                                                });
+                                                                };
 
+                                                                const cards = useTwoColSubGrid ? (
+                                                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', alignItems: 'stretch' }}>
+                                                                        {Array.from(subjectMap.entries()).map(([, entries], cardIdx) =>
+                                                                            renderMergedCard(entries, `c1_${cardIdx}`, slot, spansIntoNext(entries) ? '1 / -1' : '1', false)
+                                                                        )}
+                                                                        {Array.from(nextSubjectMap.entries()).map(([, entries], cardIdx) =>
+                                                                            renderMergedCard(entries, `c2_${cardIdx}`, pairedNextSlot, '2', false)
+                                                                        )}
+                                                                    </div>
+                                                                ) : Array.from(subjectMap.entries()).map(([, entries], cardIdx) =>
+                                                                    renderMergedCard(entries, cardIdx, slot, null, cardIdx < subjectMap.size - 1)
+                                                                );
 
                                                                 return (
                                                                     <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>

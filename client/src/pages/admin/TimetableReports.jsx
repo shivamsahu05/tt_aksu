@@ -2,9 +2,8 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import api from '../../utils/api';
 import PageHeader from '../../components/common/PageHeader';
 import { useReactToPrint } from 'react-to-print';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import XLSX from 'xlsx-js-style';
+import { exportTimetableReportPDF } from '../../utils/reportPdfExport';
 import { useLocation } from 'react-router-dom';
 import logoImg from '../../assets/logo.png';
 import Swal from 'sweetalert2';
@@ -118,6 +117,7 @@ const TimetableReports = () => {
 
     const [showExcelMenu, setShowExcelMenu] = useState(false);
     const [exportingRawExcel, setExportingRawExcel] = useState(false);
+    const [exportingPdf, setExportingPdf] = useState(false);
     const excelMenuRef = useRef(null);
 
     useEffect(() => {
@@ -138,22 +138,8 @@ const TimetableReports = () => {
     const [loading, setLoading] = useState(false);
 
     const [schema, setSchema] = useState({ days: [], slots: [] });
-    const [logoBase64, setLogoBase64] = useState(null);
 
     const printRef = useRef();
-
-    useEffect(() => {
-        const loadLogo = async () => {
-            try {
-                const response = await fetch(logoImg);
-                const blob = await response.blob();
-                const reader = new FileReader();
-                reader.onloadend = () => { setLogoBase64(reader.result); };
-                reader.readAsDataURL(blob);
-            } catch (e) { console.error("Error loading logo", e); }
-        };
-        loadLogo();
-    }, []);
 
     useEffect(() => {
         const fetchInitial = async () => {
@@ -296,93 +282,21 @@ const TimetableReports = () => {
         return 'Faculty Legend: ' + teacherList.map(([short, full]) => `${short} = ${full}`).join('  |  ');
     };
 
-    const handleDownloadPDF = () => {
-        const doc = new jsPDF(orientation, 'mm', 'a3');
-        const tables = document.querySelectorAll('.report-table');
-
-        groupedTimetables.forEach((group, idx) => {
-            if (idx > 0) doc.addPage();
-
-            const printDate = new Date().toLocaleString('en-IN');
-
-            let startX = 14;
-            if (logoBase64) {
-                doc.addImage(logoBase64, 'PNG', 14, 8, 16, 16);
-                startX = 34;
-            }
-
-            doc.setFontSize(18);
-            doc.setTextColor(30, 58, 138);
-            doc.text("AKS University", startX, 15);
-
-            doc.setTextColor(0, 0, 0);
-            doc.setFontSize(14);
-            doc.text(group.title, startX, 22);
-
-            doc.setFontSize(10);
-            doc.setTextColor(100, 100, 100);
-            doc.text(`Generated on: ${generatedDateStr} | Printed on: ${printDate}`, startX, 27);
-
-            autoTable(doc, {
-                html: tables[idx],
-                startY: 32,
-                theme: 'grid',
-                useCss: true,
-                showFoot: 'lastPage',
-                styles: { fontSize: 8.5, cellPadding: 2, halign: 'center', valign: 'middle', lineColor: [71, 85, 105], lineWidth: 0.25 },
-                headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold', lineColor: [30, 58, 138], lineWidth: 0.3 },
-                didParseCell: function (data) {
-                    if (data.section === 'body') {
-                        const cellText = data.cell.text ? data.cell.text.join('').toUpperCase() : '';
-                        if (cellText.includes('LUNCH') || cellText === 'BREAK') {
-                            data.cell.styles.fillColor = [254, 240, 138];
-                            data.cell.styles.textColor = [133, 77, 14];
-                            data.cell.styles.fontStyle = 'bold';
-                        } else if (data.cell.raw?.dataset?.isLab === '1' || data.cell.raw?.querySelector?.('[data-is-lab="1"]')) {
-                            data.cell.styles.fillColor = [204, 251, 241];
-                            data.cell.styles.textColor = [6, 95, 70];
-                            data.cell.styles.fontStyle = 'bold';
-                            data.cell.styles.fontSize = 10;
-                        } else if (data.cell.raw?.dataset?.emptyDay === '1') {
-                            data.cell.styles.fillColor = [241, 245, 249];
-                        } else if (cellText.trim() === 'ONLINE') {
-                            data.cell.styles.fillColor = [219, 234, 254];
-                            data.cell.styles.textColor = [29, 78, 216];
-                            data.cell.styles.fontStyle = 'bold';
-                        }
-                    }
-                },
-                didDrawCell: function (data) {
-                    if (data.section === 'body' && data.cell.raw?.dataset?.emptyDay === '1') {
-                        doc.setDrawColor(100, 116, 139);
-                        doc.setLineWidth(0.4);
-                        const midY = data.cell.y + data.cell.height / 2;
-                        doc.line(data.cell.x + 2.5, midY, data.cell.x + data.cell.width - 2.5, midY);
-                    }
-                }
+    const handleDownloadPDF = async () => {
+        if (!printRef.current || exportingPdf) return;
+        setExportingPdf(true);
+        try {
+            await exportTimetableReportPDF({
+                printEl: printRef.current,
+                orientation,
+                fileName: `Timetable_Report_${reportType}.pdf`,
             });
-
-            const legendText = getGroupFacultyLegend(group);
-            if (legendText) {
-                autoTable(doc, {
-                    body: [[legendText]],
-                    startY: (doc.lastAutoTable?.finalY || 32) + 2,
-                    theme: 'grid',
-                    styles: {
-                        fontSize: 8,
-                        fontStyle: 'bold',
-                        halign: 'left',
-                        valign: 'middle',
-                        fillColor: [248, 250, 252],
-                        textColor: [15, 23, 42],
-                        cellPadding: 3
-                    },
-                    margin: { left: 14, right: 14 }
-                });
-            }
-        });
-
-        doc.save(`Timetable_Report_${reportType}.pdf`);
+        } catch (err) {
+            console.error('PDF export failed:', err);
+            toast.error('Failed to generate A3 PDF. Please try Print or retry.');
+        } finally {
+            setExportingPdf(false);
+        }
     };
 
     const handleExportExcel = async () => {
@@ -1355,8 +1269,12 @@ const TimetableReports = () => {
                             <button className="btn btn-outline-primary flex-grow-1 flex-sm-grow-0" onClick={handlePrint} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
                                 <i className="bi bi-printer me-1"></i> Print
                             </button>
-                            <button className="btn btn-outline-danger flex-grow-1 flex-sm-grow-0" onClick={handleDownloadPDF} disabled={(!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
-                                <i className="bi bi-file-pdf me-1"></i> PDF
+                            <button className="btn btn-outline-danger flex-grow-1 flex-sm-grow-0" onClick={handleDownloadPDF} disabled={exportingPdf || (!selectedTarget && !['all_teachers', 'all_rooms', 'all_departments'].includes(reportType)) || timetable.length === 0}>
+                                {exportingPdf ? (
+                                    <><span className="spinner-border spinner-border-sm me-1"></span> Generating...</>
+                                ) : (
+                                    <><i className="bi bi-file-pdf me-1"></i> PDF</>
+                                )}
                             </button>
                             <div className="position-relative flex-grow-1 flex-sm-grow-0" ref={excelMenuRef}>
                                 <button
@@ -1689,6 +1607,7 @@ const TimetableReports = () => {
                                                                     );
 
                                                                     let colSpan = 1;
+                                                                    let pairedNextSlot = null;
                                                                     const labEntry = allEntries.find(e => isLabEntry(e));
                                                                     if (labEntry) {
                                                                         const nextSlot = schema.slots[index + 1];
@@ -1699,7 +1618,7 @@ const TimetableReports = () => {
                                                                                     t.day_id === day.id && t.section_id === secId && t.time_slot_id === nextSlot.id
                                                                                 )
                                                                             );
-                                                                            if (hasNextSlot) { colSpan = 2; skipSlotIds.add(nextSlot.id); }
+                                                                            if (hasNextSlot) { colSpan = 2; pairedNextSlot = nextSlot; skipSlotIds.add(nextSlot.id); }
                                                                         }
                                                                     }
 
@@ -1718,14 +1637,41 @@ const TimetableReports = () => {
                                                                     }
 
                                                                     const cleanName = (name) => String(name || '').replace(/^(SEC|MDC|VAC|AEC|C|M|DSE|GE|CC|DSC)[-\s\d:]+/i, '').trim().toLowerCase();
-                                                                    const subjectMap = new Map();
-                                                                    allEntries.forEach(e => {
-                                                                        const key = `${cleanName(e.subject_name || e.subject_code)}_${e.teacher_id}_${e.room_id}`;
-                                                                        if (!subjectMap.has(key)) subjectMap.set(key, []);
-                                                                        subjectMap.get(key).push(e);
-                                                                    });
+                                                                    const buildReportSubjMap = (list) => {
+                                                                        const m = new Map();
+                                                                        list.forEach(e => {
+                                                                            const key = `${cleanName(e.subject_name || e.subject_code)}_${e.teacher_id}_${e.room_id}`;
+                                                                            if (!m.has(key)) m.set(key, []);
+                                                                            m.get(key).push(e);
+                                                                        });
+                                                                        return m;
+                                                                    };
+                                                                    const subjectMap = buildReportSubjMap(allEntries);
+                                                                    const nextAllRaw = pairedNextSlot
+                                                                        ? cls.allSectionIds.flatMap(secId =>
+                                                                            group.entries.filter(t => t.day_id === day.id && t.slot_order === pairedNextSlot.slot_order && t.section_id === secId)
+                                                                        )
+                                                                        : [];
+                                                                    const spansIntoNext = (entries) => Boolean(pairedNextSlot && entries.some(e =>
+                                                                        isLabEntry(e) && nextAllRaw.some(nt =>
+                                                                            (e.lab_group_id && nt.lab_group_id === e.lab_group_id) || (nt.subject_id === e.subject_id && nt.section_id === e.section_id)
+                                                                        )
+                                                                    ));
+                                                                    const spanningIds = new Set(
+                                                                        Array.from(subjectMap.values())
+                                                                            .filter(spansIntoNext)
+                                                                            .flatMap(es => es.flatMap(e => nextAllRaw.filter(nt =>
+                                                                                (e.lab_group_id && nt.lab_group_id === e.lab_group_id) || (nt.subject_id === e.subject_id && nt.section_id === e.section_id)
+                                                                            ).map(nt => nt.id)))
+                                                                    );
+                                                                    const nextOnlyEntries = nextAllRaw.filter(nt => !spanningIds.has(nt.id));
+                                                                    const nextSubjectMap = buildReportSubjMap(nextOnlyEntries);
+                                                                    const useTwoColSubGrid = colSpan === 2 && (
+                                                                        Array.from(subjectMap.values()).some(es => !spansIntoNext(es)) ||
+                                                                        nextSubjectMap.size > 0
+                                                                    );
 
-                                                                    const cards = Array.from(subjectMap.entries()).map(([subjectId, entries], cardIdx) => {
+                                                                    const renderReportCard = (entries, cardKey, gridCol = null, addBorderBottom = false) => {
                                                                         const e0 = entries[0];
                                                                         const isLib = isLibraryEntry(e0);
                                                                         const isRem = isRemedialEntry(e0);
@@ -1770,8 +1716,8 @@ const TimetableReports = () => {
                                                                         const shouldShowSecondRow = Boolean(teacherPart0 || displayRooms.length > 0);
 
                                                                         return (
-                                                                            <div key={cardIdx} data-is-lab={isLab ? '1' : undefined} className={`p-0 px-1 ${cardIdx < subjectMap.size - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
-                                                                                style={{ minHeight: '34px', backgroundColor: colorStyle.bg }}>
+                                                                            <div key={cardKey} data-is-lab={isLab ? '1' : undefined} className={`p-0 px-1 ${addBorderBottom ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
+                                                                                style={{ minHeight: '34px', backgroundColor: colorStyle.bg, ...(gridCol ? { gridColumn: gridCol } : {}) }}>
                                                                                 <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} style={{ color: colorStyle.text }} title={baseName0}>
                                                                                     <span>{displayName}</span>
                                                                                     {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
@@ -1788,7 +1734,20 @@ const TimetableReports = () => {
                                                                                 )}
                                                                             </div>
                                                                         );
-                                                                    });
+                                                                    };
+
+                                                                    const cards = useTwoColSubGrid ? (
+                                                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', height: '100%' }}>
+                                                                            {Array.from(subjectMap.entries()).map(([, entries], cardIdx) =>
+                                                                                renderReportCard(entries, `r1_${cardIdx}`, spansIntoNext(entries) ? '1 / -1' : '1', false)
+                                                                            )}
+                                                                            {Array.from(nextSubjectMap.entries()).map(([, entries], cardIdx) =>
+                                                                                renderReportCard(entries, `r2_${cardIdx}`, '2', false)
+                                                                            )}
+                                                                        </div>
+                                                                    ) : Array.from(subjectMap.entries()).map(([, entries], cardIdx) =>
+                                                                        renderReportCard(entries, cardIdx, null, cardIdx < subjectMap.size - 1)
+                                                                    );
 
                                                                     const firstCardEntry = Array.from(subjectMap.values())[0]?.[0];
                                                                     const firstCardIsLab = isLabEntry(firstCardEntry);
