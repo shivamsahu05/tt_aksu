@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
+import { buildMergedSlotLayout } from '../../utils/mergedSlotLayout';
 
 
 
@@ -1381,42 +1382,54 @@ const TimetableManager = () => {
                                                                     );
                                                                 }
 
-                                                                const cleanName = (name) => String(name || '').replace(/^(SEC|MDC|VAC|AEC|C|M|DSE|GE|CC|DSC)[-\s\d:]+/i, '').trim().toLowerCase();
-                                                                const buildMergedSubjMap = (list) => {
-                                                                    const m = new Map();
-                                                                    list.forEach(e => {
-                                                                        const key = `${cleanName(e.subject_name || e.subject_code)}_${e.teacher_id}_${e.room_id}`;
-                                                                        if (!m.has(key)) m.set(key, []);
-                                                                        m.get(key).push(e);
-                                                                    });
-                                                                    return m;
-                                                                };
-                                                                const subjectMap = buildMergedSubjMap(allEntries);
                                                                 const nextAllRaw = pairedNextSlot
                                                                     ? allSectionIds.flatMap(secId =>
                                                                         departmentTimetable.filter(t => t.day_id === day.id && t.slot_order === pairedNextSlot.slot_order && t.section_id === secId)
                                                                     )
                                                                     : [];
-                                                                const spansIntoNext = (entries) => Boolean(pairedNextSlot && entries.some(e =>
-                                                                    isLabByCredit(e) && nextAllRaw.some(nt =>
-                                                                        (e.lab_group_id && nt.lab_group_id === e.lab_group_id) || (nt.subject_id === e.subject_id && nt.section_id === e.section_id)
-                                                                    )
-                                                                ));
-                                                                const spanningIds = new Set(
-                                                                    Array.from(subjectMap.values())
-                                                                        .filter(spansIntoNext)
-                                                                        .flatMap(es => es.flatMap(e => nextAllRaw.filter(nt =>
-                                                                            (e.lab_group_id && nt.lab_group_id === e.lab_group_id) || (nt.subject_id === e.subject_id && nt.section_id === e.section_id)
-                                                                        ).map(nt => nt.id)))
-                                                                );
-                                                                const nextOnlyEntries = nextAllRaw.filter(nt => !spanningIds.has(nt.id));
-                                                                const nextSubjectMap = buildMergedSubjMap(nextOnlyEntries);
-                                                                const useTwoColSubGrid = colSpan === 2 && (
-                                                                    Array.from(subjectMap.values()).some(es => !spansIntoNext(es)) ||
-                                                                    nextSubjectMap.size > 0
-                                                                );
+                                                                const { useTwoColSubGrid, items: mergedItems } = buildMergedSlotLayout({
+                                                                    allEntries,
+                                                                    nextAllRaw,
+                                                                    allSectionIds,
+                                                                    pairedNextSlot,
+                                                                    isLabFn: isLabByCredit,
+                                                                });
 
-                                                                const renderMergedCard = (entries, cardKey, targetSlotObj, gridCol = null, addBottomMargin = false) => {
+                                                                const renderMergedDash = (dashKey, sectionId, targetSlotObj, gridCol = null, gridRow = null, addBottomMargin = false) => {
+                                                                    const secObj = row.sections.find(s => s.id === sectionId) || primarySec;
+                                                                    return (
+                                                                        <div
+                                                                            key={dashKey}
+                                                                            className={`d-flex align-items-center justify-content-center rounded border ${addBottomMargin ? 'mb-1' : ''}`}
+                                                                            style={{
+                                                                                minHeight: '24px',
+                                                                                backgroundColor: '#f8fafc',
+                                                                                borderColor: '#e2e8f0',
+                                                                                cursor: 'pointer',
+                                                                                ...(gridCol ? { gridColumn: gridCol } : {}),
+                                                                                ...(gridRow ? { gridRow } : {}),
+                                                                            }}
+                                                                            title="No class scheduled for this section (Click to assign)"
+                                                                            onClick={() => {
+                                                                                setEditingEntries([{
+                                                                                    isNew: true,
+                                                                                    section_id: secObj.id,
+                                                                                    day_id: day.id,
+                                                                                    time_slot_id: targetSlotObj.id,
+                                                                                    room_id: secObj.home_room_id || '',
+                                                                                    class_department_id: secObj.department_id,
+                                                                                    class_building_id: secObj.building_id
+                                                                                }]);
+                                                                                setEditMeta({ day: day.name, time: `${targetSlotObj.start_time} - ${targetSlotObj.end_time}`, class: secObj.section_name ? `${rowLabel} (${secObj.section_name})` : rowLabel });
+                                                                                setShowManualEditModal(true);
+                                                                            }}
+                                                                        >
+                                                                            <div style={{ width: '40%', height: 0, borderTop: '2px solid #94a3b8', borderRadius: '2px' }} />
+                                                                        </div>
+                                                                    );
+                                                                };
+
+                                                                const renderMergedCard = (entries, cardKey, targetSlotObj, gridCol = null, gridRow = null, addBottomMargin = false) => {
                                                                     const e0 = entries[0];
                                                                     const isLibrary = isLibraryEntry(e0);
                                                                     const isRem = isRemedialEntry(e0);
@@ -1460,7 +1473,8 @@ const TimetableManager = () => {
                                                                                 minHeight: '40px',
                                                                                 overflow: 'hidden',
                                                                                 opacity: e0.is_hidden ? 0.45 : 1,
-                                                                                ...(gridCol ? { gridColumn: gridCol } : {})
+                                                                                ...(gridCol ? { gridColumn: gridCol } : {}),
+                                                                                ...(gridRow ? { gridRow } : {}),
                                                                             }}
                                                                             onMouseEnter={(e) => e.currentTarget.querySelector('.edit-btn')?.classList.remove('d-none')}
                                                                             onMouseLeave={(e) => e.currentTarget.querySelector('.edit-btn')?.classList.add('d-none')}
@@ -1520,15 +1534,17 @@ const TimetableManager = () => {
 
                                                                 const cards = useTwoColSubGrid ? (
                                                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', alignItems: 'stretch' }}>
-                                                                        {Array.from(subjectMap.entries()).map(([, entries], cardIdx) =>
-                                                                            renderMergedCard(entries, `c1_${cardIdx}`, slot, spansIntoNext(entries) ? '1 / -1' : '1', false)
-                                                                        )}
-                                                                        {Array.from(nextSubjectMap.entries()).map(([, entries], cardIdx) =>
-                                                                            renderMergedCard(entries, `c2_${cardIdx}`, pairedNextSlot, '2', false)
-                                                                        )}
+                                                                        {mergedItems.map((item) => {
+                                                                            const tSlot = item.isNextSlot && pairedNextSlot ? pairedNextSlot : slot;
+                                                                            return item.type === 'dash'
+                                                                                ? renderMergedDash(item.key, item.sectionId, tSlot, item.gridCol, item.gridRow, false)
+                                                                                : renderMergedCard(item.entries, item.key, tSlot, item.gridCol, item.gridRow, false);
+                                                                        })}
                                                                     </div>
-                                                                ) : Array.from(subjectMap.entries()).map(([, entries], cardIdx) =>
-                                                                    renderMergedCard(entries, cardIdx, slot, null, cardIdx < subjectMap.size - 1)
+                                                                ) : mergedItems.map((item, cardIdx) =>
+                                                                    item.type === 'dash'
+                                                                        ? renderMergedDash(item.key, item.sectionId, slot, null, null, cardIdx < mergedItems.length - 1)
+                                                                        : renderMergedCard(item.entries, item.key, slot, null, null, cardIdx < mergedItems.length - 1)
                                                                 );
 
                                                                 return (

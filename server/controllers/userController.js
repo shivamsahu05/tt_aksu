@@ -123,15 +123,21 @@ export const updateUser = async (req, res, next) => {
         if (existingUsers.length === 0) {
             return res.status(404).json({ success: false, message: 'User not found.' });
         }
+        const serializeJsonColumn = (val) => {
+            if (val === undefined || val === null || val === '') return null;
+            if (typeof val === 'string') return val;
+            return JSON.stringify(val);
+        };
+
         const existingUser = existingUsers[0];
         const finalEmail = email !== undefined ? email : existingUser.email;
         const finalMobile = mobile !== undefined ? mobile : existingUser.mobile;
-        const finalAccessibleDepts = accessible_departments !== undefined
-            ? (accessible_departments ? JSON.stringify(accessible_departments) : null)
-            : existingUser.accessible_departments;
-        const finalPermissions = permissions !== undefined
-            ? (permissions ? JSON.stringify(permissions) : null)
-            : existingUser.permissions;
+        const finalAccessibleDepts = serializeJsonColumn(
+            accessible_departments !== undefined ? accessible_departments : existingUser.accessible_departments
+        );
+        const finalPermissions = serializeJsonColumn(
+            permissions !== undefined ? permissions : existingUser.permissions
+        );
 
         if (role === 'FACULTY' && permissions !== undefined) {
             const requestedPerms = parseUserPermissions(permissions);

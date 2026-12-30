@@ -5,6 +5,7 @@ import PageHeader from '../../components/common/PageHeader';
 import { useReactToPrint } from 'react-to-print';
 import XLSX from 'xlsx-js-style';
 import { exportTimetableReportPDF } from '../../utils/reportPdfExport';
+import { buildMergedSlotLayout } from '../../utils/mergedSlotLayout';
 import { useLocation } from 'react-router-dom';
 import logoImg from '../../assets/logo.png';
 import Swal from 'sweetalert2';
@@ -1254,42 +1255,37 @@ const TimetableReports = () => {
                                                                         );
                                                                     }
 
-                                                                    const cleanName = (name) => String(name || '').replace(/^(SEC|MDC|VAC|AEC|C|M|DSE|GE|CC|DSC)[-\s\d:]+/i, '').trim().toLowerCase();
-                                                                    const buildReportSubjMap = (list) => {
-                                                                        const m = new Map();
-                                                                        list.forEach(e => {
-                                                                            const key = `${cleanName(e.subject_name || e.subject_code)}_${e.teacher_id}_${e.room_id}`;
-                                                                            if (!m.has(key)) m.set(key, []);
-                                                                            m.get(key).push(e);
-                                                                        });
-                                                                        return m;
-                                                                    };
-                                                                    const subjectMap = buildReportSubjMap(allEntries);
                                                                     const nextAllRaw = pairedNextSlot
                                                                         ? cls.allSectionIds.flatMap(secId =>
                                                                             group.entries.filter(t => t.day_id === day.id && t.slot_order === pairedNextSlot.slot_order && t.section_id === secId)
                                                                         )
                                                                         : [];
-                                                                    const spansIntoNext = (entries) => Boolean(pairedNextSlot && entries.some(e =>
-                                                                        isLabEntry(e) && nextAllRaw.some(nt =>
-                                                                            (e.lab_group_id && nt.lab_group_id === e.lab_group_id) || (nt.subject_id === e.subject_id && nt.section_id === e.section_id)
-                                                                        )
-                                                                    ));
-                                                                    const spanningIds = new Set(
-                                                                        Array.from(subjectMap.values())
-                                                                            .filter(spansIntoNext)
-                                                                            .flatMap(es => es.flatMap(e => nextAllRaw.filter(nt =>
-                                                                                (e.lab_group_id && nt.lab_group_id === e.lab_group_id) || (nt.subject_id === e.subject_id && nt.section_id === e.section_id)
-                                                                            ).map(nt => nt.id)))
-                                                                    );
-                                                                    const nextOnlyEntries = nextAllRaw.filter(nt => !spanningIds.has(nt.id));
-                                                                    const nextSubjectMap = buildReportSubjMap(nextOnlyEntries);
-                                                                    const useTwoColSubGrid = colSpan === 2 && (
-                                                                        Array.from(subjectMap.values()).some(es => !spansIntoNext(es)) ||
-                                                                        nextSubjectMap.size > 0
+                                                                    const { useTwoColSubGrid, items: mergedItems } = buildMergedSlotLayout({
+                                                                        allEntries,
+                                                                        nextAllRaw,
+                                                                        allSectionIds: cls.allSectionIds,
+                                                                        pairedNextSlot,
+                                                                        isLabFn: isLabEntry,
+                                                                    });
+
+                                                                    const renderMergedDash = (dashKey, gridCol = null, gridRow = null, addBorderBottom = false) => (
+                                                                        <div
+                                                                            key={dashKey}
+                                                                            data-grid-row={gridRow || undefined}
+                                                                            className={`d-flex align-items-center justify-content-center ${addBorderBottom ? 'border-bottom border-dark-subtle' : ''}`}
+                                                                            style={{
+                                                                                minHeight: '22px',
+                                                                                backgroundColor: '#f8fafc',
+                                                                                ...(gridCol ? { gridColumn: gridCol } : {}),
+                                                                                ...(gridRow ? { gridRow } : {}),
+                                                                            }}
+                                                                            title="No class scheduled for this section in this slot"
+                                                                        >
+                                                                            <div style={{ width: '42%', height: 0, minHeight: 0, borderTop: '2px solid #64748b', borderRadius: '2px' }} />
+                                                                        </div>
                                                                     );
 
-                                                                    const renderReportCard = (entries, cardKey, gridCol = null, addBorderBottom = false) => {
+                                                                    const renderReportCard = (entries, cardKey, gridCol = null, gridRow = null, addBorderBottom = false) => {
                                                                         const e0 = entries[0];
                                                                         const isLib = isLibraryEntry(e0);
                                                                         const isRem = isRemedialEntry(e0);
@@ -1332,8 +1328,8 @@ const TimetableReports = () => {
                                                                         const shouldShowSecondRow0 = Boolean(teacherPart0 || displayRooms.length > 0);
 
                                                                         return (
-                                                                            <div key={cardKey} data-is-lab={isLab ? '1' : undefined} className={`p-0 px-1 ${addBorderBottom ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
-                                                                                style={{ minHeight: '34px', backgroundColor: colorStyle.bg, ...(gridCol ? { gridColumn: gridCol } : {}) }}>
+                                                                            <div key={cardKey} data-is-lab={isLab ? '1' : undefined} data-grid-row={gridRow || undefined} className={`p-0 px-1 ${addBorderBottom ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
+                                                                                style={{ minHeight: '34px', backgroundColor: colorStyle.bg, ...(gridCol ? { gridColumn: gridCol } : {}), ...(gridRow ? { gridRow } : {}) }}>
                                                                                 <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} style={{ color: colorStyle.text }} title={baseName0}>
                                                                                     <span>{displayName}</span>
                                                                                     {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
@@ -1354,22 +1350,26 @@ const TimetableReports = () => {
 
                                                                     const cards = useTwoColSubGrid ? (
                                                                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', height: '100%' }}>
-                                                                            {Array.from(subjectMap.entries()).map(([, entries], cardIdx) =>
-                                                                                renderReportCard(entries, `r1_${cardIdx}`, spansIntoNext(entries) ? '1 / -1' : '1', false)
-                                                                            )}
-                                                                            {Array.from(nextSubjectMap.entries()).map(([, entries], cardIdx) =>
-                                                                                renderReportCard(entries, `r2_${cardIdx}`, '2', false)
+                                                                            {mergedItems.map((item) =>
+                                                                                item.type === 'dash'
+                                                                                    ? renderMergedDash(item.key, item.gridCol, item.gridRow, false)
+                                                                                    : renderReportCard(item.entries, item.key, item.gridCol, item.gridRow, false)
                                                                             )}
                                                                         </div>
-                                                                    ) : Array.from(subjectMap.entries()).map(([, entries], cardIdx) =>
-                                                                        renderReportCard(entries, cardIdx, null, cardIdx < subjectMap.size - 1)
+                                                                    ) : mergedItems.map((item, cardIdx) =>
+                                                                        item.type === 'dash'
+                                                                            ? renderMergedDash(item.key, null, null, cardIdx < mergedItems.length - 1)
+                                                                            : renderReportCard(item.entries, item.key, null, null, cardIdx < mergedItems.length - 1)
                                                                     );
 
-                                                                    const firstCardEntry = Array.from(subjectMap.values())[0]?.[0];
+                                                                    const firstCardItem = mergedItems.find(it => it.type === 'card');
+                                                                    const firstCardEntry = firstCardItem?.entries?.[0];
                                                                     const firstCardIsLab = isLabEntry(firstCardEntry);
-                                                                    const cellBgColor = firstCardEntry
-                                                                        ? (isLibraryEntry(firstCardEntry) ? '#e8f4f8' : isRemedialEntry(firstCardEntry) ? '#fff3e0' : isSelfLearningEntry(firstCardEntry) ? '#e8f4f8' : isEngageEntry(firstCardEntry) ? '#f3e8ff' : firstCardIsLab ? LAB_SLOT_STYLE.bg : getSubjectColor(firstCardEntry.subject_code).bg)
-                                                                        : '';
+                                                                    const cellBgColor = mergedItems[0]?.type === 'dash'
+                                                                        ? '#f8fafc'
+                                                                        : (firstCardEntry
+                                                                            ? (isLibraryEntry(firstCardEntry) ? '#e8f4f8' : isRemedialEntry(firstCardEntry) ? '#fff3e0' : isSelfLearningEntry(firstCardEntry) ? '#e8f4f8' : isEngageEntry(firstCardEntry) ? '#f3e8ff' : firstCardIsLab ? LAB_SLOT_STYLE.bg : getSubjectColor(firstCardEntry.subject_code).bg)
+                                                                            : '');
 
                                                                     return (
                                                                         <td key={slot.id} colSpan={colSpan} data-is-lab={allEntries.some(isLabEntry) ? '1' : undefined} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
@@ -1382,7 +1382,13 @@ const TimetableReports = () => {
                                                                 </td>
                                                                 <td className="bg-light text-center align-middle">
                                                                     {cls.isOnline ? (
-                                                                        <span className="fw-semibold text-dark">{cls.strength} / *</span>
+                                                                        <span className="fw-semibold text-dark d-inline-flex align-items-center justify-content-center gap-1" title="Online Class (No Physical Room Capacity Limit)">
+                                                                            <span>{cls.strength} /</span>
+                                                                            <span className="d-none">×</span>
+                                                                            <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle' }}>
+                                                                                <path d="M2.2 2.2L9.8 9.8M9.8 2.2L2.2 9.8" stroke="#dc2626" strokeWidth="2.1" strokeLinecap="round" />
+                                                                            </svg>
+                                                                        </span>
                                                                     ) : (
                                                                         <><span className={cls.strength > cls.capacity && cls.capacity > 0 ? 'text-danger fw-bold' : ''}>{cls.strength}</span> / {cls.capacity || '-'}</>
                                                                     )}

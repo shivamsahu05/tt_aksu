@@ -81,6 +81,63 @@ const convertSubGridsToFlex = (rootEl) => {
         wrapper.style.width = '100%';
         wrapper.style.height = '100%';
 
+        const hasExplicitRows = children.some((c) => c.dataset?.gridRow || c.style?.gridRow);
+        if (hasExplicitRows) {
+            const rowBuckets = new Map();
+            children.forEach((child) => {
+                const rKey = String(child.dataset?.gridRow || child.style?.gridRow || '1').trim();
+                if (!rowBuckets.has(rKey)) rowBuckets.set(rKey, []);
+                rowBuckets.get(rKey).push(child);
+            });
+            const sortedRowKeys = Array.from(rowBuckets.keys()).sort((a, b) => Number(a) - Number(b));
+            sortedRowKeys.forEach((rKey, rIdx) => {
+                const rowItems = rowBuckets.get(rKey);
+                const fullWidthItems = rowItems.filter((c) => String(c.style.gridColumn || '').replace(/\s+/g, '') === '1/-1');
+                if (fullWidthItems.length === rowItems.length) {
+                    fullWidthItems.forEach((child) => {
+                        child.style.gridColumn = '';
+                        child.style.gridRow = '';
+                        child.style.width = '100%';
+                        if (rIdx > 0) child.style.borderTop = '1px solid #cbd5e1';
+                        wrapper.appendChild(child);
+                    });
+                    return;
+                }
+                const row = document.createElement('div');
+                row.style.display = 'flex';
+                row.style.width = '100%';
+                row.style.alignItems = 'stretch';
+                if (rIdx > 0) row.style.borderTop = '1px solid #cbd5e1';
+
+                const left = document.createElement('div');
+                left.style.flex = '1 1 50%';
+                left.style.width = '50%';
+                left.style.display = 'flex';
+                left.style.flexDirection = 'column';
+                left.style.borderRight = '1px solid #94a3b8';
+
+                const right = document.createElement('div');
+                right.style.flex = '1 1 50%';
+                right.style.width = '50%';
+                right.style.display = 'flex';
+                right.style.flexDirection = 'column';
+
+                rowItems.forEach((c) => {
+                    const gCol = String(c.style.gridColumn || '').replace(/\s+/g, '');
+                    c.style.gridColumn = '';
+                    c.style.gridRow = '';
+                    if (gCol === '2') right.appendChild(c);
+                    else left.appendChild(c);
+                });
+
+                row.appendChild(left);
+                row.appendChild(right);
+                wrapper.appendChild(row);
+            });
+            div.replaceWith(wrapper);
+            return;
+        }
+
         let col1Cards = [];
         let col2Cards = [];
 

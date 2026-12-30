@@ -4,6 +4,19 @@ import { exportToExcel } from './exportToExcel';
 
 const TYPE_SORT_ORDER = { theory: 0, both: 1, lab: 2 };
 
+const PLACEHOLDER_SHORT_CODES = new Set(['ENGAGE', 'LIB', 'REM', 'REMEDIAL', 'SL']);
+const PLACEHOLDER_NAMES = new Set(['engage class', 'engage', 'library period', 'library', 'remedial class', 'remedial', 'self learning']);
+
+/**
+ * Excludes system slot-placeholder entries (Engage, Library, Remedial, Self Learning)
+ * that exist only for timetable slot filling rather than curriculum subjects.
+ */
+const isSlotPlaceholderSubject = (row) => {
+    const shortCode = String(row?.short_code || '').trim().toUpperCase();
+    const fullName = String(row?.full_name || row?.subject_name || '').trim().toLowerCase();
+    return PLACEHOLDER_SHORT_CODES.has(shortCode) || PLACEHOLDER_NAMES.has(fullName);
+};
+
 const escapeHtml = (str) =>
     String(str ?? '')
         .replace(/&/g, '&amp;')
@@ -265,7 +278,7 @@ export const openSubjectsExcelExportModal = async ({
             return;
         }
 
-        const rawRows = res.data.data || [];
+        const rawRows = (res.data.data || []).filter((row) => !isSlotPlaceholderSubject(row));
         if (rawRows.length === 0) {
             Swal.fire('No Subjects Found', 'No subjects match the selected export filters.', 'info');
             return;
