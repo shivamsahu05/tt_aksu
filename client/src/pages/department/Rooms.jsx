@@ -11,6 +11,8 @@ import { useForm, Controller } from 'react-hook-form';
 import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
 import Select from 'react-select';
+import { exportToExcel } from '../../utils/exportToExcel';
+import { openRoomsExcelExportModal } from '../../utils/roomsExcelExport';
 import { getDesignationShortCode, isLabStaffDesignation, getDesignationBadgeStyle } from '../../utils/teacherDesignationUtils';
 
 const Rooms = () => {
@@ -38,6 +40,7 @@ const Rooms = () => {
     const [isUploading, setIsUploading] = useState(false);
     const [bulkErrors, setBulkErrors] = useState(null);
     const [bulkSummary, setBulkSummary] = useState(null);
+    const [showExportDropdown, setShowExportDropdown] = useState(false);
 
     const [departments, setDepartments] = useState([]);
     const [teachers, setTeachers] = useState([]);
@@ -297,6 +300,46 @@ const Rooms = () => {
         XLSX.writeFile(wb, "room_upload_template.csv");
     };
 
+    const handleExportRooms = async (isTemplateOnly = false) => {
+        setShowExportDropdown(false);
+        if (isTemplateOnly) {
+            const deptCode = user?.department_code || 'CSE';
+            await exportToExcel({
+                filename: 'Rooms_Bulk_Upload_Template',
+                sheetName: 'Rooms',
+                columns: [
+                    { header: 'Room Number', key: 'room_number' },
+                    { header: 'Building', key: 'building' },
+                    { header: 'Capacity', key: 'capacity' },
+                    { header: 'Type', key: 'type' },
+                    { header: 'Department Code', key: 'department_code' },
+                    { header: 'Lab Type (Optional)', key: 'lab_type' },
+                    { header: 'Lab Incharge / Faculty (Optional)', key: 'incharges' }
+                ],
+                data: [
+                    { room_number: '101', building: 'Main Block', capacity: 60, type: 'Classroom', department_code: deptCode, lab_type: '', incharges: '' },
+                    { room_number: 'Lab-1', building: 'Main Block', capacity: '', type: 'Laboratory', department_code: deptCode, lab_type: 'Computer Lab', incharges: 'E1985, E2665' },
+                    { room_number: 'A14', building: 'B Block', capacity: 40, type: 'Laboratory', department_code: 'Shared', lab_type: 'Chemistry Lab', incharges: '' }
+                ],
+                excludeTitleAndNotes: true,
+                plainBody: true
+            });
+            return;
+        }
+
+        await openRoomsExcelExportModal({
+            buildings,
+            departments,
+            buildingFilter,
+            deptFilter,
+            floorFilter,
+            typeFilter,
+            statusFilter,
+            searchTerm,
+            isDeptAdmin,
+        });
+    };
+
     const handleBulkUpload = async (e) => {
         e.preventDefault();
         if (!bulkFile) {
@@ -446,6 +489,45 @@ const Rooms = () => {
                     <span className="d-none d-sm-inline">Bulk Upload Rooms</span>
                     <span className="d-sm-none">Bulk Upload</span>
                 </button>
+                <div className="dropdown d-inline-block flex-shrink-0" style={{ position: 'relative' }}>
+                    <button
+                        className="btn btn-sm btn-outline-success rounded-pill shadow-sm dropdown-toggle d-inline-flex align-items-center justify-content-center text-nowrap"
+                        type="button"
+                        onClick={() => setShowExportDropdown(prev => !prev)}
+                        onBlur={() => setTimeout(() => setShowExportDropdown(false), 200)}
+                    >
+                        <i className="bi bi-file-earmark-excel me-1"></i>
+                        <span className="d-none d-sm-inline">Export Excel</span>
+                        <span className="d-sm-none">Export</span>
+                    </button>
+                    {showExportDropdown && (
+                        <ul className="dropdown-menu dropdown-menu-end shadow show" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 1050 }}>
+                            <li>
+                                <button className="dropdown-item py-2" onClick={() => handleExportRooms(false)}>
+                                    <div className="d-flex align-items-center">
+                                        <i className="bi bi-download me-2 text-success fs-5"></i>
+                                        <div>
+                                            <strong>Block-Wise Export (Upload Ready)</strong>
+                                            <div className="small text-muted" style={{ whiteSpace: 'normal', maxWidth: '250px' }}>Download rooms block-wise with Smart &amp; Incharge info.</div>
+                                        </div>
+                                    </div>
+                                </button>
+                            </li>
+                            <li><hr className="dropdown-divider" /></li>
+                            <li>
+                                <button className="dropdown-item py-2" onClick={() => handleExportRooms(true)}>
+                                    <div className="d-flex align-items-center">
+                                        <i className="bi bi-file-earmark-spreadsheet me-2 text-primary fs-5"></i>
+                                        <div>
+                                            <strong>Export Template (Sample)</strong>
+                                            <div className="small text-muted" style={{ whiteSpace: 'normal', maxWidth: '250px' }}>Download clean Bulk Upload Rooms template (.xlsx).</div>
+                                        </div>
+                                    </div>
+                                </button>
+                            </li>
+                        </ul>
+                    )}
+                </div>
             </div>
 
             {/* ── Room Stats Overview ── */}

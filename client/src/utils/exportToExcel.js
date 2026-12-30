@@ -77,16 +77,26 @@ const STATUS_HEADER_RE = /^(status|class status)$/i;
 const BOLD_ACCENT_RE = /^(s\.?no\.?|sn|employee code|short name|full name|subject code)$/i;
 
 // ─── Main Export Function ───────────────────────────────────────────────────────
-export const exportToExcel = async ({ filename, sheetName = 'Data', columns, data, notes = [], excludeTitleAndNotes = false }) => {
+export const exportToExcel = async ({
+    filename,
+    sheetName = 'Data',
+    columns,
+    data,
+    notes = [],
+    excludeTitleAndNotes = false,
+    plainBody = false,
+    skipPreview = false,
+}) => {
     // Lazy import SweetAlert2
     const Swal = (await import('sweetalert2')).default;
 
-    // ── Build preview HTML ──────────────────────────────────────────────────
-    const includeLines = notes.filter(n => n.startsWith('✅'));
-    const excludeLines = notes.filter(n => n.startsWith('❌'));
-    const otherLines   = notes.filter(n => !n.startsWith('✅') && !n.startsWith('❌'));
+    if (!skipPreview) {
+        // ── Build preview HTML ──────────────────────────────────────────────────
+        const includeLines = notes.filter(n => n.startsWith('✅'));
+        const excludeLines = notes.filter(n => n.startsWith('❌'));
+        const otherLines   = notes.filter(n => !n.startsWith('✅') && !n.startsWith('❌'));
 
-    const noteHtml = `
+        const noteHtml = `
         <div style="text-align:left;font-size:13px;line-height:1.7;">
             <div style="font-weight:700;font-size:14px;color:#1e1b4b;margin-bottom:10px;">
                 📊 Export Preview — <span style="color:#4f46e5">${filename}</span>
@@ -114,23 +124,75 @@ export const exportToExcel = async ({ filename, sheetName = 'Data', columns, dat
         </div>
     `;
 
-    const result = await Swal.fire({
-        title: 'Export to Excel',
-        html: noteHtml,
-        icon: 'info',
-        showCancelButton: true,
-        confirmButtonColor: '#4f46e5',
-        cancelButtonColor: '#6b7280',
-        confirmButtonText: '<i class="bi bi-file-earmark-excel me-2"></i>Download Excel',
-        cancelButtonText: 'Cancel',
-        width: 500,
+        const result = await Swal.fire({
+            title: 'Export to Excel',
+            html: noteHtml,
+            icon: 'info',
+            showCancelButton: true,
+            confirmButtonColor: '#4f46e5',
+            cancelButtonColor: '#6b7280',
+            confirmButtonText: '<i class="bi bi-file-earmark-excel me-2"></i>Download Excel',
+            cancelButtonText: 'Cancel',
+            width: 500,
+        });
+
+        if (!result.isConfirmed) return;
+    }
+
+    // ── Build workbook and trigger download ──────────────────────────────────
+    const ws = buildStyledWorksheet({
+        filename,
+        columns,
+        data,
+        notes,
+        excludeTitleAndNotes,
+        plainBody,
     });
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, sanitizeSheetName(sheetName, new Set()));
 
-    if (!result.isConfirmed) return;
+    const safeFilename = filename.replace(/[/\\?%*:|"<>]/g, '_');
+    XLSX.writeFile(wb, `${safeFilename}_${new Date().toISOString().split('T')[0]}.xlsx`);
 
-    // ── Build worksheet data ────────────────────────────────────────────────
+    Swal.fire({
+        title: 'Downloaded!',
+        text: `${safeFilename}.xlsx has been saved to your downloads folder.`,
+        icon: 'success',
+        timer: 2500,
+        showConfirmButton: false,
+        toast: true,
+        position: 'top-end',
+    });
+};
+
+const sanitizeSheetName = (rawName, usedNames) => {
+    const cleaned = String(rawName || 'Sheet')
+        .replace(/[:\\/?*[\]]/g, ' ')
+        .trim()
+        .slice(0, 31) || 'Sheet';
+    let candidate = cleaned;
+    let suffix = 2;
+    while (usedNames.has(candidate.toLowerCase())) {
+        const tag = ` (${suffix})`;
+        candidate = `${cleaned.slice(0, 31 - tag.length)}${tag}`;
+        suffix += 1;
+    }
+    usedNames.add(candidate.toLowerCase());
+    return candidate;
+};
+
+/**
+ * Builds a single styled worksheet from column & row definitions.
+ */
+const buildStyledWorksheet = ({
+    filename = 'Export',
+    columns,
+    data,
+    notes = [],
+    excludeTitleAndNotes = false,
+    plainBody = false,
+}) => {
     const ws = {};
-    const wsName = sheetName.substring(0, 31); // Excel sheet name limit
     const totalCols = columns.length;
 
     const getCellValue = (col, row, ri) => {
@@ -138,18 +200,18 @@ export const exportToExcel = async ({ filename, sheetName = 'Data', columns, dat
         return raw === null || raw === undefined ? '' : raw;
     };
 
-    // Estimate column widths upfront so wrapped row heights can be calculated accurately
+    // Estimate column widths upfront so headers & wrapped row heights fit cleanly
     const colWidths = columns.map((col) => {
         const headerStr = String(col.header || '');
-        const isSerialCol = /^(s\.?no\.?|sn)$/i.test(headerStr);
+        const isSerialCol = /^(s\.?no\.?|sn|sr|l|t|p)$/i.test(headerStr);
         const maxDataLen = data.reduce((max, row, ri) => {
             const valStr = String(getCellValue(col, row, ri));
             const longestLine = valStr.split('\n').reduce((m, line) => Math.max(m, line.length), 0);
             return Math.max(max, longestLine);
         }, 0);
-        const minW = isSerialCol ? 7 : 12;
-        const maxW = isSerialCol ? 10 : 42;
-        return { wch: Math.min(Math.max(headerStr.length + 3, maxDataLen + 4, minW), maxW) };
+        const minW = isSerialCol ? 6 : 12;
+        const maxW = isSerialCol ? 9 : 48;
+        return { wch: Math.min(Math.max(headerStr.length + 4, maxDataLen + 3, minW), maxW) };
     });
     const totalTableChars = Math.max(colWidths.reduce((s, c) => s + c.wch, 0), 80);
 
@@ -236,18 +298,18 @@ export const exportToExcel = async ({ filename, sheetName = 'Data', columns, dat
     const dataRowHeights = [];
     data.forEach((row, ri) => {
         const rowIndex = headerRow + 1 + ri;
-        const baseBg = ri % 2 === 0 ? COLORS.evenRowBg : COLORS.oddRowBg;
+        const baseBg = plainBody ? 'FFFFFF' : (ri % 2 === 0 ? COLORS.evenRowBg : COLORS.oddRowBg);
         let maxLines = 1;
 
         columns.forEach((col, ci) => {
             const ref = XLSX.utils.encode_cell({ r: rowIndex, c: ci });
             const headerStr = String(col.header || '');
-            let value = getCellValue(col, row, ri);
+            const value = getCellValue(col, row, ri);
 
-            const isNum = col.type === 'number' || (typeof value === 'number');
-            const isStatusCol = STATUS_HEADER_RE.test(headerStr);
+            const isNum = typeof value === 'number' && !Number.isNaN(value);
+            const isStatusCol = !plainBody && STATUS_HEADER_RE.test(headerStr);
             const isCenter = col.align === 'center' || CENTER_HEADER_RE.test(headerStr);
-            const isBold = BOLD_ACCENT_RE.test(headerStr);
+            const isBold = !plainBody && BOLD_ACCENT_RE.test(headerStr);
 
             let cellBg = baseBg;
             let cellFg = COLORS.textDark;
@@ -292,22 +354,45 @@ export const exportToExcel = async ({ filename, sheetName = 'Data', columns, dat
         dataRowHeights.push({ hpt: Math.min(Math.max(22, maxLines * 14 + 8), 96) });
     });
 
-    // Set sheet range & column/row sizing
     const lastRow = headerRow + data.length;
     ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow, c: totalCols - 1 } });
     ws['!cols'] = colWidths;
     ws['!rows'] = [...baseRowHeights, ...dataRowHeights];
+    return ws;
+};
 
-    // ── Build workbook and trigger download ──────────────────────────────────
+/**
+ * Exports multiple worksheets (e.g. one tab per Building/Block) into one .xlsx workbook.
+ */
+export const exportMultiSheetExcel = async ({
+    filename,
+    sheets = [],
+    excludeTitleAndNotes = true,
+    plainBody = true,
+}) => {
+    const Swal = (await import('sweetalert2')).default;
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, wsName);
+    const usedNames = new Set();
+
+    sheets.forEach((sheet) => {
+        const ws = buildStyledWorksheet({
+            filename,
+            columns: sheet.columns,
+            data: sheet.data,
+            notes: sheet.notes || [],
+            excludeTitleAndNotes,
+            plainBody,
+        });
+        const uniqueName = sanitizeSheetName(sheet.sheetName, usedNames);
+        XLSX.utils.book_append_sheet(wb, ws, uniqueName);
+    });
 
     const safeFilename = filename.replace(/[/\\?%*:|"<>]/g, '_');
     XLSX.writeFile(wb, `${safeFilename}_${new Date().toISOString().split('T')[0]}.xlsx`);
 
     Swal.fire({
         title: 'Downloaded!',
-        text: `${safeFilename}.xlsx has been saved to your downloads folder.`,
+        text: `${safeFilename}.xlsx (${sheets.length} sheet${sheets.length > 1 ? 's' : ''}) has been saved.`,
         icon: 'success',
         timer: 2500,
         showConfirmButton: false,

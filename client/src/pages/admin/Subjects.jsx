@@ -11,7 +11,7 @@ import { useForm } from 'react-hook-form';
 import Swal from 'sweetalert2';
 import { useAuth } from '../../context/AuthContext';
 import * as XLSX from 'xlsx';
-import { exportToExcel } from '../../utils/exportToExcel';
+import { openSubjectsExcelExportModal } from '../../utils/subjectExcelExport';
 
 const Subjects = () => {
     const { user } = useAuth();
@@ -886,30 +886,18 @@ const Subjects = () => {
                         <span className="d-md-none">Clear NPTEL</span>
                     </button>
                     <button
-                        onClick={() => exportToExcel({
-                            filename: 'Subjects_Curriculum',
-                            sheetName: 'Subjects',
-                            columns: [
-                                { header: 'Subject Code', key: 'subject_code' },
-                                { header: 'Subject Name', key: 'subject_name' },
-                                { header: 'Department', key: 'department_name' },
-                                { header: 'Program', key: 'program_name' },
-                                { header: 'Semester', key: 'semester' },
-                                { header: 'Type', key: 'subject_type' },
-                                { header: 'Total Credits', key: 'total_credits' },
-                                { header: 'L Credit', key: 'l_credit' },
-                                { header: 'T Credit', key: 't_credit' },
-                                { header: 'P Credit', key: 'p_credit' },
-                                { header: 'NPTEL/SWAYAM', key: row => row.is_nptel ? 'Yes' : 'No' },
-                                { header: 'NPTEL Mode', key: 'nptel_mode' },
-                                { header: 'Status', key: row => row.is_active ? 'Active' : 'Inactive' },
-                            ],
-                            data: subjects,
-                            notes: [
-                                '✅ Included: Code, Name, Department, Program, Semester, Type, Credits (L/T/P), NPTEL flag, Status',
-                                '❌ Excluded: Section-level allocations, Teacher assignments, Internal notes',
-                                'ℹ️ Tip: Apply session/dept filters before exporting to get targeted data.',
-                            ],
+                        onClick={() => openSubjectsExcelExportModal({
+                            departments,
+                            classes,
+                            sessions,
+                            deptFilter,
+                            classFilter,
+                            sessionFilter,
+                            typeFilter,
+                            searchTerm,
+                            isDeptLocked: isDeptAdmin,
+                            lockedDeptId: user?.department_id,
+                            getSemesterTypeForSession,
                         })}
                         className="btn btn-outline-success btn-sm rounded-pill px-3 shadow-sm text-nowrap"
                     >

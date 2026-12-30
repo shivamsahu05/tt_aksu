@@ -11,6 +11,7 @@ import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
 import Select from 'react-select';
 import { exportToExcel } from '../../utils/exportToExcel';
+import { openRoomsExcelExportModal } from '../../utils/roomsExcelExport';
 import { getDesignationShortCode, isLabStaffDesignation, getDesignationBadgeStyle } from '../../utils/teacherDesignationUtils';
 
 const Rooms = () => {
@@ -310,73 +311,17 @@ const Rooms = () => {
             return;
         }
 
-        const toastId = toast.info('Preparing rooms export...', { autoClose: false });
-        try {
-            let url = `/rooms?page=1&limit=5000&search=${encodeURIComponent(searchTerm)}`;
-            if (buildingFilter) url += `&building=${encodeURIComponent(buildingFilter)}`;
-            if (deptFilter) url += `&department=${deptFilter}`;
-            if (floorFilter) url += `&floor=${floorFilter}`;
-            if (typeFilter) url += `&type=${typeFilter}`;
-
-            const res = await api.get(url);
-            toast.dismiss(toastId);
-
-            const allRooms = res.data?.data || [];
-            if (allRooms.length === 0) {
-                return toast.warning('No rooms found to export.');
-            }
-
-            const prepared = allRooms.map(r => {
-                const roomIsLab = Number(r.is_lab) === 1 || r.is_lab === true || r.room_type === 'lab';
-                const roomIsOffice = Number(r.is_office) === 1 || r.is_office === true || r.room_type === 'office';
-                const typeLabel = roomIsLab && roomIsOffice
-                    ? 'Office + Laboratory'
-                    : (roomIsLab ? 'Laboratory' : (roomIsOffice ? 'Office' : 'Classroom'));
-                return {
-                    room_number: r.room_number,
-                    building: r.building || 'Main Block',
-                    capacity: Number(r.capacity) > 0 ? r.capacity : '',
-                    type: typeLabel,
-                    department_code: r.department_code || 'Shared',
-                    lab_type: roomIsLab ? (r.lab_type || '') : '',
-                    department_name: r.department_name || 'Shared / Common',
-                    smart_room: (Number(r.is_smart_room) === 1 || r.is_smart_room === true) ? 'Yes' : 'No',
-                    incharges: (r.incharges && r.incharges.length > 0) ? r.incharges.map(i => i.label).join(', ') : '',
-                    status: (Number(r.is_active) === 1 || r.is_active === true) ? 'Active' : 'Inactive'
-                };
-            });
-
-            const currentDate = new Date().toISOString().split('T')[0];
-            const deptLabel = deptFilter
-                ? (departments.find(d => String(d.id) === String(deptFilter))?.short_code || 'Filtered')
-                : 'All_Depts';
-
-            await exportToExcel({
-                filename: `Rooms_${deptLabel}_${currentDate}`,
-                sheetName: 'Rooms',
-                columns: [
-                    { header: 'Room Number', key: 'room_number' },
-                    { header: 'Building', key: 'building' },
-                    { header: 'Capacity', key: 'capacity' },
-                    { header: 'Type', key: 'type' },
-                    { header: 'Department Code', key: 'department_code' },
-                    { header: 'Lab Type (Optional)', key: 'lab_type' },
-                    { header: 'Department Name', key: 'department_name' },
-                    { header: 'Smart Room', key: 'smart_room' },
-                    { header: 'Lab Incharge / Faculty (Optional)', key: 'incharges' },
-                    { header: 'Status', key: 'status' }
-                ],
-                data: prepared,
-                notes: [
-                    '✅ Row 1 headers match Bulk Upload Rooms template (re-upload compatible)',
-                    '✅ Includes Smart Room, Lab Type, Lab Incharges, and Status'
-                ],
-                excludeTitleAndNotes: true
-            });
-        } catch (error) {
-            toast.dismiss(toastId);
-            toast.error('Failed to export rooms.');
-        }
+        await openRoomsExcelExportModal({
+            buildings,
+            departments,
+            buildingFilter,
+            deptFilter,
+            floorFilter,
+            typeFilter,
+            statusFilter,
+            searchTerm,
+            isDeptAdmin: false,
+        });
     };
 
     const handleBulkUpload = async (e) => {
