@@ -121,7 +121,8 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                 const subjectGroups = new Map();
                 groupAllocs.forEach(alloc => {
                     const cleaned = cleanSubjectName(alloc.subject_name || alloc.subject_id);
-                    const key = cleaned;
+                    const allocType = String(alloc.allocation_type || 'theory').toLowerCase();
+                    const key = `${cleaned}_${allocType}`;
                     if (!subjectGroups.has(key)) subjectGroups.set(key, []);
                     subjectGroups.get(key).push(alloc);
                 });
@@ -3494,17 +3495,44 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                                 return a.cnt - b.cnt;
                             });
 
+                        const secGroupId = sec.merge_group_id || null;
                         const relatedEntries = entryToMove.isShared
                             ? newEntries.filter(e =>
+                                e.isShared &&
                                 e.teacher_id === entryToMove.teacher_id &&
                                 e.day_id === entryToMove.day_id &&
                                 e.time_slot_id === entryToMove.time_slot_id &&
-                                e.subject_id === entryToMove.subject_id
+                                (secGroupId
+                                    ? context.sections.get(e.section_id)?.merge_group_id === secGroupId
+                                    : e.subject_id === entryToMove.subject_id)
                             )
                             : [entryToMove];
 
+                        // Moving a shared slot must never leave any partner section with a 1-slot day or internal gap on sparse.day
+                        let partnerOrigOk = true;
+                        if (relatedEntries.length > 1) {
+                            for (const re of relatedEntries) {
+                                if (re.section_id === sec.id) continue;
+                                const remPartner = newEntries.filter(
+                                    e => e !== re && e.section_id === re.section_id && e.day_id === sparse.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning
+                                );
+                                if (remPartner.length === 1) { partnerOrigOk = false; break; }
+                                if (remPartner.length >= 2) {
+                                    const pOrds = remPartner.map(e => getOrder(e.time_slot_id)).sort((a, b) => a - b);
+                                    if (sortedValidSlots.some(sl => !isBreakOrder(sl.slot_order) && sl.slot_order > pOrds[0] && sl.slot_order < pOrds[pOrds.length - 1] && !pOrds.includes(sl.slot_order))) {
+                                        partnerOrigOk = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (!partnerOrigOk) continue;
+
                         for (const dest of destDays) {
                             if (moved) break;
+                            if (relatedEntries.some(re => newEntries.some(e => e !== re && e.section_id === re.section_id && e.day_id === dest.day.id && e.subject_id === re.subject_id))) {
+                                continue;
+                            }
                             // Skip if moving a shared block would create a 1-slot day on a partner or exceed 6
                             const destDayOccOrders = newEntries
                                 .filter(e => e.section_id === sec.id && e.day_id === dest.day.id)
@@ -3544,12 +3572,23 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                                 for (const re of relatedEntries) {
                                     const v = this.conflictEngine.validateAssignment(re, re);
                                     if (!v.valid) {
-                                        if (v.reason && v.reason.includes('Room') && !entryToMove.isShared && entryToMove.is_online !== 1) {
-                                            const altRoom = findLibraryRoom(dest.day.id, s.id, sec.student_strength || 30, sec.home_room_id, sec.building_id);
-                                            if (altRoom) {
-                                                re.room_id = altRoom;
-                                                this.conflictEngine.updateContext(newEntries);
-                                                if (this.conflictEngine.validateAssignment(re, re).valid) continue;
+                                        if (v.reason && v.reason.includes('Room') && entryToMove.is_online !== 1) {
+                                            if (entryToMove.isShared && relatedEntries.length > 1) {
+                                                const combStr = relatedEntries.reduce((sum, x) => sum + (context.sections.get(x.section_id)?.student_strength || 0), 0) || 60;
+                                                const shRoom = findRoom(relatedEntries, 'theory', dest.day.id, s.id, combStr, false, null, 1) ||
+                                                    findRoom(relatedEntries, 'theory', dest.day.id, s.id, combStr, false, null, 0);
+                                                if (shRoom) {
+                                                    relatedEntries.forEach(x => { x.room_id = shRoom; });
+                                                    this.conflictEngine.updateContext(newEntries);
+                                                    if (relatedEntries.every(x => this.conflictEngine.validateAssignment(x, x).valid)) break;
+                                                }
+                                            } else {
+                                                const altRoom = findLibraryRoom(dest.day.id, s.id, sec.student_strength || 30, sec.home_room_id, sec.building_id);
+                                                if (altRoom) {
+                                                    re.room_id = altRoom;
+                                                    this.conflictEngine.updateContext(newEntries);
+                                                    if (this.conflictEngine.validateAssignment(re, re).valid) continue;
+                                                }
                                             }
                                         }
                                         allValid = false;
@@ -3710,17 +3749,38 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                             for (const candidate of candidatesToMove) {
                                 if (candidate.lab_group_id || candidate.isParallelElective || isEntryPinnedByPreference(candidate)) continue;
 
-                                const relatedEntries = newEntries.filter(e =>
-                                    e.teacher_id === candidate.teacher_id &&
-                                    e.day_id === candidate.day_id &&
-                                    e.time_slot_id === candidate.time_slot_id &&
-                                    e.subject_id === candidate.subject_id
-                                );
+                                const secGroupId = sec.merge_group_id || null;
+                                const relatedEntries = candidate.isShared
+                                    ? newEntries.filter(e =>
+                                        e.isShared &&
+                                        e.teacher_id === candidate.teacher_id &&
+                                        e.day_id === candidate.day_id &&
+                                        e.time_slot_id === candidate.time_slot_id &&
+                                        (secGroupId
+                                            ? context.sections.get(e.section_id)?.merge_group_id === secGroupId
+                                            : e.subject_id === candidate.subject_id)
+                                    )
+                                    : [candidate];
 
                                 let canMoveAll = true;
                                 for (const re of relatedEntries) {
                                     const occupied = newEntries.some(e => e !== re && e.section_id === re.section_id && e.day_id === day.id && e.time_slot_id === gapSlot.id);
                                     if (occupied) { canMoveAll = false; break; }
+                                    if (newEntries.some(e => e !== re && e.section_id === re.section_id && e.day_id === day.id && e.subject_id === re.subject_id)) {
+                                        canMoveAll = false; break;
+                                    }
+                                    if (re.section_id !== sec.id) {
+                                        const remPartner = newEntries.filter(
+                                            e => e !== re && e.section_id === re.section_id && e.day_id === stat.day.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning
+                                        );
+                                        if (remPartner.length === 1) { canMoveAll = false; break; }
+                                        if (remPartner.length >= 2) {
+                                            const pOrds = remPartner.map(e => getOrder(e.time_slot_id)).sort((a, b) => a - b);
+                                            if (sortedValidSlots.some(sl => !isBreakOrder(sl.slot_order) && sl.slot_order > pOrds[0] && sl.slot_order < pOrds[pOrds.length - 1] && !pOrds.includes(sl.slot_order))) {
+                                                canMoveAll = false; break;
+                                            }
+                                        }
+                                    }
                                 }
 
                                 if (!canMoveAll) continue;
@@ -3738,15 +3798,26 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                                 for (const re of relatedEntries) {
                                     const v = this.conflictEngine.validateAssignment(re, re);
                                     if (!v.valid) {
-                                        if (v.reason && v.reason.includes('Room') && !candidate.isShared && candidate.is_online !== 1) {
-                                            const altRoom = findRoom(
-                                                { section_id: re.section_id, subject_id: re.subject_id, teacher_id: re.teacher_id },
-                                                'theory', day.id, gapSlot.id, sec.student_strength || 30, false, null, 1
-                                            );
-                                            if (altRoom) {
-                                                re.room_id = altRoom;
-                                                this.conflictEngine.updateContext(newEntries);
-                                                if (this.conflictEngine.validateAssignment(re, re).valid) continue;
+                                        if (v.reason && v.reason.includes('Room') && candidate.is_online !== 1) {
+                                            if (candidate.isShared && relatedEntries.length > 1) {
+                                                const combStr = relatedEntries.reduce((sum, x) => sum + (context.sections.get(x.section_id)?.student_strength || 0), 0) || 60;
+                                                const shRoom = findRoom(relatedEntries, 'theory', day.id, gapSlot.id, combStr, false, null, 1) ||
+                                                    findRoom(relatedEntries, 'theory', day.id, gapSlot.id, combStr, false, null, 0);
+                                                if (shRoom) {
+                                                    relatedEntries.forEach(x => { x.room_id = shRoom; });
+                                                    this.conflictEngine.updateContext(newEntries);
+                                                    if (relatedEntries.every(x => this.conflictEngine.validateAssignment(x, x).valid)) break;
+                                                }
+                                            } else {
+                                                const altRoom = findRoom(
+                                                    { section_id: re.section_id, subject_id: re.subject_id, teacher_id: re.teacher_id },
+                                                    'theory', day.id, gapSlot.id, sec.student_strength || 30, false, null, 1
+                                                );
+                                                if (altRoom) {
+                                                    re.room_id = altRoom;
+                                                    this.conflictEngine.updateContext(newEntries);
+                                                    if (this.conflictEngine.validateAssignment(re, re).valid) continue;
+                                                }
                                             }
                                         }
                                         allValid = false;
@@ -5564,7 +5635,7 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                         if (labEntry) {
                             const pairedEntries = groupRegs.filter(e =>
                                 (e.lab_group_id === labEntry.lab_group_id) ||
-                                (getOrder(e.time_slot_id) === ord + 1 && e.isShared && e.subject_id === labEntry.subject_id && Boolean(e.lab_group_id))
+                                (getOrder(e.time_slot_id) === ord + 1 && e.isShared && labEntry.isShared && e.teacher_id === labEntry.teacher_id && Boolean(e.lab_group_id))
                             );
                             const clusterOrders = [...new Set(pairedEntries.map(e => getOrder(e.time_slot_id)))].sort((a, b) => a - b);
                             if (clusterOrders.length === 2 && clusterOrders[1] - clusterOrders[0] === 1) {
@@ -6999,11 +7070,12 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                                         if (dayB.id === day.id || fixedMgGap) continue;
                                         const daySubjSetA = new Set(groupRegs.map(e => e.subject_id));
                                         const dayBRegs = newEntries.filter(e => partnerIds.has(e.section_id) && e.day_id === dayB.id && !e.isLibrary && !e.isRemedial && !e.isSelfLearning);
-                                        if (dayBRegs.some(e => e.subject_id === dupOnDay.subjId)) continue;
+                                        const dupSubjIds = new Set(dupOnDay.cl.map(x => x.subject_id));
+                                        if (dayBRegs.some(e => dupSubjIds.has(e.subject_id))) continue;
                                         const bOrds = [...new Set(dayBRegs.filter(e => e.isShared && !e.lab_group_id && !e.isParallelElective && !isEntryPinnedByPreference(e)).map(e => getOrder(e.time_slot_id)))];
                                         for (const bo of bOrds) {
-                                            const clB = dayBRegs.filter(e => e.isShared && e.subject_id === dayBRegs.find(x => x.isShared && getOrder(x.time_slot_id) === bo)?.subject_id && getOrder(e.time_slot_id) === bo);
-                                            if (clB.length !== groupSecs.length || daySubjSetA.has(clB[0].subject_id)) continue;
+                                            const clB = dayBRegs.filter(e => e.isShared && !e.lab_group_id && getOrder(e.time_slot_id) === bo);
+                                            if (clB.length !== groupSecs.length || clB.some(x => daySubjSetA.has(x.subject_id))) continue;
                                             const slotB = sortedNonBreak.find(s => s.slot_order === bo);
                                             if (!slotB) continue;
 
@@ -7257,11 +7329,11 @@ export class GreedyHeuristicStrategy extends SchedulingStrategy {
                     ).sort((a, b) => (slotOrderById.get(a.time_slot_id) || 0) - (slotOrderById.get(b.time_slot_id) || 0));
                     if (dayTheories.length === 0) continue;
 
-                    // Helper to find partner entries for a shared class slot
+                    // Helper to find partner entries for a shared class slot (works even when merged courses have distinct subject_ids)
                     const getGroupEntriesForSlot = (entry) => {
                         if (!entry.isShared || partnerIds.length <= 1) return [entry];
                         return newEntries.filter(
-                            e => partnerIds.includes(e.section_id) && e.day_id === day.id && e.time_slot_id === entry.time_slot_id && e.subject_id === entry.subject_id && e.teacher_id === entry.teacher_id && e.isShared
+                            e => partnerIds.includes(e.section_id) && e.day_id === day.id && e.time_slot_id === entry.time_slot_id && e.teacher_id === entry.teacher_id && e.isShared
                         );
                     };
 
