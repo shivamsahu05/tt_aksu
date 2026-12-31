@@ -428,8 +428,8 @@ const TimetableReports = () => {
                             border: {
                                 top: { style: 'medium', color: { rgb: '1E3A8A' } },
                                 bottom: { style: 'medium', color: { rgb: '1E3A8A' } },
-                                left: { style: 'thin', color: { rgb: '1E3A8A' } },
-                                right: { style: 'thin', color: { rgb: '1E3A8A' } }
+                                left: { style: 'thin', color: { rgb: '94A3B8' } },
+                                right: { style: 'thin', color: { rgb: '94A3B8' } }
                             }
                         };
                     }
@@ -439,15 +439,20 @@ const TimetableReports = () => {
                             font: { name: 'Calibri', sz: 12 },
                             alignment: { vertical: 'center', horizontal: 'center', wrapText: true },
                             border: {
-                                top: { style: 'thin', color: { rgb: 'E5E7EB' } },
-                                bottom: { style: 'thin', color: { rgb: 'E5E7EB' } },
-                                left: { style: 'thin', color: { rgb: 'E5E7EB' } },
-                                right: { style: 'thin', color: { rgb: 'E5E7EB' } }
+                                top: { style: 'thin', color: { rgb: '64748B' } },
+                                bottom: { style: 'thin', color: { rgb: '64748B' } },
+                                left: { style: 'thin', color: { rgb: '64748B' } },
+                                right: { style: 'thin', color: { rgb: '64748B' } }
                             }
                         };
 
+                        if (legendRowIdx !== null && R === legendRowIdx) {
+                            style.fill = { fgColor: { rgb: "F8FAFC" } };
+                            style.font = { name: 'Calibri', sz: 11, bold: true, color: { rgb: "0F172A" } };
+                            style.alignment = { vertical: 'center', horizontal: 'left', wrapText: true };
+                        }
                         // Empty day row horizontal line indicator
-                        if (emptyDayRows.has(R) && C >= periodStartC && C <= periodEndC && !breakColIndices.has(C)) {
+                        else if (emptyDayRows.has(R) && C >= periodStartC && C <= periodEndC && !breakColIndices.has(C)) {
                             style.fill = { fgColor: { rgb: "F1F5F9" } };
                             style.font = { name: 'Calibri', sz: 11, bold: true, color: { rgb: "64748B" } };
                         }

@@ -5,10 +5,17 @@ import PageHeader from '../../components/common/PageHeader';
 import { useReactToPrint } from 'react-to-print';
 import XLSX from 'xlsx-js-style';
 import { exportTimetableReportPDF } from '../../utils/reportPdfExport';
+import { buildMergedSlotLayout } from '../../utils/mergedSlotLayout';
 import { useLocation } from 'react-router-dom';
 import logoImg from '../../assets/logo.png';
 import Swal from 'sweetalert2';
-import { formatRoomName, renderRoomBadge, formatTeacherClassLabel, renderTeacherRoomBadge } from '../../utils/roomDisplayUtils';
+import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel, formatTeacherClassLabel, renderTeacherRoomBadge } from '../../utils/roomDisplayUtils';
+
+const LAB_SLOT_STYLE = {
+    bg: '#ccfbf1',
+    border: '#14b8a6',
+    text: '#065f46'
+};
 
 const getSubjectColor = (subjectStr) => {
     if (!subjectStr) return { bg: 'var(--bs-primary-bg-subtle)', border: 'var(--bs-primary-border-subtle)', text: 'var(--bs-primary-text-emphasis)' };
@@ -16,12 +23,32 @@ const getSubjectColor = (subjectStr) => {
     for (let i = 0; i < subjectStr.length; i++) {
         hash = subjectStr.charCodeAt(i) + ((hash << 5) - hash);
     }
-    const hue = Math.abs(hash % 360);
+    // Keep hue outside the [135..199] green/teal band so ALL Labs share one visually distinct color
+    const rawHue = Math.abs(hash % 295);
+    const hue = rawHue < 135 ? rawHue : rawHue + 65;
     return {
-        bg: `hsl(${hue}, 85%, 95%)`,
-        border: `hsl(${hue}, 80%, 85%)`,
-        text: `hsl(${hue}, 85%, 25%)`
+        bg: `hsl(${hue}, 82%, 95%)`,
+        border: `hsl(${hue}, 75%, 84%)`,
+        text: `hsl(${hue}, 82%, 25%)`
     };
+};
+
+const isEngageEntry = (e) => {
+    if (!e) return false;
+    const name = String(e.subject_name || '').toLowerCase();
+    const code = String(e.subject_code || '').toUpperCase();
+    return name.includes('engage') || code === 'ENGAGE';
+};
+
+const isLabEntry = (e) => {
+    if (!e || isLibraryEntry(e) || isRemedialEntry(e) || isSelfLearningEntry(e) || isEngageEntry(e)) return false;
+    const aType = String(e.allocation_type || '').toLowerCase().trim();
+    const sType = String(e.subject_type || '').toLowerCase().trim();
+    const rType = String(e.room_type || '').toLowerCase().trim();
+    if (aType === 'lab') return true;
+    if (Boolean(e.lab_group_id)) return true;
+    if (aType === 'theory') return sType === 'both' && rType === 'lab';
+    return sType === 'lab' || sType === 'practical' || rType === 'lab' || Number(e.p_credit || e.weekly_practicals || 0) > 0;
 };
 
 const isNptelSubject = (item) => {
@@ -241,6 +268,22 @@ const MyTimetable = () => {
         pageStyle: () => `@page { size: ${orientationRef.current}; margin: 5mm; }`,
     });
 
+    const getGroupFacultyLegend = (group) => {
+        if (!group?.isMasterGrid) return '';
+        const uniqueTeachersMap = new Map();
+        (group.entries || []).forEach(t => {
+            if (isLibraryEntry(t) || isSelfLearningEntry(t)) return;
+            const tNameLower = String(t.teacher_name || '').trim().toLowerCase();
+            if (tNameLower === 'class teacher' || tNameLower === 'online') return;
+            if (t.teacher_name && t.teacher_short_name) {
+                uniqueTeachersMap.set(t.teacher_short_name, t.teacher_name);
+            }
+        });
+        if (uniqueTeachersMap.size === 0) return '';
+        const teacherList = Array.from(uniqueTeachersMap.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        return 'Faculty Legend: ' + teacherList.map(([short, full]) => `${short} = ${full}`).join('  |  ');
+    };
+
     const handleDownloadPDF = async () => {
         if (!printRef.current || exportingPdf) return;
         setExportingPdf(true);
@@ -271,7 +314,7 @@ const MyTimetable = () => {
             if (!result.isConfirmed) return;
         }
 
-        const tables = document.querySelectorAll('.report-table');
+        const tables = printRef.current ? printRef.current.querySelectorAll('.report-table') : document.querySelectorAll('.report-table');
         const dateStr = new Date().toLocaleDateString('en-GB');
         const timeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
 
@@ -293,6 +336,14 @@ const MyTimetable = () => {
             // Add HTML table DOM at A5 (5th row, 0-indexed r: 4)
             XLSX.utils.sheet_add_dom(ws, table, { origin: "A5" });
 
+            const legendText = getGroupFacultyLegend(group);
+            let legendRowIdx = null;
+            if (legendText) {
+                const preRange = XLSX.utils.decode_range(ws['!ref']);
+                legendRowIdx = preRange.e.r + 1;
+                XLSX.utils.sheet_add_aoa(ws, [[legendText]], { origin: { r: legendRowIdx, c: 0 } });
+            }
+
             const range = XLSX.utils.decode_range(ws['!ref']);
 
             // Ensure merges array exists and merge Title & Subtitle across all table columns
@@ -302,6 +353,31 @@ const MyTimetable = () => {
                 { s: { r: 1, c: 0 }, e: { r: 1, c: range.e.c } },
                 { s: { r: 2, c: 0 }, e: { r: 2, c: range.e.c } }
             );
+            if (legendRowIdx !== null) {
+                ws['!merges'].push({ s: { r: legendRowIdx, c: 0 }, e: { r: legendRowIdx, c: range.e.c } });
+            }
+
+            const periodStartC = group.isMasterGrid ? 2 : 1;
+            const periodEndC = group.isMasterGrid ? range.e.c - 2 : range.e.c;
+            const breakColIndices = new Set();
+            schema.slots.forEach((s, slotIdx) => {
+                if (s.slot_type === 'break') breakColIndices.add(periodStartC + slotIdx);
+            });
+            const dataRowEnd = legendRowIdx !== null ? legendRowIdx - 1 : range.e.r;
+            const emptyDayRows = new Set();
+            for (let R = 5; R <= dataRowEnd; ++R) {
+                let hasAnySlot = false;
+                for (let C = periodStartC; C <= periodEndC; ++C) {
+                    if (breakColIndices.has(C)) continue;
+                    const addr = XLSX.utils.encode_cell({ r: R, c: C });
+                    const v = ws[addr]?.v ? String(ws[addr].v).trim() : '';
+                    if (v !== '' && v !== '-') {
+                        hasAnySlot = true;
+                        break;
+                    }
+                }
+                if (!hasAnySlot) emptyDayRows.add(R);
+            }
 
             // Apply Styles across all rows and columns
             for (let R = range.s.r; R <= range.e.r; ++R) {
@@ -312,7 +388,12 @@ const MyTimetable = () => {
                     }
 
                     const cell = ws[cellAddress];
-                    const val = cell.v ? String(cell.v).trim() : '';
+                    let val = cell.v ? String(cell.v).trim() : '';
+                    if (R >= 5 && emptyDayRows.has(R) && C >= periodStartC && C <= periodEndC && !breakColIndices.has(C) && val === '') {
+                        cell.t = 's';
+                        cell.v = '──────────';
+                        val = cell.v;
+                    }
 
                     if (R === 0) {
                         cell.s = {
@@ -352,8 +433,8 @@ const MyTimetable = () => {
                             border: {
                                 top: { style: 'medium', color: { rgb: '1E3A8A' } },
                                 bottom: { style: 'medium', color: { rgb: '1E3A8A' } },
-                                left: { style: 'thin', color: { rgb: '1E3A8A' } },
-                                right: { style: 'thin', color: { rgb: '1E3A8A' } }
+                                left: { style: 'thin', color: { rgb: '94A3B8' } },
+                                right: { style: 'thin', color: { rgb: '94A3B8' } }
                             }
                         };
                     }
@@ -363,15 +444,25 @@ const MyTimetable = () => {
                             font: { name: 'Calibri', sz: 12 },
                             alignment: { vertical: 'center', horizontal: 'center', wrapText: true },
                             border: {
-                                top: { style: 'thin', color: { rgb: 'E5E7EB' } },
-                                bottom: { style: 'thin', color: { rgb: 'E5E7EB' } },
-                                left: { style: 'thin', color: { rgb: 'E5E7EB' } },
-                                right: { style: 'thin', color: { rgb: 'E5E7EB' } }
+                                top: { style: 'thin', color: { rgb: '64748B' } },
+                                bottom: { style: 'thin', color: { rgb: '64748B' } },
+                                left: { style: 'thin', color: { rgb: '64748B' } },
+                                right: { style: 'thin', color: { rgb: '64748B' } }
                             }
                         };
 
+                        if (legendRowIdx !== null && R === legendRowIdx) {
+                            style.fill = { fgColor: { rgb: "F8FAFC" } };
+                            style.font = { name: 'Calibri', sz: 11, bold: true, color: { rgb: "0F172A" } };
+                            style.alignment = { vertical: 'center', horizontal: 'left', wrapText: true };
+                        }
+                        // Empty day row horizontal line indicator
+                        else if (emptyDayRows.has(R) && C >= periodStartC && C <= periodEndC && !breakColIndices.has(C)) {
+                            style.fill = { fgColor: { rgb: "F1F5F9" } };
+                            style.font = { name: 'Calibri', sz: 11, bold: true, color: { rgb: "64748B" } };
+                        }
                         // First column (Day/Class name)
-                        if (C === 0 || (group.isMasterGrid && C === 1)) {
+                        else if (C === 0 || (group.isMasterGrid && C === 1)) {
                             style.font.bold = true;
                             style.font.color = { rgb: "1E3A8A" };
                             style.fill = { fgColor: { rgb: "F8FAFC" } };
@@ -379,22 +470,49 @@ const MyTimetable = () => {
                                 style.alignment.textRotation = 90; // Vertical text
                             }
                         }
+                        // MasterGrid Room / Strn-Cap columns
+                        else if (group.isMasterGrid && C === range.e.c - 1) {
+                            const isOnlineRoom = val.toUpperCase() === 'ONLINE';
+                            style.fill = { fgColor: { rgb: isOnlineRoom ? "DBEAFE" : "F8FAFC" } };
+                            style.font = { name: 'Calibri', sz: 11.5, bold: true, color: { rgb: isOnlineRoom ? "1D4ED8" : "475569" } };
+                        }
+                        else if (group.isMasterGrid && C === range.e.c) {
+                            style.fill = { fgColor: { rgb: "F8FAFC" } };
+                            style.font = { name: 'Calibri', sz: 11.5, bold: true, color: { rgb: "0F172A" } };
+                        }
                         // Break / Lunch
                         else if (val.toUpperCase().includes('LUNCH') || val.toUpperCase() === 'BREAK') {
                             style.fill = { fgColor: { rgb: "FEF08A" } };
                             style.font.bold = true;
                             style.font.color = { rgb: "92400E" };
                         }
-                        // Lab (detect bracket indicating room for labs or LAB keyword)
-                        else if ((val.includes('[') && val.includes(']')) || val.toUpperCase().includes('LAB')) {
-                            style.fill = { fgColor: { rgb: "DCFCE7" } }; // Mint green for Lab
+                        // Self Learning / Library
+                        else if (val.toUpperCase().includes('SELF LEARNING') || val.toUpperCase() === 'LIBRARY' || val.toUpperCase().startsWith('LIBRARY')) {
+                            style.fill = { fgColor: { rgb: "E8F4F8" } };
                             style.font.bold = true;
-                            style.font.color = { rgb: "146C43" };
+                            style.font.color = { rgb: "1A6B8A" };
+                        }
+                        // Remedial
+                        else if (val.toUpperCase().includes('REMEDIAL')) {
+                            style.fill = { fgColor: { rgb: "FFF3E0" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "E65100" };
+                        }
+                        // Engage Class
+                        else if (val.toUpperCase().includes('ENGAGE CLASS')) {
+                            style.fill = { fgColor: { rgb: "F3E8FF" } };
+                            style.font.bold = true;
+                            style.font.color = { rgb: "5B21B6" };
+                        }
+                        // Unified distinct color & larger font for ALL Labs (1-slot & 2-slot)
+                        else if (/\bLAB\b/i.test(val)) {
+                            style.fill = { fgColor: { rgb: "CCFBF1" } };
+                            style.font = { name: 'Calibri', sz: 13.5, bold: true, color: { rgb: "065F46" } };
                         }
                         // Theory (standard subject entry)
                         else if (val !== '' && val !== '-' && val !== 'DAY' && val !== 'CLASS') {
-                            style.fill = { fgColor: { rgb: "F0FDF4" } }; // Light green for Theory
-                            style.font.color = { rgb: "166534" };
+                            style.fill = { fgColor: { rgb: "EFF6FF" } };
+                            style.font = { name: 'Calibri', sz: 11.5, bold: true, color: { rgb: "1E293B" } };
                         }
                         // Empty cells
                         else {
@@ -457,11 +575,12 @@ const MyTimetable = () => {
                 classIdToSections[sec.class_id].push(sec.id);
             });
             const getSectionDisplayName = (sec) => {
+                const termPrefix = sec.semester ? (sec.term_type === 'yearly' ? `Year ${sec.semester}` : sec.semester) : 'Not Set';
                 const siblings = classIdToSections[sec.class_id] || [];
-                if (siblings.length <= 1) return `${sec.semester} ${sec.program_name}`;
+                if (siblings.length <= 1) return `${termPrefix} ${sec.program_name}`;
                 const sortedSiblings = [...siblings].sort((a, b) => a - b);
                 const idx = sortedSiblings.indexOf(sec.id);
-                return `${sec.semester} ${sec.program_name} B${idx + 1}`;
+                return `${termPrefix} ${sec.program_name} B${idx + 1}`;
             };
             const getShortMergedName = (sectionsArray) => {
                 const names = sectionsArray.map(s => getSectionDisplayName(s));
@@ -483,6 +602,18 @@ const MyTimetable = () => {
                 return names.join(' & ');
             };
 
+            const isSecOnlineClass = (s) => {
+                if (String(s?.mode || '').trim().toLowerCase() === 'online') return true;
+                if (s?.room_number) return false;
+                const secEntries = visibleTimetable.filter(t => t.section_id === s?.id && !isLibraryEntry(t) && !isSelfLearningEntry(t));
+                if (secEntries.length === 0) return false;
+                return secEntries.every(t =>
+                    Number(t.is_online) === 1 ||
+                    String(t.teacher_name || '').trim().toLowerCase() === 'online' ||
+                    String(t.teacher_short_name || '').trim().toUpperCase() === 'ONLINE'
+                );
+            };
+
             // Build rows — collapsed merged sections into one entry each
             const processedGroupIds = new Set();
             const classes = [];
@@ -491,26 +622,34 @@ const MyTimetable = () => {
                     if (!processedGroupIds.has(sec.merge_group_id)) {
                         processedGroupIds.add(sec.merge_group_id);
                         const groupSecs = departmentSections.filter(s => s.merge_group_id === sec.merge_group_id);
+                        const allOnline = groupSecs.every(isSecOnlineClass);
+                        const mergedCap = Array.from(new Map(groupSecs.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || 0;
+                        const roomParts = [...new Set(groupSecs.map(s => isSecOnlineClass(s) ? 'Online' : formatHomeRoomName(s)))].filter(r => r && r !== '-');
                         classes.push({
                             id: sec.id,
                             mergeGroupId: sec.merge_group_id,
                             allSectionIds: groupSecs.map(s => s.id),
                             name: getShortMergedName(groupSecs),
                             isMerged: true,
-                            room_number: [...new Set(groupSecs.map(s => s.room_number || '-'))].join(' / '),
+                            isOnline: allOnline,
+                            room_number: allOnline ? 'Online' : (roomParts.length > 0 ? roomParts.join(' / ') : '-'),
+                            home_room_names: groupSecs.map(s => formatRoomName(s)).filter(Boolean),
                             strength: groupSecs.reduce((sum, s) => sum + (s.student_strength || 0), 0),
-                            capacity: Array.from(new Map(groupSecs.filter(s => s.room_number).map(s => [s.room_number, s.capacity || 0])).values()).reduce((a, b) => a + b, 0) || 0
+                            capacity: allOnline ? 0 : mergedCap
                         });
                     }
                 } else {
+                    const secOnline = isSecOnlineClass(sec);
                     classes.push({
                         id: sec.id,
                         allSectionIds: [sec.id],
                         name: getSectionDisplayName(sec),
                         isMerged: false,
-                        room_number: sec.room_number || '-',
+                        isOnline: secOnline,
+                        room_number: secOnline ? 'Online' : formatHomeRoomName(sec),
+                        home_room_names: [formatRoomName(sec)].filter(Boolean),
                         strength: sec.student_strength || 0,
-                        capacity: sec.capacity || 0
+                        capacity: secOnline ? 0 : (sec.capacity || 0)
                     });
                 }
             });
@@ -791,14 +930,79 @@ const MyTimetable = () => {
                     `}</style>
                     <div className="card-body p-4" ref={printRef}>
                         <style>{`
+                            .report-table {
+                                border-collapse: collapse !important;
+                                border: 1.5px solid #475569 !important;
+                            }
+                            .report-table th,
+                            .report-table td {
+                                border: 1px solid #94a3b8 !important;
+                            }
+                            .report-table thead th {
+                                border-top: 1.5px solid #475569 !important;
+                                border-bottom: 2px solid #334155 !important;
+                                border-left: 1px solid #64748b !important;
+                                border-right: 1px solid #64748b !important;
+                            }
+                            .report-table tbody tr.class-divider-row > td {
+                                border-bottom: 1.6px solid #475569 !important;
+                            }
+                            .report-table tbody tr.day-divider-row > td {
+                                border-top: 2.5px solid #0f172a !important;
+                            }
+                            .report-table .slot-subject-text {
+                                font-size: 13px;
+                                line-height: 1.2;
+                                white-space: nowrap;
+                                max-width: 100%;
+                                overflow: hidden;
+                                text-overflow: ellipsis;
+                            }
+                            .report-table .slot-meta-text {
+                                font-size: 12px;
+                                line-height: 1.18;
+                                white-space: nowrap;
+                                max-width: 100%;
+                                overflow: hidden;
+                                text-overflow: ellipsis;
+                            }
+                            .report-table .slot-subject-text.lab-slot-text {
+                                font-size: 15px !important;
+                                font-weight: 800 !important;
+                                letter-spacing: 0.015em;
+                            }
+                            .report-table .slot-meta-text.lab-slot-meta {
+                                font-size: 13px !important;
+                                font-weight: 700 !important;
+                            }
+                            .report-table td.empty-day-cell {
+                                background-color: #f8fafc !important;
+                                vertical-align: middle !important;
+                            }
+                            .report-table td.empty-day-cell .empty-day-line {
+                                width: 78%;
+                                height: 0;
+                                margin: 0 auto;
+                                border-top: 2px solid #94a3b8;
+                                border-radius: 2px;
+                            }
                             @media print {
                                 @page { size: ${orientation}; margin: 5mm; }
-                                body { font-size: 8pt !important; }
+                                body { font-size: 9pt !important; }
                                 .page-break-before { page-break-before: always; margin-top: 10px; }
-                                .report-table { font-size: 8pt !important; min-width: 100% !important; }
-                                .report-table th, .report-table td { padding: 2px !important; }
+                                .report-table { font-size: 9pt !important; min-width: 100% !important; border: 1.5px solid #334155 !important; }
+                                .report-table th, .report-table td { padding: 3px 2px !important; border: 1px solid #64748b !important; }
+                                .report-table thead th { border-top: 1.5px solid #334155 !important; border-bottom: 2px solid #0f172a !important; }
+                                .report-table tbody tr.class-divider-row > td { border-bottom: 1.6px solid #334155 !important; }
+                                .report-table tbody tr.day-divider-row > td { border-top: 2.5px solid #0f172a !important; }
+                                .report-table .slot-subject-text { font-size: 9.2pt !important; line-height: 1.15 !important; white-space: nowrap !important; }
+                                .report-table .slot-meta-text { font-size: 8.5pt !important; line-height: 1.12 !important; white-space: nowrap !important; }
+                                .report-table .slot-subject-text.lab-slot-text { font-size: 10.6pt !important; font-weight: 800 !important; }
+                                .report-table .slot-meta-text.lab-slot-meta { font-size: 9.2pt !important; font-weight: 700 !important; }
+                                .report-table td.empty-day-cell { background-color: #f1f5f9 !important; }
+                                .report-table td.empty-day-cell .empty-day-line { width: 80% !important; border-top: 1.8px solid #64748b !important; }
                                 .fw-bold { font-weight: bold !important; }
-                                .small { font-size: 7pt !important; }
+                                .small { font-size: 7.5pt !important; }
                                 * { -webkit-print-color-adjust: exact !important; color-adjust: exact !important; }
                                 .report-scroll-container { max-height: none !important; overflow: visible !important; }
                             }
@@ -829,9 +1033,11 @@ const MyTimetable = () => {
                                                 <th className="bg-light text-dark fw-bold" style={{ width: '60px', fontSize: '1rem' }}>Day</th>
                                                 {group.isMasterGrid && <th className="bg-light text-start text-dark fw-bold" style={{ width: '150px', fontSize: '1rem' }}>Class</th>}
                                                 {schema.slots.map(s => (
-                                                    <th key={s.id} className="text-dark fw-bold">
-                                                        <div className="fw-bold" style={{ fontSize: '0.8rem' }}>{s.slot_type === 'break' ? 'BREAK' : `P${s.slot_order}`}</div>
-                                                        <div className="small text-dark fw-bold">{s.start_time.substring(0, 5)}</div>
+                                                    <th key={s.id} className="text-dark fw-bold px-1 py-2">
+                                                        <div className="fw-bold" style={{ fontSize: '0.85rem' }}>{s.slot_type === 'break' ? 'BREAK' : `P${s.slot_order}`}</div>
+                                                        <div className="text-dark fw-bold text-nowrap" style={{ fontSize: '0.76rem' }}>
+                                                            {s.start_time.substring(0, 5)}{s.end_time ? `-${s.end_time.substring(0, 5)}` : ''}
+                                                        </div>
                                                     </th>
                                                 ))}
                                                 {group.isMasterGrid && <th className="bg-light text-dark fw-bold" style={{ width: '80px' }}>Room</th>}
@@ -845,8 +1051,12 @@ const MyTimetable = () => {
                                                     return group.classes.map((cls, classIdx) => {
                                                         const isFirstClass = classIdx === 0;
                                                         const skipSlotIds = new Set();
+                                                        const dayHasSlots = cls.isMerged
+                                                            ? cls.allSectionIds.some(secId => group.entries.some(t => t.day_id === day.id && t.section_id === secId))
+                                                            : group.entries.some(t => t.day_id === day.id && t.section_id === cls.id);
+                                                        const isEmptyDay = !dayHasSlots;
                                                         return (
-                                                            <tr key={`${day.id}-${cls.id}`} className={dayIdx > 0 && classIdx === 0 ? "day-divider-row" : ""}>
+                                                            <tr key={`${day.id}-${cls.id}`} className={`${dayIdx > 0 && classIdx === 0 ? 'day-divider-row ' : ''}class-divider-row`}>
                                                                 {isFirstClass && (
                                                                     <td rowSpan={group.classes.length} className="bg-light p-0 align-top text-center" style={{ width: '60px' }}>
                                                                         <div style={{ position: 'sticky', top: '150px', writingMode: 'vertical-rl', transform: 'rotate(180deg)', fontWeight: 'bold', margin: 'auto', paddingTop: '60px', paddingBottom: '60px', fontSize: '1.4rem' }}>
@@ -870,17 +1080,10 @@ const MyTimetable = () => {
                                                                         }
                                                                         return null;
                                                                     }
-                                                                    const isLabByCredit = (e) => {
-                                                                        if (!e) return false;
-                                                                        const aType = String(e.allocation_type || '').toLowerCase();
-                                                                        const sType = String(e.subject_type || '').toLowerCase();
-                                                                        const pCredit = Number(e.p_credit || e.weekly_practicals || 0);
-                                                                        return aType === 'lab' || (aType !== 'theory' && (sType === 'lab' || sType === 'practical' || pCredit > 0 || Boolean(e.lab_group_id)));
-                                                                    };
                                                                     if (!cls.isMerged) {
                                                                         const cellEntries = group.entries.filter(t => t.day_id === day.id && t.slot_order === slot.slot_order && t.section_id === cls.id);
                                                                         let colSpan = 1;
-                                                                        const labEntry = cellEntries.find(e => isLabByCredit(e));
+                                                                        const labEntry = cellEntries.find(e => isLabEntry(e));
                                                                         if (labEntry) {
                                                                             const nextSlot = schema.slots[index + 1];
                                                                             if (nextSlot && nextSlot.slot_type !== 'break') {
@@ -895,50 +1098,78 @@ const MyTimetable = () => {
                                                                             }
                                                                         }
 
+                                                                        if (cellEntries.length === 0) {
+                                                                            return (
+                                                                                <td
+                                                                                    key={slot.id}
+                                                                                    colSpan={colSpan}
+                                                                                    data-empty-day={isEmptyDay ? '1' : undefined}
+                                                                                    className={`p-0 align-middle ${isEmptyDay ? 'empty-day-cell' : ''}`}
+                                                                                    style={{ minWidth: `${120 * colSpan}px`, height: '100%' }}
+                                                                                >
+                                                                                    {isEmptyDay && <div className="empty-day-line" aria-hidden="true"></div>}
+                                                                                </td>
+                                                                            );
+                                                                        }
+
                                                                         const firstEntry = cellEntries[0];
+                                                                        const firstIsLab = isLabEntry(firstEntry);
                                                                         const cellBgColor = firstEntry
-                                                                            ? (isLibraryEntry(firstEntry) ? '#e8f4f8' : isRemedialEntry(firstEntry) ? '#fff3e0' : isSelfLearningEntry(firstEntry) ? '#e8f4f8' : getSubjectColor(firstEntry.subject_code).bg)
+                                                                            ? (isLibraryEntry(firstEntry) ? '#e8f4f8' : isRemedialEntry(firstEntry) ? '#fff3e0' : isSelfLearningEntry(firstEntry) ? '#e8f4f8' : isEngageEntry(firstEntry) ? '#f3e8ff' : firstIsLab ? LAB_SLOT_STYLE.bg : getSubjectColor(firstEntry.subject_code).bg)
                                                                             : '';
                                                                         return (
-                                                                            <td key={slot.id} colSpan={colSpan} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
-                                                                                {cellEntries.length > 0 ? cellEntries.map((e, idx) => {
+                                                                            <td key={slot.id} colSpan={colSpan} data-is-lab={cellEntries.some(isLabEntry) ? '1' : undefined} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
+                                                                                {cellEntries.map((e, idx) => {
                                                                                     const isLib = isLibraryEntry(e);
                                                                                     const isRem = isRemedialEntry(e);
+                                                                                    const isSL = isSelfLearningEntry(e);
+                                                                                    const isEngage = isEngageEntry(e);
+                                                                                    const isLab = !isLib && !isRem && !isSL && !isEngage && isLabEntry(e);
                                                                                     const colorStyle = isLib
                                                                                         ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                                         : isRem
                                                                                             ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
-                                                                                            : getSubjectColor(e.subject_code);
-                                                                                    const isLab = !isLib && !isRem && isLabByCredit(e);
+                                                                                            : isSL
+                                                                                                ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                                : isEngage
+                                                                                                    ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
+                                                                                                    : isLab
+                                                                                                        ? LAB_SLOT_STYLE
+                                                                                                        : getSubjectColor(e.subject_code);
                                                                                     const baseName = e.subject_name || e.subject_code;
                                                                                     const shortName = getShortSubjectName(baseName);
-                                                                                    const labDisplayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
-                                                                                    
+                                                                                    const labDisplayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
+
                                                                                     const tags = [];
-                                                                                    if (!isLib && !isRem && Number(e.is_online) === 1) tags.push('ONLINE');
-                                                                                    if (!isLib && !isRem && isNptelSubject(e)) tags.push('MOOC');
+                                                                                    const isOnlineVirtual = String(e.teacher_name || '').trim().toLowerCase() === 'online' || String(e.teacher_short_name || '').trim().toUpperCase() === 'ONLINE';
+                                                                                    if (!isLib && !isRem && !isSL && !isEngage && (Number(e.is_online) === 1 || isOnlineVirtual)) tags.push('ONLINE');
+                                                                                    if (!isLib && !isRem && !isSL && !isEngage && isNptelSubject(e)) tags.push('MOOC');
                                                                                     const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
-                                                                                    const roomStr = isLib ? '' : (e.room_number && (isLab || e.room_number !== cls.room_number)) ? `[${e.room_number}]` : (e.room_number ? `[${e.room_number}]` : '');
-                                                                                    
-                                                                                    const shouldShowSecondRow = reportType !== 'teacher' || (!isLib && !isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) && roomStr);
-                                                                                    const secondRowText = reportType === 'teacher' 
-                                                                                        ? roomStr 
-                                                                                        : (isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : (e.teacher_short_name || 'N/A') + (roomStr ? ` ${roomStr}` : ''));
+                                                                                    const normalizeRoomKey = (rStr) => String(rStr || '').split(' - ')[0].trim().toUpperCase();
+                                                                                    const formattedRoom = isLib || isSL ? null : formatRoomName(e);
+                                                                                    const assignedHomeKeys = new Set((cls.home_room_names || []).map(normalizeRoomKey).filter(Boolean));
+                                                                                    const isSameAsHome = Boolean(formattedRoom && !formattedRoom.includes(' - ') && assignedHomeKeys.has(normalizeRoomKey(formattedRoom)));
+                                                                                    const visibleRoom = (formattedRoom && (isLab || !isSameAsHome)) ? formattedRoom : null;
+                                                                                    const teacherPart = reportType === 'teacher'
+                                                                                        ? ''
+                                                                                        : (isRem ? 'Class Teacher' : isOnlineVirtual ? 'Online' : (isSL || isLib) ? '' : (e.teacher_short_name || 'N/A'));
+                                                                                    const shouldShowSecondRow = Boolean(teacherPart || visibleRoom);
 
                                                                                     return (
-                                                                                        <div key={idx} className={`p-0 px-1 ${idx < cellEntries.length - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`} style={{ minHeight: '32px', overflow: 'hidden' }}>
-                                                                                            <div className="fw-bold text-truncate d-block" style={{ color: colorStyle.text, fontSize: '13px', maxWidth: '100%' }} title={baseName}>
-                                                                                                {labDisplayName}
-                                                                                                {tags.length > 0 && <span className="text-primary ms-1">{tagStr}</span>}
+                                                                                        <div key={idx} data-is-lab={isLab ? '1' : undefined} className={`p-0 px-1 ${idx < cellEntries.length - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`} style={{ minHeight: '34px', backgroundColor: colorStyle.bg }}>
+                                                                                            <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} style={{ color: colorStyle.text }} title={baseName}>
+                                                                                                <span>{labDisplayName}</span>
+                                                                                                {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
                                                                                             </div>
                                                                                             {shouldShowSecondRow && (
-                                                                                                <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '12px', maxWidth: '100%' }} title={secondRowText}>
-                                                                                                    {secondRowText}
+                                                                                                <div className={`text-dark fw-bold slot-meta-text ${isLab ? 'lab-slot-meta' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} title={isRem ? 'Class Teacher' : e.teacher_name}>
+                                                                                                    {teacherPart && <span>{teacherPart}</span>}
+                                                                                                    {visibleRoom && <span>{renderRoomBadge(visibleRoom)}</span>}
                                                                                                 </div>
                                                                                             )}
                                                                                         </div>
                                                                                     );
-                                                                                }) : null}
+                                                                                })}
                                                                             </td>
                                                                         );
                                                                     }
@@ -949,7 +1180,8 @@ const MyTimetable = () => {
                                                                     );
 
                                                                     let colSpan = 1;
-                                                                    const labEntry = allEntries.find(e => isLabByCredit(e));
+                                                                    let pairedNextSlot = null;
+                                                                    const labEntry = allEntries.find(e => isLabEntry(e));
                                                                     if (labEntry) {
                                                                         const nextSlot = schema.slots[index + 1];
                                                                         if (nextSlot && nextSlot.slot_type !== 'break') {
@@ -959,86 +1191,163 @@ const MyTimetable = () => {
                                                                                     t.day_id === day.id && t.section_id === secId && t.time_slot_id === nextSlot.id
                                                                                 )
                                                                             );
-                                                                            if (hasNextSlot) { colSpan = 2; skipSlotIds.add(nextSlot.id); }
+                                                                            if (hasNextSlot) { colSpan = 2; pairedNextSlot = nextSlot; skipSlotIds.add(nextSlot.id); }
                                                                         }
                                                                     }
 
                                                                     if (allEntries.length === 0) {
-                                                                        return <td key={slot.id} colSpan={colSpan} className="p-0" style={{ minWidth: `${120 * colSpan}px` }}></td>;
+                                                                        return (
+                                                                            <td
+                                                                                key={slot.id}
+                                                                                colSpan={colSpan}
+                                                                                data-empty-day={isEmptyDay ? '1' : undefined}
+                                                                                className={`p-0 align-middle ${isEmptyDay ? 'empty-day-cell' : ''}`}
+                                                                                style={{ minWidth: `${120 * colSpan}px` }}
+                                                                            >
+                                                                                {isEmptyDay && <div className="empty-day-line" aria-hidden="true"></div>}
+                                                                            </td>
+                                                                        );
                                                                     }
 
-                                                                    const cleanName = (name) => String(name || '').replace(/^(SEC|MDC|VAC|AEC|C|M|DSE|GE|CC|DSC)[-\s\d:]+/i, '').trim().toLowerCase();
-                                                                    const subjectMap = new Map();
-                                                                    allEntries.forEach(e => {
-                                                                        const key = `${cleanName(e.subject_name || e.subject_code)}_${e.teacher_id}_${e.room_id}`;
-                                                                        if (!subjectMap.has(key)) subjectMap.set(key, []);
-                                                                        subjectMap.get(key).push(e);
+                                                                    const nextAllRaw = pairedNextSlot
+                                                                        ? cls.allSectionIds.flatMap(secId =>
+                                                                            group.entries.filter(t => t.day_id === day.id && t.slot_order === pairedNextSlot.slot_order && t.section_id === secId)
+                                                                        )
+                                                                        : [];
+                                                                    const { useTwoColSubGrid, items: mergedItems } = buildMergedSlotLayout({
+                                                                        allEntries,
+                                                                        nextAllRaw,
+                                                                        allSectionIds: cls.allSectionIds,
+                                                                        pairedNextSlot,
+                                                                        isLabFn: isLabEntry,
                                                                     });
 
-                                                                    const cards = Array.from(subjectMap.entries()).map(([subjectId, entries], cardIdx) => {
+                                                                    const renderMergedDash = (dashKey, gridCol = null, gridRow = null, addBorderBottom = false) => (
+                                                                        <div
+                                                                            key={dashKey}
+                                                                            data-grid-row={gridRow || undefined}
+                                                                            className={`d-flex align-items-center justify-content-center ${addBorderBottom ? 'border-bottom border-dark-subtle' : ''}`}
+                                                                            style={{
+                                                                                minHeight: '22px',
+                                                                                backgroundColor: '#f8fafc',
+                                                                                ...(gridCol ? { gridColumn: gridCol } : {}),
+                                                                                ...(gridRow ? { gridRow } : {}),
+                                                                            }}
+                                                                            title="No class scheduled for this section in this slot"
+                                                                        >
+                                                                            <div style={{ width: '42%', height: 0, minHeight: 0, borderTop: '2px solid #64748b', borderRadius: '2px' }} />
+                                                                        </div>
+                                                                    );
+
+                                                                    const renderReportCard = (entries, cardKey, gridCol = null, gridRow = null, addBorderBottom = false) => {
                                                                         const e0 = entries[0];
                                                                         const isLib = isLibraryEntry(e0);
                                                                         const isRem = isRemedialEntry(e0);
+                                                                        const isSL0 = isSelfLearningEntry(e0);
+                                                                        const isEngage0 = isEngageEntry(e0);
+                                                                        const isLab = !isLib && !isRem && !isSL0 && !isEngage0 && isLabEntry(e0);
                                                                         const colorStyle = isLib
                                                                             ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
                                                                             : isRem
                                                                                 ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
-                                                                                : getSubjectColor(e0.subject_code);
-                                                                        const isLab = !isLib && !isRem && isLabByCredit(e0);
+                                                                                : isSL0
+                                                                                    ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                    : isEngage0
+                                                                                        ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
+                                                                                        : isLab
+                                                                                            ? LAB_SLOT_STYLE
+                                                                                            : getSubjectColor(e0.subject_code);
                                                                         const baseName0 = e0.subject_name || e0.subject_code;
                                                                         const shortName = getShortSubjectName(baseName0);
-                                                                        const displayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
+                                                                        const displayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL0 ? 'Self Learning' : isEngage0 ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e0.subject_code || e0.subject_name || ''));
                                                                         const isShared = entries.length === cls.allSectionIds.length;
-                                                                        const rooms = [...new Set(entries.map(e => e.room_number).filter(Boolean))];
-
-                                                                        const homeRooms = cls.room_number ? cls.room_number.split(' / ') : [];
-                                                                        const isHomeRoom = rooms.length > 0 && rooms.every(r => homeRooms.includes(r));
-                                                                        const shouldShowRoom = !isShared || !isHomeRoom;
+                                                                        const rooms = [...new Set(entries.map(e => formatRoomName(e)).filter(Boolean))];
+                                                                        const normalizeRoomKey0 = (rStr) => String(rStr || '').split(' - ')[0].trim().toUpperCase();
+                                                                        const homeRooms = cls.home_room_names || (cls.room_number ? cls.room_number.split(' / ') : []);
+                                                                        const assignedHomeKeys0 = new Set(homeRooms.map(normalizeRoomKey0).filter(Boolean));
 
                                                                         const tags = [];
-                                                                        if (!isLib && !isRem && Number(e0.is_online) === 1) tags.push('ONLINE');
-                                                                        if (!isLib && !isRem && isNptelSubject(e0)) tags.push('MOOC');
+                                                                        const isOnlineVirtual0 = String(e0.teacher_name || '').trim().toLowerCase() === 'online' || String(e0.teacher_short_name || '').trim().toUpperCase() === 'ONLINE';
+                                                                        if (!isLib && !isRem && !isSL0 && !isEngage0 && (Number(e0.is_online) === 1 || isOnlineVirtual0)) tags.push('ONLINE');
+                                                                        if (!isLib && !isRem && !isSL0 && !isEngage0 && isNptelSubject(e0)) tags.push('MOOC');
                                                                         const tagStr = tags.length > 0 ? ` {${tags.join(', ')}}` : '';
 
-                                                                        const roomStr = isLib ? '' : (rooms.length > 0 && shouldShowRoom 
-                                                                            ? (isShared ? `[${rooms.join(', ')}]` : `[${rooms.join('] [')}]`) 
-                                                                            : (rooms.length > 0 ? `[${rooms[0]}]` : ''));
-
-                                                                        const shouldShowSecondRow = reportType !== 'teacher' || (!isLib && !isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) && roomStr);
-                                                                        const secondRowText = reportType === 'teacher' 
-                                                                            ? roomStr 
-                                                                            : (isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : (e0.teacher_short_name || 'N/A') + (roomStr ? ` ${roomStr}` : ''));
+                                                                        const displayRooms = (isLib || isSL0) ? [] : rooms.filter(r => {
+                                                                            if (isLab) return true;
+                                                                            if (r.includes(' - ')) return true;
+                                                                            if (!isShared && assignedHomeKeys0.size > 1) return true;
+                                                                            return !assignedHomeKeys0.has(normalizeRoomKey0(r));
+                                                                        });
+                                                                        const teacherPart0 = reportType === 'teacher'
+                                                                            ? ''
+                                                                            : (isRem ? 'Class Teacher' : isOnlineVirtual0 ? 'Online' : (isSL0 || isLib) ? '' : (e0.teacher_short_name || 'N/A'));
+                                                                        const shouldShowSecondRow0 = Boolean(teacherPart0 || displayRooms.length > 0);
 
                                                                         return (
-                                                                            <div key={cardIdx} className={`p-0 px-1 ${cardIdx < subjectMap.size - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
-                                                                                style={{ minHeight: '32px', overflow: 'hidden' }}>
-                                                                                <div className="fw-bold text-truncate d-block" style={{ color: colorStyle.text, fontSize: '13px', maxWidth: '100%' }} title={baseName0}>
-                                                                                    {displayName}
-                                                                                    {tags.length > 0 && <span className="text-primary ms-1">{tagStr}</span>}
+                                                                            <div key={cardKey} data-is-lab={isLab ? '1' : undefined} data-grid-row={gridRow || undefined} className={`p-0 px-1 ${addBorderBottom ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
+                                                                                style={{ minHeight: '34px', backgroundColor: colorStyle.bg, ...(gridCol ? { gridColumn: gridCol } : {}), ...(gridRow ? { gridRow } : {}) }}>
+                                                                                <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} style={{ color: colorStyle.text }} title={baseName0}>
+                                                                                    <span>{displayName}</span>
+                                                                                    {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
                                                                                 </div>
-                                                                                {shouldShowSecondRow && (
-                                                                                    <div className="text-dark fw-bold text-truncate d-block" style={{ fontSize: '12px', maxWidth: '100%' }} title={secondRowText}>
-                                                                                        {secondRowText}
+                                                                                {shouldShowSecondRow0 && (
+                                                                                    <div className={`text-dark fw-bold slot-meta-text ${isLab ? 'lab-slot-meta' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} title={isRem ? 'Class Teacher' : e0.teacher_name}>
+                                                                                        {teacherPart0 && <span>{teacherPart0}</span>}
+                                                                                        {displayRooms.length > 0 && (
+                                                                                            <span>
+                                                                                                {displayRooms.map((r, ri) => <React.Fragment key={ri}>{ri > 0 ? ' ' : ''}{renderRoomBadge(r)}</React.Fragment>)}
+                                                                                            </span>
+                                                                                        )}
                                                                                     </div>
                                                                                 )}
                                                                             </div>
                                                                         );
-                                                                    });
+                                                                    };
 
-                                                                    const firstCardEntry = Array.from(subjectMap.values())[0]?.[0];
-                                                                    const cellBgColor = firstCardEntry
-                                                                        ? (isLibraryEntry(firstCardEntry) ? '#e8f4f8' : isRemedialEntry(firstCardEntry) ? '#fff3e0' : isSelfLearningEntry(firstCardEntry) ? '#e8f4f8' : getSubjectColor(firstCardEntry.subject_code).bg)
-                                                                        : '';
+                                                                    const cards = useTwoColSubGrid ? (
+                                                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', height: '100%' }}>
+                                                                            {mergedItems.map((item) =>
+                                                                                item.type === 'dash'
+                                                                                    ? renderMergedDash(item.key, item.gridCol, item.gridRow, false)
+                                                                                    : renderReportCard(item.entries, item.key, item.gridCol, item.gridRow, false)
+                                                                            )}
+                                                                        </div>
+                                                                    ) : mergedItems.map((item, cardIdx) =>
+                                                                        item.type === 'dash'
+                                                                            ? renderMergedDash(item.key, null, null, cardIdx < mergedItems.length - 1)
+                                                                            : renderReportCard(item.entries, item.key, null, null, cardIdx < mergedItems.length - 1)
+                                                                    );
+
+                                                                    const firstCardItem = mergedItems.find(it => it.type === 'card');
+                                                                    const firstCardEntry = firstCardItem?.entries?.[0];
+                                                                    const firstCardIsLab = isLabEntry(firstCardEntry);
+                                                                    const cellBgColor = mergedItems[0]?.type === 'dash'
+                                                                        ? '#f8fafc'
+                                                                        : (firstCardEntry
+                                                                            ? (isLibraryEntry(firstCardEntry) ? '#e8f4f8' : isRemedialEntry(firstCardEntry) ? '#fff3e0' : isSelfLearningEntry(firstCardEntry) ? '#e8f4f8' : isEngageEntry(firstCardEntry) ? '#f3e8ff' : firstCardIsLab ? LAB_SLOT_STYLE.bg : getSubjectColor(firstCardEntry.subject_code).bg)
+                                                                            : '');
 
                                                                     return (
-                                                                        <td key={slot.id} colSpan={colSpan} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
+                                                                        <td key={slot.id} colSpan={colSpan} data-is-lab={allEntries.some(isLabEntry) ? '1' : undefined} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
                                                                             {cards}
                                                                         </td>
                                                                     );
                                                                 })}
-                                                                <td className="bg-light text-center fw-bold align-middle text-muted">{cls.room_number}</td>
+                                                                <td className="bg-light text-center fw-bold align-middle text-muted">
+                                                                    {cls.isOnline || cls.room_number === 'Online' ? <span className="text-primary fw-bold">Online</span> : renderHomeRoomLabel(cls.room_number)}
+                                                                </td>
                                                                 <td className="bg-light text-center align-middle">
-                                                                    <span className={cls.strength > cls.capacity && cls.capacity > 0 ? 'text-danger fw-bold' : ''}>{cls.strength}</span> / {cls.capacity || '-'}
+                                                                    {cls.isOnline ? (
+                                                                        <span className="fw-semibold text-dark d-inline-flex align-items-center justify-content-center gap-1" title="Online Class (No Physical Room Capacity Limit)">
+                                                                            <span>{cls.strength} /</span>
+                                                                            <span className="d-none">×</span>
+                                                                            <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle' }}>
+                                                                                <path d="M2.2 2.2L9.8 9.8M9.8 2.2L2.2 9.8" stroke="#dc2626" strokeWidth="2.1" strokeLinecap="round" />
+                                                                            </svg>
+                                                                        </span>
+                                                                    ) : (
+                                                                        <><span className={cls.strength > cls.capacity && cls.capacity > 0 ? 'text-danger fw-bold' : ''}>{cls.strength}</span> / {cls.capacity || '-'}</>
+                                                                    )}
                                                                 </td>
                                                             </tr>
                                                         );
@@ -1047,23 +1356,28 @@ const MyTimetable = () => {
                                             ) : (
                                                 schema.days.map(day => {
                                                     const skipSlotIds = new Set();
+                                                    const dayHasSlots = group.entries.some(t => t.day_id === day.id);
+                                                    const isEmptyDay = !dayHasSlots;
                                                     return (
-                                                        <tr key={day.id}>
+                                                        <tr key={day.id} className="class-divider-row">
                                                             <td className="fw-bold bg-light">{day.name}</td>
                                                             {schema.slots.map((slot, index) => {
                                                                 if (skipSlotIds.has(slot.id)) return null;
 
                                                                 if (slot.slot_type === 'break') {
-                                                                    return <td key={slot.id} className="bg-light text-muted small">LUNCH</td>;
+                                                                    return <td key={slot.id} className="bg-light text-muted fw-bold small">LUNCH</td>;
                                                                 }
                                                                 const cellEntries = group.entries.filter(t => t.day_id === day.id && t.slot_order === slot.slot_order);
 
                                                                 let colSpan = 1;
-                                                                const labEntry = cellEntries.find(e => e.lab_group_id);
+                                                                const labEntry = cellEntries.find(e => isLabEntry(e));
                                                                 if (labEntry) {
                                                                     const nextSlot = schema.slots[index + 1];
                                                                     if (nextSlot && nextSlot.slot_type !== 'break') {
-                                                                        const hasNextSlot = group.entries.some(t => t.lab_group_id === labEntry.lab_group_id && t.day_id === day.id && t.time_slot_id === nextSlot.id);
+                                                                        const hasNextSlot = group.entries.some(t =>
+                                                                            ((labEntry.lab_group_id && t.lab_group_id === labEntry.lab_group_id) || t.subject_id === labEntry.subject_id) &&
+                                                                            t.day_id === day.id && t.time_slot_id === nextSlot.id
+                                                                        );
                                                                         if (hasNextSlot) {
                                                                             colSpan = 2;
                                                                             skipSlotIds.add(nextSlot.id);
@@ -1071,41 +1385,64 @@ const MyTimetable = () => {
                                                                     }
                                                                 }
 
+                                                                if (cellEntries.length === 0) {
+                                                                    return (
+                                                                        <td
+                                                                            key={slot.id}
+                                                                            colSpan={colSpan}
+                                                                            data-empty-day={isEmptyDay ? '1' : undefined}
+                                                                            className={`p-1 ${isEmptyDay ? 'empty-day-cell' : ''}`}
+                                                                            style={{ minWidth: `${120 * colSpan}px` }}
+                                                                        >
+                                                                            {isEmptyDay && <div className="empty-day-line" aria-hidden="true"></div>}
+                                                                        </td>
+                                                                    );
+                                                                }
+
                                                                 return (
-                                                                    <td key={slot.id} colSpan={colSpan} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>
-                                                                        {cellEntries.length > 0 ? cellEntries.map((e, idx) => {
+                                                                    <td key={slot.id} colSpan={colSpan} data-is-lab={cellEntries.some(isLabEntry) ? '1' : undefined} className="p-1" style={{ minWidth: `${120 * colSpan}px` }}>
+                                                                        {cellEntries.map((e, idx) => {
                                                                             const isLib = isLibraryEntry(e);
                                                                             const isRem = isRemedialEntry(e);
-                                                                            const colorStyle = isLib 
-                                                                                ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' } 
-                                                                                : isRem 
-                                                                                    ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' } 
-                                                                                    : getSubjectColor(e.subject_code);
-                                                                            const isLab = !isLib && !isRem && (e.subject_type === 'lab' || (e.subject_type === 'both' && e.lab_group_id));
-                                                                            
+                                                                            const isSL = isSelfLearningEntry(e);
+                                                                            const isEngage = isEngageEntry(e);
+                                                                            const isLab = !isLib && !isRem && !isSL && !isEngage && isLabEntry(e);
+                                                                            const colorStyle = isLib
+                                                                                ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                : isRem
+                                                                                    ? { bg: '#fff3e0', border: '#ffcc80', text: '#e65100' }
+                                                                                    : isSL
+                                                                                        ? { bg: '#e8f4f8', border: '#90cce0', text: '#1a6b8a' }
+                                                                                        : isEngage
+                                                                                            ? { bg: '#f3e8ff', border: '#c4b5fd', text: '#5b21b6' }
+                                                                                            : isLab
+                                                                                                ? LAB_SLOT_STYLE
+                                                                                                : getSubjectColor(e.subject_code);
+
                                                                             const baseName = e.subject_name || e.subject_code;
                                                                             const shortName = getShortSubjectName(baseName);
-                                                                            const labDisplayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) ? 'Self Learning' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
+                                                                            const labDisplayName = isLib ? 'Library' : isRem ? 'REMEDIAL' : isSL ? 'Self Learning' : isEngage ? 'Engage Class' : (isLab ? (String(shortName || '').toLowerCase().includes('lab') ? shortName : `${shortName} Lab`) : (e.subject_code || e.subject_name || ''));
 
                                                                             const shouldShowTeacher = reportType !== 'teacher';
-                                                                            const teacherText = isRem ? 'Class Teacher' : (isSelfLearningEntry(typeof e !== 'undefined' ? e : (typeof e0 !== 'undefined' ? e0 : (typeof entry !== 'undefined' ? entry : null))) || isLib) ? '' : (isLab ? (e.teacher_name || e.teacher_short_name) : e.teacher_short_name);
+                                                                            const isOnlineVirtual = String(e.teacher_name || '').trim().toLowerCase() === 'online' || String(e.teacher_short_name || '').trim().toUpperCase() === 'ONLINE';
+                                                                            const teacherText = isRem ? 'Class Teacher' : (isSL || isLib) ? '' : (isLab ? (e.teacher_name || e.teacher_short_name) : e.teacher_short_name);
                                                                             const classLabel = reportType === 'teacher' ? formatTeacherClassLabel(e) : '';
 
                                                                             return (
-                                                                                <div key={idx} className={`p-2 rounded ${idx < cellEntries.length - 1 ? 'mb-2' : ''} h-100 d-flex flex-column justify-content-center`} style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '60px' }}>
-                                                                                    <div className="fw-bold" style={{ color: colorStyle.text, fontSize: '12px' }}>{labDisplayName}</div>
+                                                                                <div key={idx} data-is-lab={isLab ? '1' : undefined} className={`p-2 rounded ${idx < cellEntries.length - 1 ? 'mb-2' : ''} h-100 d-flex flex-column justify-content-center`} style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '60px' }}>
+                                                                                    <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''}`} style={{ color: colorStyle.text }}>{labDisplayName}</div>
                                                                                     {reportType === 'teacher' && classLabel && (
-                                                                                        <div className="fw-bold text-dark mt-1" style={{ fontSize: '11.5px', lineHeight: '1.25' }}>{classLabel}</div>
+                                                                                        <div className={`fw-bold text-dark mt-1 slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`}>{classLabel}</div>
                                                                                     )}
-                                                                                    {!isLib && shouldShowTeacher && (
-                                                                                        <div className="fw-bold text-dark" style={{ fontSize: '13px' }}>{teacherText}</div>
+                                                                                    {!isLib && !isSL && !isOnlineVirtual && shouldShowTeacher && (
+                                                                                        <div className={`fw-bold text-dark slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`}>{teacherText}</div>
                                                                                     )}
                                                                                     {e.room_number && (
-                                                                                        <div className="fw-bold mt-1" style={{ color: colorStyle.text, fontSize: '12px' }}>
+                                                                                        <div className={`fw-bold mt-1 slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`} style={{ color: colorStyle.text }}>
                                                                                             {reportType === 'teacher' ? renderTeacherRoomBadge(e) : renderRoomBadge(formatRoomName(e))}
                                                                                         </div>
                                                                                     )}
-                                                                                    {Number(e.is_online) === 1 && (
+                                                                                    {(Number(e.is_online) === 1 || isOnlineVirtual) && (
                                                                                         <span className="badge bg-primary text-white mt-1 d-inline-block shadow-sm" style={{ fontSize: '9px', width: 'fit-content', margin: '0 auto' }}>
                                                                                             <i className="bi bi-wifi me-1"></i>ONLINE
                                                                                         </span>
@@ -1117,7 +1454,7 @@ const MyTimetable = () => {
                                                                                     )}
                                                                                 </div>
                                                                             );
-                                                                        }) : null}
+                                                                        })}
                                                                     </td>
                                                                 );
                                                             })}
@@ -1127,6 +1464,17 @@ const MyTimetable = () => {
                                             )}
                                         </tbody>
                                     </table>
+                                    {(() => {
+                                        const legendText = getGroupFacultyLegend(group);
+                                        if (!legendText) return null;
+                                        return (
+                                            <div className="mt-2 p-2 bg-light border rounded" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                                                <div className="fw-bold text-dark" style={{ fontSize: '11px', whiteSpace: 'normal', wordWrap: 'break-word' }}>
+                                                    {legendText}
+                                                </div>
+                                            </div>
+                                        );
+                                    })()}
                                     {(() => {
                                         const nptelSubjects = Array.from(new Set(
                                             (group.entries || [])
