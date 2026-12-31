@@ -16,6 +16,7 @@ import ElectiveSplitConfigurator from '../../components/classes/ElectiveSplitCon
 const Classes = () => {
     const { user } = useAuth();
     const isDeptAdmin = ['DEPARTMENT_ADMIN', 'FACULTY'].includes(user?.role);
+    const isFaculty = user?.role === 'FACULTY';
     const [classes, setClasses] = useState([]);
     const [departments, setDepartments] = useState([]);
     const [sessions, setSessions] = useState([]);
@@ -430,12 +431,14 @@ const Classes = () => {
         {
             label: (
                 <div className="d-flex align-items-center">
-                    <input
-                        type="checkbox"
-                        className="form-check-input me-3"
-                        onChange={handleSelectAll}
-                        checked={selectedIds.length === classes.length && classes.length > 0}
-                    />
+                    {!isFaculty && (
+                        <input
+                            type="checkbox"
+                            className="form-check-input me-3"
+                            onChange={handleSelectAll}
+                            checked={selectedIds.length === classes.length && classes.length > 0}
+                        />
+                    )}
                     <span className="text-muted fw-semibold">#</span>
                 </div>
             ),
@@ -597,18 +600,20 @@ const Classes = () => {
                     <span className="d-none d-sm-inline">Merge Sections</span>
                     <span className="d-sm-none">Merge</span>
                 </button>
-                {selectedIds.length > 0 && (
+                {!isFaculty && selectedIds.length > 0 && (
                     <button onClick={handleBulkDelete} className="btn btn-sm btn-danger rounded-pill shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap">
                         <i className="bi bi-trash me-1"></i>
                         <span className="d-none d-sm-inline">Delete Selected ({selectedIds.length})</span>
                         <span className="d-sm-none">Del ({selectedIds.length})</span>
                     </button>
                 )}
-                <button onClick={handleDeleteByDepartment} className="btn btn-sm btn-outline-danger rounded-pill shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap">
-                    <i className="bi bi-trash3 me-1"></i>
-                    <span className="d-none d-sm-inline">Delete by Department</span>
-                    <span className="d-sm-none">Delete</span>
-                </button>
+                {!isFaculty && (
+                    <button onClick={handleDeleteByDepartment} className="btn btn-sm btn-outline-danger rounded-pill shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap">
+                        <i className="bi bi-trash3 me-1"></i>
+                        <span className="d-none d-sm-inline">Delete by Department</span>
+                        <span className="d-sm-none">Delete</span>
+                    </button>
+                )}
                 <button onClick={() => { setBulkFile(null); setBulkErrors(null); setBulkSummary(null); setShowBulkUpload(true); }} className="btn btn-sm btn-primary rounded-pill shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap">
                     <i className="bi bi-cloud-upload me-1"></i>
                     <span className="d-none d-sm-inline">Bulk Upload Classes</span>
@@ -704,12 +709,14 @@ const Classes = () => {
                         <tr key={cls.id}>
                             <td className="ps-4">
                                 <div className="d-flex align-items-center">
-                                    <input
-                                        type="checkbox"
-                                        className="form-check-input me-3"
-                                        checked={selectedIds.includes(cls.id)}
-                                        onChange={() => handleSelect(cls.id)}
-                                    />
+                                    {!isFaculty && (
+                                        <input
+                                            type="checkbox"
+                                            className="form-check-input me-3"
+                                            checked={selectedIds.includes(cls.id)}
+                                            onChange={() => handleSelect(cls.id)}
+                                        />
+                                    )}
                                     <span className="text-muted fw-medium">{((page - 1) * 10) + (classes.indexOf(cls) + 1)}</span>
                                 </div>
                             </td>
@@ -762,7 +769,7 @@ const Classes = () => {
                             <td className="pe-4">
                                 <ActionButtons
                                     onEdit={() => openEditModal(cls)}
-                                    onDelete={() => handleDelete(cls.id, `${cls.program_name} ${cls.semester ? (cls.term_type === 'yearly' ? `Year ${cls.semester}` : `Sem ${cls.semester}`) : '(Year/Sem Not Set)'}`)}
+                                    onDelete={isFaculty ? undefined : () => handleDelete(cls.id, `${cls.program_name} ${cls.semester ? (cls.term_type === 'yearly' ? `Year ${cls.semester}` : `Sem ${cls.semester}`) : '(Year/Sem Not Set)'}`)}
                                 />
                             </td>
                         </tr>

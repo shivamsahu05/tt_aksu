@@ -19,8 +19,20 @@ export const getContacts = async (req, res) => {
                 u.username, 
                 u.role, 
                 u.email,
-                t.full_name as teacher_name,
-                t.designation,
+                COALESCE(
+                    t.full_name,
+                    (SELECT t2.full_name FROM teachers t2
+                     WHERE (u.email IS NOT NULL AND u.email != '' AND LOWER(TRIM(t2.email)) = LOWER(TRIM(u.email)))
+                        OR (u.mobile IS NOT NULL AND u.mobile != '' AND TRIM(t2.mobile) = TRIM(u.mobile))
+                     LIMIT 1)
+                ) as teacher_name,
+                COALESCE(
+                    t.designation,
+                    (SELECT t2.designation FROM teachers t2
+                     WHERE (u.email IS NOT NULL AND u.email != '' AND LOWER(TRIM(t2.email)) = LOWER(TRIM(u.email)))
+                        OR (u.mobile IS NOT NULL AND u.mobile != '' AND TRIM(t2.mobile) = TRIM(u.mobile))
+                     LIMIT 1)
+                ) as designation,
                 d.name as department_name,
                 cs.is_favourite,
                 cs.is_blocked,
@@ -63,19 +75,25 @@ export const getContacts = async (req, res) => {
             const lastMessage = contactMessages.length > 0 ? contactMessages[0] : null;
             const unreadCount = contactMessages.filter(m => m.sender_id === c.id && m.receiver_id === userId && !m.is_read).length;
             
-            // Generate full name fallback
-            let displayName = c.username;
-            if (c.role === 'SUPER_ADMIN') {
-                displayName = 'Super Admin';
-            } else if (c.teacher_name) {
-                displayName = c.teacher_name;
-            } else if (c.role === 'DEPARTMENT_ADMIN' && c.department_name) {
-                displayName = c.department_name + ' Admin';
-            }
+            // Never expose Super Admin / Department Admin login usernames to Faculty (or Super Admin username to Dept Admin)
+            const shouldMaskUsername =
+                (role === 'FACULTY' && (c.role === 'SUPER_ADMIN' || c.role === 'DEPARTMENT_ADMIN')) ||
+                (role === 'DEPARTMENT_ADMIN' && c.role === 'SUPER_ADMIN');
+
+            // Show real Name (from linked Teacher or matching email/mobile) for Super Admin & Dept Admin too;
+            // fall back to generic role/department label without leaking login username.
+            let displayName = c.teacher_name
+                ? c.teacher_name
+                : (c.role === 'SUPER_ADMIN'
+                    ? 'Super Admin'
+                    : (c.role === 'DEPARTMENT_ADMIN' && c.department_name
+                        ? `${c.department_name} Admin`
+                        : (shouldMaskUsername ? 'User' : c.username)));
 
             return {
                 id: c.id,
-                username: c.username,
+                username: shouldMaskUsername ? null : c.username,
+                isAdminContact: c.role === 'SUPER_ADMIN' || c.role === 'DEPARTMENT_ADMIN',
                 name: displayName,
                 role: c.role === 'SUPER_ADMIN' ? 'System Administrator' : (c.role === 'DEPARTMENT_ADMIN' ? 'Department Admin' : 'Faculty Member'),
                 department: c.department_name || '',
@@ -134,7 +152,31 @@ export const getMessages = async (req, res) => {
 export const sendMessage = async (req, res) => {
     try {
         const senderId = req.user.id;
-        const senderName = req.user.username;
+        let senderName = req.user.username;
+        const [senderMeta] = await db.query(`
+            SELECT u.role, d.name as department_name,
+                   COALESCE(
+                       t.full_name,
+                       (SELECT t2.full_name FROM teachers t2
+                        WHERE (u.email IS NOT NULL AND u.email != '' AND LOWER(TRIM(t2.email)) = LOWER(TRIM(u.email)))
+                           OR (u.mobile IS NOT NULL AND u.mobile != '' AND TRIM(t2.mobile) = TRIM(u.mobile))
+                        LIMIT 1)
+                   ) as teacher_name
+            FROM users u
+            LEFT JOIN teachers t ON u.teacher_id = t.id
+            LEFT JOIN departments d ON u.department_id = d.id
+            WHERE u.id = ? LIMIT 1
+        `, [senderId]);
+        if (senderMeta.length > 0) {
+            const sm = senderMeta[0];
+            if (sm.teacher_name) {
+                senderName = sm.teacher_name;
+            } else if (sm.role === 'SUPER_ADMIN') {
+                senderName = 'Super Admin';
+            } else if (sm.role === 'DEPARTMENT_ADMIN') {
+                senderName = sm.department_name ? `${sm.department_name} Admin` : 'Department Admin';
+            }
+        }
         const { receiverId, message } = req.body;
 
         if (!receiverId || !message || message.trim() === '') {

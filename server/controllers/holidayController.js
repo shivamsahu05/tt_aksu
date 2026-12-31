@@ -180,11 +180,15 @@ export const getHolidays = async (req, res) => {
             params.push(yr, yr);
         }
 
-        if (req.user && req.user.role === 'DEPARTMENT_ADMIN') {
+        if (req.user && (req.user.role === 'DEPARTMENT_ADMIN' || req.user.role === 'FACULTY')) {
             const deptId = req.departmentId || req.user.department_id;
-            // Department admin sees universal holidays (NULL) + their own department's holidays
-            query += ' AND (h.department_id IS NULL OR h.department_id = ?)';
-            params.push(deptId);
+            if (deptId) {
+                // Department admin / delegated faculty sees universal holidays (NULL) + their own department's holidays
+                query += ' AND (h.department_id IS NULL OR h.department_id = ?)';
+                params.push(deptId);
+            } else {
+                query += ' AND h.department_id IS NULL';
+            }
         } else if (department_id !== undefined && department_id !== '') {
             if (department_id === 'null' || department_id === 'global') {
                 query += ' AND h.department_id IS NULL';
@@ -560,7 +564,7 @@ export const checkHoliday = async (req, res) => {
         const params = [date];
 
         let deptId = null;
-        if (req.user?.role === 'DEPARTMENT_ADMIN') {
+        if (req.user?.role === 'DEPARTMENT_ADMIN' || req.user?.role === 'FACULTY') {
             deptId = req.departmentId || req.user.department_id || null;
         } else if (department_id && department_id !== 'null' && department_id !== 'global') {
             const parsed = parseInt(department_id);

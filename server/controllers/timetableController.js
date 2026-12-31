@@ -187,19 +187,39 @@ export const analyzePreGeneration = async (req, res, next) => {
 };
 
 
+// Helper: Fetch designated Lead HOD for a department with resolved full display name
+const getLeadHodForDepartment = async (departmentId) => {
+    if (!departmentId) return null;
+    const [rows] = await db.query(
+        `SELECT u.id, u.username,
+                COALESCE(
+                    t.full_name,
+                    (SELECT t2.full_name FROM teachers t2
+                     WHERE (u.email IS NOT NULL AND u.email != '' AND LOWER(TRIM(t2.email)) = LOWER(TRIM(u.email)))
+                        OR (u.mobile IS NOT NULL AND u.mobile != '' AND TRIM(t2.mobile) = TRIM(u.mobile))
+                     LIMIT 1),
+                    u.username
+                ) as display_name
+         FROM users u
+         LEFT JOIN teachers t ON u.teacher_id = t.id
+         WHERE u.department_id = ? AND u.role = 'DEPARTMENT_ADMIN' AND u.can_regenerate_timetable = 1 AND u.is_active = 1
+         LIMIT 1`,
+        [departmentId]
+    );
+    if (rows.length === 0) return null;
+    return {
+        id: rows[0].id,
+        username: rows[0].username,
+        display_name: rows[0].display_name || rows[0].username
+    };
+};
+
 // Helper: Evaluate timetable generation & re-generation eligibility for a user
 const evaluateGenerationAccess = async (user, { sessionId, departmentId = null, scope = 'department', targetId = null }) => {
     if (!user) return { canGenerate: false, isUnlimited: false, canManageGrants: false, reason: 'Unauthorized.' };
 
     if (user.role === 'SUPER_ADMIN') {
-        let leadHod = null;
-        if (departmentId) {
-            const [lh] = await db.query(
-                "SELECT id, username FROM users WHERE department_id = ? AND role = 'DEPARTMENT_ADMIN' AND can_regenerate_timetable = 1 AND is_active = 1 LIMIT 1",
-                [departmentId]
-            );
-            if (lh.length > 0) leadHod = lh[0];
-        }
+        const leadHod = await getLeadHodForDepartment(departmentId);
         return {
             canGenerate: true,
             isUnlimited: true,
@@ -248,11 +268,7 @@ const evaluateGenerationAccess = async (user, { sessionId, departmentId = null, 
         };
     }
 
-    const [leadRows] = await db.query(
-        "SELECT id, username, can_regenerate_timetable FROM users WHERE department_id = ? AND role = 'DEPARTMENT_ADMIN' AND can_regenerate_timetable = 1 AND is_active = 1 LIMIT 1",
-        [effectiveDeptId]
-    );
-    const leadHod = leadRows.length > 0 ? { id: leadRows[0].id, username: leadRows[0].username } : null;
+    const leadHod = await getLeadHodForDepartment(effectiveDeptId);
 
     // Fetch live flag from DB for safety
     const [uRows] = await db.query('SELECT can_regenerate_timetable, role FROM users WHERE id = ? LIMIT 1', [user.id]);
@@ -340,9 +356,10 @@ const evaluateGenerationAccess = async (user, { sessionId, departmentId = null, 
         };
     }
 
+    const leadHodName = leadHod ? (leadHod.display_name || leadHod.username) : '';
     const reason = initialUsed >= 1
-        ? `Your 1-time timetable generation permission is already used for this session. Manual edits are allowed, or ask Super Admin${leadHod ? ` / Lead HOD (${leadHod.username})` : ' / your department Lead HOD'} to grant re-generation permission.`
-        : `A timetable already exists for this department/session. Only Super Admin${leadHod ? ` or Lead HOD (${leadHod.username})` : ' or the designated Lead HOD'} can regenerate or grant re-generation permission.`;
+        ? `Your 1-time timetable generation permission is already used for this session. Manual edits are allowed, or ask Super Admin${leadHodName ? ` / Lead HOD (${leadHodName})` : ' / your department Lead HOD'} to grant re-generation permission.`
+        : `A timetable already exists for this department/session. Only Super Admin${leadHodName ? ` or Lead HOD (${leadHodName})` : ' or the designated Lead HOD'} can regenerate or grant re-generation permission.`;
 
     return {
         canGenerate: false,
@@ -402,7 +419,15 @@ export const getGenerationPermissions = async (req, res, next) => {
 
         const [users] = await db.query(`
             SELECT u.id, u.username, u.email, u.role, u.department_id, u.permissions, u.can_regenerate_timetable,
-                   COALESCE(t.full_name, u.username) as display_name, t.employee_code,
+                   COALESCE(
+                       t.full_name,
+                       (SELECT t2.full_name FROM teachers t2
+                        WHERE (u.email IS NOT NULL AND u.email != '' AND LOWER(TRIM(t2.email)) = LOWER(TRIM(u.email)))
+                           OR (u.mobile IS NOT NULL AND u.mobile != '' AND TRIM(t2.mobile) = TRIM(u.mobile))
+                        LIMIT 1),
+                       u.username
+                   ) as display_name,
+                   t.employee_code,
                    COALESCE(q.initial_used, 0) as initial_used,
                    COALESCE(q.grant_balance, 0) as grant_balance,
                    COALESCE(q.used_count, 0) as used_count,

@@ -38,12 +38,12 @@ router.post('/save-room-allocations', hasPermission('manage_classes', 'manage_ro
 router.get('/:id', getClassById);
 router.post('/bulk-upload', hasPermission('manage_classes'), uploadCSV.single('file'), bulkUploadClasses);
 router.post('/bulk-batch-upload', requireRole('SUPER_ADMIN'), uploadCSV.single('file'), bulkBatchUploadClasses);
-router.post('/bulk-delete', hasPermission('manage_classes'), bulkDeleteClasses);
+router.post('/bulk-delete', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), bulkDeleteClasses);
 router.post('/', hasPermission('manage_classes'), validateClass, createClass);
 router.post('/merge-sections', hasPermission('manage_classes'), mergeSections);
 router.post('/unmerge-sections', hasPermission('manage_classes'), unmergeSections);
 router.put('/sections/:id/strength', hasPermission('manage_classes', 'manage_room_allocator'), updateSectionStrength);
 router.put('/:id', hasPermission('manage_classes'), validateClass, updateClass);
-router.delete('/:id', hasPermission('manage_classes'), deleteClass);
+router.delete('/:id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), deleteClass);
 
 export default router;

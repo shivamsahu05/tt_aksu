@@ -113,7 +113,7 @@ const Login = () => {
             setUserEmail(result.email || '');
             setUserMobile(result.mobile || '');
 
-            // Priority 1: Email, Priority 2: SMS (Renflair), Priority 3: WhatsApp
+            // Priority 1: Email, Priority 2: SMS, Priority 3: WhatsApp
             if (channels.includes('email')) {
                 setSelectedChannel('email');
             } else if (channels.includes('sms')) {
@@ -251,8 +251,15 @@ const Login = () => {
             background: 'var(--app-bg)'
         }}>
             <Helmet>
-                <title>Login - TTMS | AKS University by Hackvitrasec Solutions</title>
-                <meta name="description" content="Secure login with Username, Password and Multi-Channel OTP (Email, SMS via Renflair, WhatsApp)." />
+                <title>AKS University Timetable Management System (AKSU TTMS) | Login — HackVitraSec Solutions</title>
+                <meta name="description" content="Official Smart Timetable Management System (AKSU TTMS) for AKS University, Satna. Access conflict-free class schedules, smart classroom and lab allocation, faculty timetables, and academic reports. Designed & developed by HackVitraSec Solutions." />
+                <meta name="keywords" content="AKS University Timetable, AKSU TTMS, AKS University Satna, Smart Timetable Management System, HackVitraSec Solutions, Academic Scheduling Portal, Faculty Timetable AKSU" />
+                <link rel="canonical" href="https://timetable-aksu.hackvitrasec.com/login" />
+                <meta property="og:title" content="AKS University Timetable Management System | HackVitraSec Solutions" />
+                <meta property="og:description" content="Official Smart Timetable & Academic Scheduling Portal for AKS University, Satna — Designed & Developed by HackVitraSec Solutions." />
+                <meta property="og:url" content="https://timetable-aksu.hackvitrasec.com/login" />
+                <meta name="twitter:title" content="AKS University Timetable Management System | HackVitraSec Solutions" />
+                <meta name="twitter:description" content="Official Smart Timetable & Academic Scheduling Portal for AKS University, Satna — Designed & Developed by HackVitraSec Solutions." />
             </Helmet>
 
             {/* Left Panel - Branding */}
@@ -309,7 +316,7 @@ const Login = () => {
                         marginBottom: '20px'
                     }}>
                         <div style={{ width: '6px', height: '6px', background: '#4ade80', borderRadius: '50%' }} />
-                        <span style={{ fontSize: '11.5px', color: 'rgba(255,255,255,0.8)', fontWeight: 500 }}>Multi-Factor Authentication</span>
+                        <span style={{ fontSize: '11.5px', color: 'rgba(255,255,255,0.85)', fontWeight: 500 }}>AKS University • Academic Portal</span>
                     </div>
                     <h1 style={{
                         fontFamily: 'Outfit, sans-serif',
@@ -319,21 +326,26 @@ const Login = () => {
                         Smart Timetable<br />
                         <span style={{ color: 'rgba(196, 181, 253, 1)' }}>Management</span>
                     </h1>
-                    <p style={{ color: 'rgba(255,255,255,0.65)', fontSize: '14px', lineHeight: 1.7, maxWidth: '340px' }}>
-                        A powerful platform for AKS University with 2-step verification via Email, SMS (Renflair Gateway), and WhatsApp.
+                    <p style={{ color: 'rgba(255,255,255,0.72)', fontSize: '14px', lineHeight: 1.7, maxWidth: '360px' }}>
+                        An intelligent academic scheduling platform for AKS University, Satna — engineered for conflict-free timetables, smart classroom &amp; lab allocation, and seamless department coordination.
                     </p>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '28px' }}>
-                        {['Email OTP (Primary)', 'Renflair SMS OTP', 'Role Security', 'Instant Verification'].map(f => (
-                            <div key={f} style={{
+                        {[
+                            { icon: 'bi-calendar2-check', label: 'Conflict-Free Scheduling' },
+                            { icon: 'bi-building-check', label: 'Smart Room & Lab Allocation' },
+                            { icon: 'bi-diagram-3', label: 'Multi-Department Sync' },
+                            { icon: 'bi-shield-lock', label: 'Role-Based Access' }
+                        ].map(f => (
+                            <div key={f.label} style={{
                                 background: 'rgba(255,255,255,0.08)',
-                                border: '1px solid rgba(255,255,255,0.12)',
+                                border: '1px solid rgba(255,255,255,0.14)',
                                 borderRadius: '6px',
-                                padding: '4px 12px',
-                                fontSize: '12px', color: 'rgba(255,255,255,0.8)'
+                                padding: '5px 12px',
+                                fontSize: '12px', color: 'rgba(255,255,255,0.88)'
                             }}>
-                                <i className="bi bi-shield-check me-1" style={{ color: '#818cf8', fontSize: '11px' }} />
-                                {f}
+                                <i className={`bi ${f.icon} me-1`} style={{ color: '#a5b4fc', fontSize: '11px' }} />
+                                {f.label}
                             </div>
                         ))}
                     </div>
@@ -579,7 +591,7 @@ const Login = () => {
                                     );
                                 })()}
 
-                                {/* PRIORITY 2: SMS OTP (Renflair Gateway) */}
+                                {/* PRIORITY 2: SMS OTP */}
                                 {(() => {
                                     const isSmsAvailable = availableChannels.includes('sms');
                                     const isSel = selectedChannel === 'sms' && isSmsAvailable;
@@ -617,7 +629,7 @@ const Login = () => {
                                             <div style={{ flex: 1, minWidth: 0 }}>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                                     <span style={{ fontWeight: 600, fontSize: '14px', color: 'var(--text-primary)' }}>
-                                                        SMS OTP (Renflair)
+                                                        SMS OTP
                                                     </span>
                                                     {isSmsAvailable ? (
                                                         <span style={{ fontSize: '10.5px', background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0', padding: '1px 8px', borderRadius: '999px', fontWeight: 600 }}>
@@ -642,7 +654,7 @@ const Login = () => {
                                     );
                                 })()}
 
-                                {/* PRIORITY 3: WHATSAPP OTP (Renflair Gateway) */}
+                                {/* PRIORITY 3: WHATSAPP OTP */}
                                 {(() => {
                                     const isWaAvailable = availableChannels.includes('whatsapp');
                                     const isSel = selectedChannel === 'whatsapp' && isWaAvailable;
@@ -680,7 +692,7 @@ const Login = () => {
                                             <div style={{ flex: 1, minWidth: 0 }}>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                                     <span style={{ fontWeight: 600, fontSize: '14px', color: 'var(--text-primary)' }}>
-                                                        WhatsApp OTP (Renflair)
+                                                        WhatsApp OTP
                                                     </span>
                                                     {isWaAvailable ? (
                                                         <span style={{ fontSize: '10.5px', background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0', padding: '1px 8px', borderRadius: '999px', fontWeight: 600 }}>
@@ -973,10 +985,10 @@ const Login = () => {
                             padding: '6px 12px'
                         }}>
                             <i className="bi bi-shield-check" style={{ color: 'var(--success)' }} />
-                            Renflair 256-bit Encrypted OTP Gateway
+                            256-bit End-to-End Encrypted Security
                         </div>
                         <div className="mt-3" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                            Developed by <a href="https://hackvitrasec.com/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--primary-600)', textDecoration: 'none', fontWeight: '500' }}>Hackvitrasec Solutions</a>
+                            Developed by <a href="https://hackvitrasec.com/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--primary-600)', textDecoration: 'none', fontWeight: '500' }}>HackVitraSec Solutions</a>
                         </div>
                     </div>
                 </div>

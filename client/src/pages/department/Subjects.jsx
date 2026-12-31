@@ -16,6 +16,7 @@ import { openSubjectsExcelExportModal } from '../../utils/subjectExcelExport';
 const Subjects = () => {
     const { user } = useAuth();
     const isDeptAdmin = ['DEPARTMENT_ADMIN', 'FACULTY'].includes(user?.role);
+    const isFaculty = user?.role === 'FACULTY';
     const [subjects, setSubjects] = useState([]);
     const [departments, setDepartments] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -624,7 +625,7 @@ const Subjects = () => {
     const isSomeSelected = subjects.some(s => selectedSubjects.includes(s.id));
 
     const columns = [
-        {
+        ...(isFaculty ? [] : [{
             label: (
                 <input
                     type="checkbox"
@@ -637,7 +638,7 @@ const Subjects = () => {
             ),
             className: 'text-center',
             headerStyle: { width: '45px' }
-        },
+        }]),
         { label: '#', className: 'text-center text-muted fw-semibold', headerStyle: { width: '50px' } },
         { label: 'Subject Info' },
         { label: 'Department' },
@@ -667,16 +668,18 @@ const Subjects = () => {
                         </div>
                         {/* Bottom Row: Actions */}
                         <div className="d-flex flex-wrap gap-2 align-items-center justify-content-start justify-content-md-end mt-1">
-                            {selectedSubjects.length > 0 && (
+                            {!isFaculty && selectedSubjects.length > 0 && (
                                 <button onClick={handleBulkDeleteSelected} className="btn btn-danger btn-sm rounded-pill px-3 shadow-sm text-nowrap animate__animated animate__fadeIn">
                                     <i className="bi bi-trash-fill me-1"></i> Delete ({selectedSubjects.length})
                                 </button>
                             )}
-                            <button onClick={handleDeleteByDepartment} className="btn btn-outline-danger btn-sm rounded-pill px-3 shadow-sm text-nowrap">
-                                <i className="bi bi-trash3 me-2"></i>
-                                <span className="d-none d-sm-inline">Delete by Dept</span>
-                                <span className="d-sm-none">Del Dept</span>
-                            </button>
+                            {!isFaculty && (
+                                <button onClick={handleDeleteByDepartment} className="btn btn-outline-danger btn-sm rounded-pill px-3 shadow-sm text-nowrap">
+                                    <i className="bi bi-trash3 me-2"></i>
+                                    <span className="d-none d-sm-inline">Delete by Dept</span>
+                                    <span className="d-sm-none">Del Dept</span>
+                                </button>
+                            )}
                             <button onClick={handleClearNptel} className="btn btn-outline-warning btn-sm rounded-pill px-3 shadow-sm text-nowrap" title="Clear NPTEL/Swayam flags from all subjects">
                                 <i className="bi bi-arrow-counterclockwise me-2"></i>
                                 <span className="d-none d-md-inline">Clear NPTEL / MOOC</span>
@@ -992,14 +995,16 @@ const Subjects = () => {
                     emptyIcon="bi-journal-x"
                     renderRow={(sub, idx) => (
                         <tr key={sub.id} className={sub.is_nptel === 1 ? 'table-danger bg-danger bg-opacity-10' : (sub.is_elective === 1 ? 'table-warning bg-opacity-10' : '')} style={sub.is_nptel === 1 ? { borderLeft: '4px solid #e11d48', backgroundColor: '#fff1f2' } : {}}>
-                            <td className="text-center align-middle" onClick={(e) => e.stopPropagation()}>
-                                <input
-                                    type="checkbox"
-                                    className="form-check-input"
-                                    checked={selectedSubjects.includes(sub.id)}
-                                    onChange={() => handleSelectOne(sub.id)}
-                                />
-                            </td>
+                            {!isFaculty && (
+                                <td className="text-center align-middle" onClick={(e) => e.stopPropagation()}>
+                                    <input
+                                        type="checkbox"
+                                        className="form-check-input"
+                                        checked={selectedSubjects.includes(sub.id)}
+                                        onChange={() => handleSelectOne(sub.id)}
+                                    />
+                                </td>
+                            )}
                             <td className="text-center align-middle text-muted small">
                                 {(page - 1) * 10 + idx + 1}
                             </td>
@@ -1039,7 +1044,7 @@ const Subjects = () => {
                             <td className="pe-4">
                                 <ActionButtons
                                     onEdit={() => openEditModal(sub)}
-                                    onDelete={() => handleDelete(sub.id, sub.full_name)}
+                                    onDelete={isFaculty ? undefined : () => handleDelete(sub.id, sub.full_name)}
                                 />
                             </td>
                         </tr>

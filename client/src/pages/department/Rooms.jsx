@@ -18,6 +18,7 @@ import { getDesignationShortCode, isLabStaffDesignation, getDesignationBadgeStyl
 const Rooms = () => {
     const { user } = useAuth();
     const isDeptAdmin = ['DEPARTMENT_ADMIN', 'FACULTY'].includes(user?.role);
+    const isFaculty = user?.role === 'FACULTY';
     const [rooms, setRooms] = useState([]);
     const [roomStats, setRoomStats] = useState({ theory: 0, lab: 0 });
     const [loading, setLoading] = useState(true);
@@ -479,11 +480,13 @@ const Rooms = () => {
             </div>
 
             <div className="d-flex flex-wrap justify-content-start justify-content-sm-end mb-3 px-2 gap-2">
-                <button onClick={handleDeleteByDepartment} className="btn btn-sm btn-outline-danger rounded-pill shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap">
-                    <i className="bi bi-trash3-fill me-1"></i>
-                    <span className="d-none d-sm-inline">Delete by Department</span>
-                    <span className="d-sm-none">Delete</span>
-                </button>
+                {!isFaculty && (
+                    <button onClick={handleDeleteByDepartment} className="btn btn-sm btn-outline-danger rounded-pill shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap">
+                        <i className="bi bi-trash3-fill me-1"></i>
+                        <span className="d-none d-sm-inline">Delete by Department</span>
+                        <span className="d-sm-none">Delete</span>
+                    </button>
+                )}
                 <button onClick={() => { setBulkFile(null); setBulkErrors(null); setBulkSummary(null); setShowBulkUpload(true); }} className="btn btn-sm btn-primary rounded-pill shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap">
                     <i className="bi bi-cloud-upload me-1"></i>
                     <span className="d-none d-sm-inline">Bulk Upload Rooms</span>
@@ -786,7 +789,7 @@ const Rooms = () => {
                                     color: Number(room.is_active) === 1 ? 'warning' : 'success'
                                 }]}
                                 onEdit={() => openEditModal(room)}
-                                onDelete={() => handleDelete(room.id, room.room_number)}
+                                onDelete={isFaculty ? undefined : () => handleDelete(room.id, room.room_number)}
                             />
                         </td>
                     </tr>

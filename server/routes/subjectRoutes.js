@@ -27,10 +27,10 @@ router.get('/overview-details', getOverviewDetails);
 router.get('/', getSubjects);
 router.post('/clear-nptel', hasPermission('manage_subjects'), clearAllNptel);
 router.post('/bulk', hasPermission('manage_subjects'), uploadCSV.single('file'), bulkUploadSubjects);
-router.post('/bulk-delete', hasPermission('manage_subjects'), bulkDeleteSubjects);
-router.post('/bulk-delete-by-department', hasPermission('manage_subjects'), deleteSubjectsByDepartment);
+router.post('/bulk-delete', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), bulkDeleteSubjects);
+router.post('/bulk-delete-by-department', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), deleteSubjectsByDepartment);
 router.post('/', hasPermission('manage_subjects'), validateSubject, createSubject);
 router.put('/:id', hasPermission('manage_subjects'), validateSubject, updateSubject);
-router.delete('/:id', hasPermission('manage_subjects'), deleteSubject);
+router.delete('/:id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), deleteSubject);
 
 export default router;

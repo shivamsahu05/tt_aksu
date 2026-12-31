@@ -10,6 +10,7 @@ import { useLocation } from 'react-router-dom';
 import logoImg from '../../assets/logo.png';
 import Swal from 'sweetalert2';
 import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel, formatTeacherClassLabel, renderTeacherRoomBadge } from '../../utils/roomDisplayUtils';
+import InteractiveStatCard from '../../components/common/InteractiveStatCard';
 
 const LAB_SLOT_STYLE = {
     bg: '#ccfbf1',
@@ -113,6 +114,7 @@ const MyTimetable = () => {
     const [selectedFilterDept, setSelectedFilterDept] = useState(''); 
     const [selectedTarget, setSelectedTarget] = useState(user?.teacher_id || ''); 
     const [orientation, setOrientation] = useState('landscape');
+    const [allotmentTypeFilter, setAllotmentTypeFilter] = useState('all');
     const orientationRef = useRef(orientation);
     useEffect(() => { orientationRef.current = orientation; }, [orientation]);
 
@@ -121,12 +123,14 @@ const MyTimetable = () => {
     const [targets, setTargets] = useState([]); // List of teachers/rooms/departments based on type
 
     const [timetable, setTimetable] = useState([]);
+    const [allottedSubjects, setAllottedSubjects] = useState([]);
     const [loading, setLoading] = useState(false);
     const [exportingPdf, setExportingPdf] = useState(false);
 
     const [schema, setSchema] = useState({ days: [], slots: [] });
 
     const printRef = useRef();
+    const allotmentsRef = useRef(null);
 
     useEffect(() => {
         const fetchInitial = async () => {
@@ -235,9 +239,19 @@ const MyTimetable = () => {
                     if (selectedFilterDept) url += `&department_id=${selectedFilterDept}`;
                 }
 
-                const res = await api.get(url);
+                const [res, allocRes] = await Promise.all([
+                    api.get(url),
+                    reportType === 'teacher' && selectedTarget
+                        ? api.get(`/allocations?session_id=${selectedSession}&teacher_id=${selectedTarget}`).catch(() => ({ data: { success: false, data: [] } }))
+                        : Promise.resolve({ data: { success: true, data: [] } })
+                ]);
                 if (res.data.success) {
                     setTimetable(res.data.data);
+                }
+                if (reportType === 'teacher' && allocRes?.data?.success) {
+                    setAllottedSubjects(allocRes.data.data || []);
+                } else {
+                    setAllottedSubjects([]);
                 }
 
                 if (reportType === 'department') {
@@ -835,15 +849,418 @@ const MyTimetable = () => {
         return 'N/A';
     }, [timetable]);
 
+    const allotmentSummary = useMemo(() => {
+        if (reportType !== 'teacher' || !allottedSubjects || allottedSubjects.length === 0) {
+            return {
+                rows: [],
+                deptBreakdown: [],
+                totalTheoryCredits: 0,
+                totalLabCredits: 0,
+                totalCredits: 0,
+                totalTargetPeriods: 0,
+                totalScheduledPeriods: 0,
+                maxCreditsPerWeek: 0
+            };
+        }
+
+        const visibleSlots = (timetable || []).filter(t => t.is_hidden !== 1 && t.is_hidden !== true);
+        const placeholderCodes = new Set(['LIB', 'SL', 'REM', 'REMEDIAL', 'ENGAGE']);
+        const cleanSubj = (s) =>
+            String(s || '')
+                .replace(/^(SEC|MDC|VAC|AEC|C|M|DSE|GE|CC|DSC)[-\s\d:]+/i, '')
+                .replace(/[^a-zA-Z0-9]/g, '')
+                .toLowerCase();
+
+        const groupedMap = new Map();
+        allottedSubjects.forEach((a) => {
+            const codeUpper = String(a.subject_code || '').toUpperCase().trim();
+            if (placeholderCodes.has(codeUpper)) return;
+            const allocType = String(a.allocation_type || a.subject_type || 'theory').toLowerCase() === 'lab' ? 'lab' : 'theory';
+            const groupKey = a.merge_group_id
+                ? `mg_${a.merge_group_id}_${cleanSubj(a.subject_name || a.subject_code)}_${allocType}`
+                : `sec_${a.section_id}_${a.subject_id}_${allocType}`;
+
+            if (!groupedMap.has(groupKey)) {
+                const lCr = Number(a.l_credit || 0);
+                const tCr = Number(a.t_credit || 0);
+                const pCr = Number(a.p_credit || 0);
+                const totCr = Number(a.total_credits || 0);
+                const effectiveCredits = allocType === 'lab'
+                    ? (pCr > 0 ? pCr : (totCr > 0 ? totCr : 1))
+                    : ((lCr + tCr) > 0 ? (lCr + tCr) : totCr);
+                const targetPeriods = allocType === 'lab' ? effectiveCredits * 2 : effectiveCredits;
+
+                groupedMap.set(groupKey, {
+                    key: groupKey,
+                    allocType,
+                    subjectName: a.subject_name || a.subject_code || 'Subject',
+                    subjectCode: a.subject_code || '',
+                    lCredit: lCr,
+                    tCredit: tCr,
+                    pCredit: pCr,
+                    effectiveCredits,
+                    targetPeriods,
+                    isOnline: Number(a.is_online) === 1 || String(a.section_mode || '').toLowerCase() === 'online',
+                    isNptel: Number(a.is_nptel) === 1 || isNptelSubject(a),
+                    isElective: Number(a.is_elective) === 1,
+                    isMerged: Boolean(a.merge_group_id),
+                    sectionIds: new Set([Number(a.section_id)]),
+                    subjectIds: new Set([Number(a.subject_id)]),
+                    classLabels: [],
+                    deptCodes: new Set(),
+                    deptNames: new Set(),
+                    rooms: new Set(),
+                    maxCreditsPerWeek: Number(a.max_credits_per_week || 0),
+                });
+            }
+
+            const rec = groupedMap.get(groupKey);
+            rec.sectionIds.add(Number(a.section_id));
+            rec.subjectIds.add(Number(a.subject_id));
+            const lbl = formatTeacherClassLabel(a);
+            if (lbl && !rec.classLabels.includes(lbl)) rec.classLabels.push(lbl);
+            if (a.department_code) rec.deptCodes.add(a.department_code);
+            if (a.department_name) rec.deptNames.add(a.department_name);
+            if (a.room_number) rec.rooms.add(a.room_number);
+            if (Number(a.is_online) === 1) rec.isOnline = true;
+        });
+
+        let totalTheoryCredits = 0;
+        let totalLabCredits = 0;
+        let totalTargetPeriods = 0;
+        let totalScheduledPeriods = 0;
+        let maxCreditsPerWeek = 0;
+        const deptTotalsMap = new Map();
+
+        const rows = Array.from(groupedMap.values()).map((rec) => {
+            if (rec.maxCreditsPerWeek > maxCreditsPerWeek) maxCreditsPerWeek = rec.maxCreditsPerWeek;
+            // Count unique scheduled (day_id, slot_order) slots so merged sections aren't double-counted
+            const slotKeys = new Set();
+            visibleSlots.forEach((t) => {
+                if (!rec.sectionIds.has(Number(t.section_id)) || !rec.subjectIds.has(Number(t.subject_id))) return;
+                const entryIsLab = isLabEntry(t);
+                if (rec.allocType === 'lab' && !entryIsLab) return;
+                if (rec.allocType === 'theory' && entryIsLab) return;
+                slotKeys.add(`${t.day_id}_${t.slot_order}`);
+                if (t.room_number) rec.rooms.add(t.room_number);
+            });
+            const scheduledPeriods = slotKeys.size;
+            if (rec.allocType === 'lab') totalLabCredits += rec.effectiveCredits;
+            else totalTheoryCredits += rec.effectiveCredits;
+            totalTargetPeriods += rec.targetPeriods;
+            totalScheduledPeriods += scheduledPeriods;
+
+            const deptNameStr = Array.from(rec.deptNames).join(', ');
+            const deptCodeStr = Array.from(rec.deptCodes).join(', ');
+            const deptKey = deptNameStr || deptCodeStr || 'Other';
+            if (!deptTotalsMap.has(deptKey)) {
+                deptTotalsMap.set(deptKey, {
+                    name: deptNameStr || deptCodeStr || 'Department',
+                    code: deptCodeStr || '',
+                    subjectCount: 0,
+                    theoryCredits: 0,
+                    labCredits: 0,
+                    totalCredits: 0,
+                    targetPeriods: 0,
+                    scheduledPeriods: 0
+                });
+            }
+            const dt = deptTotalsMap.get(deptKey);
+            dt.subjectCount += 1;
+            if (rec.allocType === 'lab') dt.labCredits += rec.effectiveCredits;
+            else dt.theoryCredits += rec.effectiveCredits;
+            dt.totalCredits += rec.effectiveCredits;
+            dt.targetPeriods += rec.targetPeriods;
+            dt.scheduledPeriods += scheduledPeriods;
+
+            return {
+                ...rec,
+                classDisplay: rec.classLabels.join(' & '),
+                deptDisplay: deptCodeStr,
+                deptNameDisplay: deptNameStr || deptCodeStr,
+                roomDisplay: rec.isOnline ? 'Online' : (Array.from(rec.rooms).join(', ') || '—'),
+                scheduledPeriods,
+            };
+        }).sort((a, b) => a.deptNameDisplay.localeCompare(b.deptNameDisplay) || a.classDisplay.localeCompare(b.classDisplay) || a.subjectName.localeCompare(b.subjectName));
+
+        return {
+            rows,
+            deptBreakdown: Array.from(deptTotalsMap.values()).sort((a, b) => b.totalCredits - a.totalCredits),
+            totalTheoryCredits,
+            totalLabCredits,
+            totalCredits: totalTheoryCredits + totalLabCredits,
+            totalTargetPeriods,
+            totalScheduledPeriods,
+            maxCreditsPerWeek
+        };
+    }, [reportType, allottedSubjects, timetable]);
+
+    const handleExportAllotmentsExcel = () => {
+        if (!allotmentSummary.rows.length) return;
+        const teacherTitle = targets.find(t => t.id.toString() === selectedTarget?.toString())?.full_name || user?.full_name || 'Faculty';
+        const headerRow = ['#', 'Class', 'Department', 'Subject Name', 'Subject Code', 'Type', 'Credits', 'L', 'T', 'P', 'Target Periods/Wk', 'Scheduled Periods', 'Room'];
+        const dataRows = allotmentSummary.rows.map((r, idx) => [
+            idx + 1,
+            r.classDisplay,
+            r.deptDisplay || '-',
+            r.subjectName,
+            r.subjectCode || '-',
+            r.allocType === 'lab' ? 'Lab' : 'Theory',
+            r.effectiveCredits,
+            r.allocType === 'theory' ? r.lCredit : 0,
+            r.allocType === 'theory' ? r.tCredit : 0,
+            r.allocType === 'lab' ? r.pCredit : 0,
+            r.targetPeriods,
+            r.scheduledPeriods,
+            r.roomDisplay
+        ]);
+        const totalsRow = [
+            '', 'TOTAL', '', `${allotmentSummary.rows.length} Assignments`, '', '',
+            allotmentSummary.totalCredits, '', '', '',
+            allotmentSummary.totalTargetPeriods,
+            allotmentSummary.totalScheduledPeriods,
+            ''
+        ];
+        const ws = XLSX.utils.aoa_to_sheet([
+            [`AKS University - Allotted Subjects & Credit Load (${teacherTitle})`],
+            headerRow,
+            ...dataRows,
+            totalsRow
+        ]);
+        ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: headerRow.length - 1 } }];
+        const range = XLSX.utils.decode_range(ws['!ref']);
+        for (let R = range.s.r; R <= range.e.r; R++) {
+            for (let C = range.s.c; C <= range.e.c; C++) {
+                const addr = XLSX.utils.encode_cell({ r: R, c: C });
+                if (!ws[addr]) ws[addr] = { t: 's', v: '' };
+                if (R === 0) {
+                    ws[addr].s = { font: { name: 'Calibri', sz: 14, bold: true, color: { rgb: 'FFFFFF' } }, fill: { fgColor: { rgb: '1E3A8A' } }, alignment: { vertical: 'center', horizontal: 'center' } };
+                } else if (R === 1) {
+                    ws[addr].s = { font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: 'FFFFFF' } }, fill: { fgColor: { rgb: '334155' } }, alignment: { vertical: 'center', horizontal: 'center' }, border: { top: { style: 'thin', color: { rgb: '64748B' } }, bottom: { style: 'medium', color: { rgb: '0F172A' } }, left: { style: 'thin', color: { rgb: '94A3B8' } }, right: { style: 'thin', color: { rgb: '94A3B8' } } } };
+                } else {
+                    const isTotalRow = R === range.e.r;
+                    ws[addr].s = {
+                        font: { name: 'Calibri', sz: 11, bold: isTotalRow, color: { rgb: '0F172A' } },
+                        fill: { fgColor: { rgb: isTotalRow ? 'E2E8F0' : (R % 2 === 0 ? 'FFFFFF' : 'F8FAFC') } },
+                        alignment: { vertical: 'center', horizontal: (C === 1 || C === 3) ? 'left' : 'center', wrapText: true },
+                        border: { top: { style: 'thin', color: { rgb: '64748B' } }, bottom: { style: 'thin', color: { rgb: '64748B' } }, left: { style: 'thin', color: { rgb: '64748B' } }, right: { style: 'thin', color: { rgb: '64748B' } } }
+                    };
+                }
+            }
+        }
+        ws['!cols'] = [{ wch: 5 }, { wch: 28 }, { wch: 12 }, { wch: 34 }, { wch: 14 }, { wch: 10 }, { wch: 10 }, { wch: 6 }, { wch: 6 }, { wch: 6 }, { wch: 16 }, { wch: 16 }, { wch: 16 }];
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Allotted_Subjects');
+        XLSX.writeFile(wb, `Allotted_Subjects_${String(teacherTitle).replace(/[\\/*?:[\]\s]+/g, '_')}.xlsx`);
+    };
+
     return (
-        <div>
+        <div className="faculty-timetable-page">
+            <style>{`
+                .faculty-timetable-page .allotted-jump-btn {
+                    border: 1px solid #4f46e5;
+                    color: #4338ca;
+                    background-color: #eef2ff;
+                }
+                .faculty-timetable-page .allotted-jump-btn:hover {
+                    background-color: #e0e7ff;
+                    color: #312e81;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotted-jump-btn {
+                    border-color: rgba(129, 140, 248, 0.55);
+                    color: #c7d2fe;
+                    background-color: rgba(79, 70, 229, 0.22);
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotted-jump-btn:hover {
+                    background-color: rgba(79, 70, 229, 0.36);
+                    color: #ffffff;
+                }
+                .faculty-timetable-page .badge.bg-warning {
+                    color: #111827 !important;
+                }
+                .faculty-timetable-page .allotments-card {
+                    border: 1px solid #cbd5e1;
+                    background-color: #ffffff;
+                }
+                .faculty-timetable-page .allotments-header {
+                    background-color: #ffffff;
+                    border-bottom: 2px solid #e2e8f0;
+                }
+                .faculty-timetable-page .allotments-icon {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 12px;
+                    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+                    color: #ffffff;
+                    box-shadow: 0 6px 16px rgba(99, 102, 241, 0.28);
+                    transition: transform 250ms ease, box-shadow 250ms ease;
+                }
+                .faculty-timetable-page .allotments-header:hover .allotments-icon {
+                    transform: scale(1.06) rotate(-3deg);
+                    box-shadow: 0 8px 20px rgba(99, 102, 241, 0.38);
+                }
+                .faculty-timetable-page .allotments-subtext {
+                    color: #64748b;
+                }
+                .faculty-timetable-page .dept-breakdown-box {
+                    background-color: #f8fafc;
+                    border: 1px solid #cbd5e1;
+                    color: #0f172a;
+                }
+                .faculty-timetable-page .dept-breakdown-chip {
+                    background-color: #ffffff;
+                    border: 1px solid #cbd5e1;
+                    font-size: 0.82rem;
+                }
+                .faculty-timetable-page .allotments-table,
+                .faculty-timetable-page .allotments-table th,
+                .faculty-timetable-page .allotments-table td {
+                    border-color: #cbd5e1 !important;
+                }
+                .faculty-timetable-page .allotments-table thead th {
+                    background-color: #f1f5f9 !important;
+                    color: #0f172a !important;
+                }
+                .faculty-timetable-page .allotments-table tbody tr td {
+                    background-color: #ffffff !important;
+                    color: #0f172a;
+                }
+                .faculty-timetable-page .allotments-table tbody tr.allotments-row-lab td {
+                    background-color: #f0fdfa !important;
+                    color: #0f172a;
+                }
+                .faculty-timetable-page .allotments-table tbody tr:hover td {
+                    background-color: #f8fafc !important;
+                }
+                .faculty-timetable-page .allotments-table tbody tr.allotments-row-lab:hover td {
+                    background-color: #e6fffa !important;
+                }
+                .faculty-timetable-page .allotments-table tfoot td {
+                    background-color: #f1f5f9 !important;
+                    color: #0f172a !important;
+                }
+                .faculty-timetable-page .code-pill-badge {
+                    background-color: #f1f5f9;
+                    color: #1e293b;
+                    border: 1px solid #cbd5e1;
+                }
+                .faculty-timetable-page .dept-code-badge {
+                    background-color: rgba(37, 99, 235, 0.1);
+                    color: #1d4ed8;
+                    border: 1px solid rgba(37, 99, 235, 0.25);
+                }
+                .faculty-timetable-page .type-badge--lab {
+                    background-color: #ccfbf1;
+                    color: #065f46;
+                    border: 1px solid #14b8a6;
+                }
+                .faculty-timetable-page .type-badge--theory {
+                    background-color: #eef2ff;
+                    color: #3730a3;
+                    border: 1px solid #c7d2fe;
+                }
+                .faculty-timetable-page .status-badge--complete {
+                    background-color: rgba(22, 163, 74, 0.12);
+                    color: #15803d;
+                    border: 1px solid rgba(22, 163, 74, 0.3);
+                }
+                .faculty-timetable-page .status-badge--pending {
+                    background-color: rgba(245, 158, 11, 0.22);
+                    color: #92400e;
+                    border: 1px solid #f59e0b;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-card {
+                    border-color: var(--app-border) !important;
+                    background-color: var(--app-surface) !important;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-header {
+                    background-color: var(--app-surface) !important;
+                    border-bottom-color: var(--app-border) !important;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-icon {
+                    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+                    color: #ffffff;
+                    border: none;
+                    box-shadow: 0 6px 18px rgba(99, 102, 241, 0.4);
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-subtext {
+                    color: #94a3b8 !important;
+                }
+                [data-theme="dark"] .faculty-timetable-page .dept-breakdown-box {
+                    background-color: rgba(255, 255, 255, 0.03);
+                    border-color: rgba(148, 163, 184, 0.24);
+                    color: #f1f5f9;
+                }
+                [data-theme="dark"] .faculty-timetable-page .dept-breakdown-chip {
+                    background-color: var(--app-surface-2);
+                    border-color: rgba(148, 163, 184, 0.28);
+                    color: #e2e8f0;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-table,
+                [data-theme="dark"] .faculty-timetable-page .allotments-table th,
+                [data-theme="dark"] .faculty-timetable-page .allotments-table td {
+                    border-color: rgba(148, 163, 184, 0.24) !important;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-table thead th {
+                    background-color: #1a2235 !important;
+                    color: #e2e8f0 !important;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-table tbody tr td {
+                    background-color: #111827 !important;
+                    color: #e2e8f0 !important;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-table tbody tr.allotments-row-lab td {
+                    background-color: rgba(20, 184, 166, 0.11) !important;
+                    color: #e2e8f0 !important;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-table tbody tr:hover td {
+                    background-color: rgba(255, 255, 255, 0.04) !important;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-table tbody tr.allotments-row-lab:hover td {
+                    background-color: rgba(20, 184, 166, 0.19) !important;
+                }
+                [data-theme="dark"] .faculty-timetable-page .allotments-table tfoot td {
+                    background-color: #1a2235 !important;
+                    color: #f8fafc !important;
+                }
+                [data-theme="dark"] .faculty-timetable-page .code-pill-badge {
+                    background-color: rgba(148, 163, 184, 0.16);
+                    color: #e2e8f0;
+                    border-color: rgba(148, 163, 184, 0.35);
+                }
+                [data-theme="dark"] .faculty-timetable-page .dept-code-badge {
+                    background-color: rgba(96, 165, 250, 0.16);
+                    color: #93c5fd;
+                    border-color: rgba(96, 165, 250, 0.35);
+                }
+                [data-theme="dark"] .faculty-timetable-page .type-badge--lab {
+                    background-color: rgba(20, 184, 166, 0.22);
+                    color: #5eead4;
+                    border-color: rgba(45, 212, 191, 0.45);
+                }
+                [data-theme="dark"] .faculty-timetable-page .type-badge--theory {
+                    background-color: rgba(99, 102, 241, 0.22);
+                    color: #c7d2fe;
+                    border-color: rgba(129, 140, 248, 0.45);
+                }
+                [data-theme="dark"] .faculty-timetable-page .status-badge--complete {
+                    background-color: rgba(34, 197, 94, 0.18);
+                    color: #86efac;
+                    border-color: rgba(74, 222, 128, 0.4);
+                }
+                [data-theme="dark"] .faculty-timetable-page .status-badge--pending {
+                    background-color: rgba(245, 158, 11, 0.22);
+                    color: #fde68a;
+                    border-color: rgba(251, 191, 36, 0.45);
+                }
+            `}</style>
             <PageHeader
                 title="Timetable Reports"
                 subtitle="Generate and export timetables"
                 icon="bi-file-earmark-bar-graph"
                 rightContent={
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <label className="fw-medium text-muted mb-0" style={{ whiteSpace: 'nowrap', fontSize: '13px' }}>Academic Session:</label>
+                        <label className="fw-medium allotments-subtext mb-0" style={{ whiteSpace: 'nowrap', fontSize: '13px' }}>Academic Session:</label>
                         <select
                             className="form-select form-select-sm"
                             value={selectedSession}
@@ -892,6 +1309,16 @@ const MyTimetable = () => {
                         )}
                         {/* Removed Target Selectors for Faculty Privacy */}
                         <div className="col-12 col-xl d-flex flex-wrap align-items-end gap-2 justify-content-start justify-content-xl-end mt-3 mt-xl-0">
+                            {reportType === 'teacher' && allotmentSummary.rows.length > 0 && (
+                                <button
+                                    type="button"
+                                    className="btn allotted-jump-btn flex-grow-1 flex-sm-grow-0 fw-semibold"
+                                    onClick={() => allotmentsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                                >
+                                    <i className="bi bi-journal-check me-1"></i>
+                                    Allotted Subjects ({allotmentSummary.totalCredits} Cr)
+                                </button>
+                            )}
                             <select className="form-select border-secondary flex-grow-1 flex-sm-grow-0" style={{ width: 'auto', minWidth: '120px' }} value={orientation} onChange={(e) => setOrientation(e.target.value)}>
                                 <option value="landscape">Landscape</option>
                                 <option value="portrait">Portrait</option>
@@ -986,7 +1413,56 @@ const MyTimetable = () => {
                                 border-top: 2px solid #94a3b8;
                                 border-radius: 2px;
                             }
+                            .report-table .merged-dash-slot {
+                                background-color: #f8fafc;
+                            }
+                            .report-table .slot-meta-ink {
+                                color: #0f172a !important;
+                            }
+                            .report-table .slot-online-tag {
+                                color: #1d4ed8 !important;
+                            }
+                            [data-theme="dark"] .report-table {
+                                border-color: rgba(148, 163, 184, 0.45) !important;
+                            }
+                            [data-theme="dark"] .report-table th,
+                            [data-theme="dark"] .report-table td {
+                                border-color: rgba(148, 163, 184, 0.28) !important;
+                            }
+                            [data-theme="dark"] .report-table thead th {
+                                background-color: #1a2235 !important;
+                                color: #f1f5f9 !important;
+                                border-top-color: rgba(148, 163, 184, 0.45) !important;
+                                border-bottom-color: rgba(148, 163, 184, 0.55) !important;
+                                border-left-color: rgba(148, 163, 184, 0.35) !important;
+                                border-right-color: rgba(148, 163, 184, 0.35) !important;
+                            }
+                            [data-theme="dark"] .report-table tbody tr.class-divider-row > td {
+                                border-bottom-color: rgba(148, 163, 184, 0.45) !important;
+                            }
+                            [data-theme="dark"] .report-table tbody tr.day-divider-row > td {
+                                border-top-color: #64748b !important;
+                            }
+                            [data-theme="dark"] .report-table td.empty-day-cell {
+                                background-color: rgba(255, 255, 255, 0.03) !important;
+                            }
+                            [data-theme="dark"] .report-table .merged-dash-slot {
+                                background-color: rgba(255, 255, 255, 0.03) !important;
+                            }
+                            [data-theme="dark"] .report-table [data-slot-card="1"] .badge.bg-light {
+                                background-color: #1e293b !important;
+                                color: #e2e8f0 !important;
+                                border-color: rgba(148, 163, 184, 0.4) !important;
+                            }
+                            [data-theme="dark"] .report-table .badge.bg-warning {
+                                color: #111827 !important;
+                            }
                             @media print {
+                                .report-table, .report-table th, .report-table td { color: #0f172a !important; }
+                                .report-table th.bg-light, .report-table td.bg-light, .bg-light { background-color: #f8fafc !important; color: #0f172a !important; }
+                                .report-table thead th { background-color: #f8fafc !important; color: #0f172a !important; }
+                                .text-dark { color: #0f172a !important; }
+                                .report-table .merged-dash-slot { background-color: #f8fafc !important; }
                                 @page { size: ${orientation}; margin: 5mm; }
                                 body { font-size: 9pt !important; }
                                 .page-break-before { page-break-before: always; margin-top: 10px; }
@@ -1156,13 +1632,13 @@ const MyTimetable = () => {
                                                                                     const shouldShowSecondRow = Boolean(teacherPart || visibleRoom);
 
                                                                                     return (
-                                                                                        <div key={idx} data-is-lab={isLab ? '1' : undefined} className={`p-0 px-1 ${idx < cellEntries.length - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`} style={{ minHeight: '34px', backgroundColor: colorStyle.bg }}>
+                                                                                        <div key={idx} data-slot-card="1" data-is-lab={isLab ? '1' : undefined} className={`p-0 px-1 ${idx < cellEntries.length - 1 ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`} style={{ minHeight: '34px', backgroundColor: colorStyle.bg }}>
                                                                                             <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} style={{ color: colorStyle.text }} title={baseName}>
                                                                                                 <span>{labDisplayName}</span>
-                                                                                                {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
+                                                                                                {tags.length > 0 && <span className="slot-online-tag">{tagStr}</span>}
                                                                                             </div>
                                                                                             {shouldShowSecondRow && (
-                                                                                                <div className={`text-dark fw-bold slot-meta-text ${isLab ? 'lab-slot-meta' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} title={isRem ? 'Class Teacher' : e.teacher_name}>
+                                                                                                <div className={`slot-meta-ink fw-bold slot-meta-text ${isLab ? 'lab-slot-meta' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} title={isRem ? 'Class Teacher' : e.teacher_name}>
                                                                                                     {teacherPart && <span>{teacherPart}</span>}
                                                                                                     {visibleRoom && <span>{renderRoomBadge(visibleRoom)}</span>}
                                                                                                 </div>
@@ -1226,10 +1702,9 @@ const MyTimetable = () => {
                                                                         <div
                                                                             key={dashKey}
                                                                             data-grid-row={gridRow || undefined}
-                                                                            className={`d-flex align-items-center justify-content-center ${addBorderBottom ? 'border-bottom border-dark-subtle' : ''}`}
+                                                                            className={`merged-dash-slot d-flex align-items-center justify-content-center ${addBorderBottom ? 'border-bottom border-dark-subtle' : ''}`}
                                                                             style={{
                                                                                 minHeight: '22px',
-                                                                                backgroundColor: '#f8fafc',
                                                                                 ...(gridCol ? { gridColumn: gridCol } : {}),
                                                                                 ...(gridRow ? { gridRow } : {}),
                                                                             }}
@@ -1284,14 +1759,14 @@ const MyTimetable = () => {
                                                                         const shouldShowSecondRow0 = Boolean(teacherPart0 || displayRooms.length > 0);
 
                                                                         return (
-                                                                            <div key={cardKey} data-is-lab={isLab ? '1' : undefined} data-grid-row={gridRow || undefined} className={`p-0 px-1 ${addBorderBottom ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
+                                                                            <div key={cardKey} data-slot-card="1" data-is-lab={isLab ? '1' : undefined} data-grid-row={gridRow || undefined} className={`p-0 px-1 ${addBorderBottom ? 'border-bottom border-dark-subtle' : ''} d-flex flex-column justify-content-center h-100 py-1`}
                                                                                 style={{ minHeight: '34px', backgroundColor: colorStyle.bg, ...(gridCol ? { gridColumn: gridCol } : {}), ...(gridRow ? { gridRow } : {}) }}>
                                                                                 <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} style={{ color: colorStyle.text }} title={baseName0}>
                                                                                     <span>{displayName}</span>
-                                                                                    {tags.length > 0 && <span className="text-primary">{tagStr}</span>}
+                                                                                    {tags.length > 0 && <span className="slot-online-tag">{tagStr}</span>}
                                                                                 </div>
                                                                                 {shouldShowSecondRow0 && (
-                                                                                    <div className={`text-dark fw-bold slot-meta-text ${isLab ? 'lab-slot-meta' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} title={isRem ? 'Class Teacher' : e0.teacher_name}>
+                                                                                    <div className={`slot-meta-ink fw-bold slot-meta-text ${isLab ? 'lab-slot-meta' : ''} d-flex flex-nowrap justify-content-center align-items-center gap-1`} title={isRem ? 'Class Teacher' : e0.teacher_name}>
                                                                                         {teacherPart0 && <span>{teacherPart0}</span>}
                                                                                         {displayRooms.length > 0 && (
                                                                                             <span>
@@ -1322,13 +1797,13 @@ const MyTimetable = () => {
                                                                     const firstCardEntry = firstCardItem?.entries?.[0];
                                                                     const firstCardIsLab = isLabEntry(firstCardEntry);
                                                                     const cellBgColor = mergedItems[0]?.type === 'dash'
-                                                                        ? '#f8fafc'
+                                                                        ? undefined
                                                                         : (firstCardEntry
                                                                             ? (isLibraryEntry(firstCardEntry) ? '#e8f4f8' : isRemedialEntry(firstCardEntry) ? '#fff3e0' : isSelfLearningEntry(firstCardEntry) ? '#e8f4f8' : isEngageEntry(firstCardEntry) ? '#f3e8ff' : firstCardIsLab ? LAB_SLOT_STYLE.bg : getSubjectColor(firstCardEntry.subject_code).bg)
-                                                                            : '');
+                                                                            : undefined);
 
                                                                     return (
-                                                                        <td key={slot.id} colSpan={colSpan} data-is-lab={allEntries.some(isLabEntry) ? '1' : undefined} className="p-0 align-middle" style={{ minWidth: `${120 * colSpan}px`, height: '100%', backgroundColor: cellBgColor }}>
+                                                                        <td key={slot.id} colSpan={colSpan} data-is-lab={allEntries.some(isLabEntry) ? '1' : undefined} className={`p-0 align-middle ${mergedItems[0]?.type === 'dash' ? 'merged-dash-slot' : ''}`} style={{ minWidth: `${120 * colSpan}px`, height: '100%', ...(cellBgColor ? { backgroundColor: cellBgColor } : {}) }}>
                                                                             {cards}
                                                                         </td>
                                                                     );
@@ -1429,13 +1904,13 @@ const MyTimetable = () => {
                                                                             const classLabel = reportType === 'teacher' ? formatTeacherClassLabel(e) : '';
 
                                                                             return (
-                                                                                <div key={idx} data-is-lab={isLab ? '1' : undefined} className={`p-2 rounded ${idx < cellEntries.length - 1 ? 'mb-2' : ''} h-100 d-flex flex-column justify-content-center`} style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '60px' }}>
+                                                                                <div key={idx} data-slot-card="1" data-is-lab={isLab ? '1' : undefined} className={`p-2 rounded ${idx < cellEntries.length - 1 ? 'mb-2' : ''} h-100 d-flex flex-column justify-content-center`} style={{ backgroundColor: colorStyle.bg, border: `1px solid ${colorStyle.border}`, minHeight: '60px' }}>
                                                                                     <div className={`fw-bold slot-subject-text ${isLab ? 'lab-slot-text' : ''}`} style={{ color: colorStyle.text }}>{labDisplayName}</div>
                                                                                     {reportType === 'teacher' && classLabel && (
-                                                                                        <div className={`fw-bold text-dark mt-1 slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`}>{classLabel}</div>
+                                                                                        <div className={`fw-bold slot-meta-ink mt-1 slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`}>{classLabel}</div>
                                                                                     )}
                                                                                     {!isLib && !isSL && !isOnlineVirtual && shouldShowTeacher && (
-                                                                                        <div className={`fw-bold text-dark slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`}>{teacherText}</div>
+                                                                                        <div className={`fw-bold slot-meta-ink slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`}>{teacherText}</div>
                                                                                     )}
                                                                                     {e.room_number && (
                                                                                         <div className={`fw-bold mt-1 slot-meta-text ${isLab ? 'lab-slot-meta' : ''}`} style={{ color: colorStyle.text }}>
@@ -1506,6 +1981,233 @@ const MyTimetable = () => {
             {!loading && timetable.length === 0 && (selectedTarget || reportType.startsWith('all_')) && (
                 <div className="text-center py-5 text-muted">
                     No timetable found for the selected target.
+                </div>
+            )}
+
+            {/* Faculty Portal: Allotted Subjects, Classes & Credit Breakdown */}
+            {!loading && reportType === 'teacher' && selectedTarget && (
+                <div ref={allotmentsRef} id="my-allotted-subjects" className="card allotments-card shadow-sm rounded-4 overflow-hidden mt-4 mb-4 d-print-none">
+                    <div className="card-header allotments-header py-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
+                        <div className="d-flex align-items-center gap-2">
+                            <span className="d-inline-flex align-items-center justify-content-center rounded-3 allotments-icon">
+                                <i className="bi bi-journal-bookmark-fill"></i>
+                            </span>
+                            <div>
+                                <h5 className="mb-0 fw-bold text-dark">My Allotted Subjects &amp; Credit Load</h5>
+                                <small className="allotments-subtext">All subjects and classes assigned to you in the selected academic session</small>
+                            </div>
+                        </div>
+                        {allotmentSummary.rows.length > 0 && (
+                            <button type="button" className="btn btn-outline-success btn-sm fw-semibold" onClick={handleExportAllotmentsExcel}>
+                                <i className="bi bi-file-excel me-1"></i> Export Credits Excel
+                            </button>
+                        )}
+                    </div>
+
+                    <div className="card-body p-4">
+                        {/* Interactive Admin-Style Credit Load Cards (click to filter table) */}
+                        <div className="row g-3 mb-4">
+                            <div className="col-6 col-md-3">
+                                <InteractiveStatCard
+                                    icon="bi-journal-bookmark-fill"
+                                    label="Allotted Subjects"
+                                    value={allotmentSummary.rows.length}
+                                    sub={`${allotmentSummary.deptBreakdown.length} Department${allotmentSummary.deptBreakdown.length === 1 ? '' : 's'} (Show All)`}
+                                    gradient="linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)"
+                                    shadow="rgba(99, 102, 241, 0.30)"
+                                    dotColor="#818cf8"
+                                    active={allotmentTypeFilter === 'all'}
+                                    onClick={() => setAllotmentTypeFilter('all')}
+                                />
+                            </div>
+                            <div className="col-6 col-md-3">
+                                <InteractiveStatCard
+                                    icon="bi-easel2-fill"
+                                    label="Theory Credits (L + T)"
+                                    value={`${allotmentSummary.totalTheoryCredits} Cr`}
+                                    sub={`${allotmentSummary.rows.filter(r => r.allocType !== 'lab').length} Theory Course${allotmentSummary.rows.filter(r => r.allocType !== 'lab').length === 1 ? '' : 's'}`}
+                                    gradient="linear-gradient(135deg, #0ea5e9 0%, #38bdf8 100%)"
+                                    shadow="rgba(14, 165, 233, 0.30)"
+                                    dotColor="#38bdf8"
+                                    active={allotmentTypeFilter === 'theory'}
+                                    onClick={() => setAllotmentTypeFilter(prev => prev === 'theory' ? 'all' : 'theory')}
+                                />
+                            </div>
+                            <div className="col-6 col-md-3">
+                                <InteractiveStatCard
+                                    icon="bi-pc-display"
+                                    label="Lab Credits (P)"
+                                    value={`${allotmentSummary.totalLabCredits} Cr`}
+                                    sub={`${allotmentSummary.rows.filter(r => r.allocType === 'lab').length} Lab Course${allotmentSummary.rows.filter(r => r.allocType === 'lab').length === 1 ? '' : 's'}`}
+                                    gradient="linear-gradient(135deg, #14b8a6 0%, #2dd4bf 100%)"
+                                    shadow="rgba(20, 184, 166, 0.30)"
+                                    dotColor="#2dd4bf"
+                                    active={allotmentTypeFilter === 'lab'}
+                                    onClick={() => setAllotmentTypeFilter(prev => prev === 'lab' ? 'all' : 'lab')}
+                                />
+                            </div>
+                            <div className="col-6 col-md-3">
+                                <InteractiveStatCard
+                                    icon="bi-lightning-charge-fill"
+                                    label="Total Credits / Weekly Load"
+                                    value={`${allotmentSummary.totalCredits} Cr`}
+                                    valueSuffix={`(${allotmentSummary.totalScheduledPeriods}/${allotmentSummary.totalTargetPeriods} periods)`}
+                                    sub={allotmentSummary.maxCreditsPerWeek > 0 ? `Max Weekly Limit: ${allotmentSummary.maxCreditsPerWeek}` : 'Weekly Assigned Load'}
+                                    gradient="linear-gradient(135deg, #10b981 0%, #34d399 100%)"
+                                    shadow="rgba(16, 185, 129, 0.30)"
+                                    dotColor="var(--success)"
+                                    onClick={() => setAllotmentTypeFilter('all')}
+                                />
+                            </div>
+                        </div>
+
+                        {allotmentTypeFilter !== 'all' && (
+                            <div className="d-flex align-items-center justify-content-between mb-3 px-3 py-2 rounded-3 dept-breakdown-box">
+                                <span className="small fw-semibold">
+                                    Filtering table: <span className="text-uppercase fw-bold">{allotmentTypeFilter}</span> courses only
+                                </span>
+                                <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-secondary py-0 px-2"
+                                    onClick={() => setAllotmentTypeFilter('all')}
+                                >
+                                    Show All
+                                </button>
+                            </div>
+                        )}
+
+                        {/* Department-wise Allocation Breakdown (shows across 1, 2, 3+ departments) */}
+                        {allotmentSummary.deptBreakdown.length > 0 && (
+                            <div className="mb-4 p-3 rounded-3 dept-breakdown-box">
+                                <div className="small fw-bold text-dark mb-2">
+                                    <i className="bi bi-building-check me-1 text-primary"></i>
+                                    Department-wise Allotted Workload ({allotmentSummary.deptBreakdown.length} Department{allotmentSummary.deptBreakdown.length > 1 ? 's' : ''}):
+                                </div>
+                                <div className="d-flex flex-wrap gap-2">
+                                    {allotmentSummary.deptBreakdown.map((d) => (
+                                        <div key={d.name} className="px-3 py-2 rounded-3 dept-breakdown-chip d-flex flex-wrap align-items-center gap-2">
+                                            <span className="fw-bold text-dark">{d.name}</span>
+                                            {d.code && <span className="badge dept-code-badge">{d.code}</span>}
+                                            <span className="allotments-subtext">•</span>
+                                            <span className="fw-semibold allotments-subtext">{d.subjectCount} Subject{d.subjectCount > 1 ? 's' : ''}</span>
+                                            <span className="badge status-badge--complete fw-bold">
+                                                {d.totalCredits} Cr ({d.theoryCredits}T + {d.labCredits}P)
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {allotmentSummary.rows.length > 0 ? (
+                            <div className="table-responsive">
+                                <table className="table table-bordered table-hover align-middle mb-0 allotments-table">
+                                    <thead>
+                                        <tr>
+                                            <th className="text-center fw-bold" style={{ width: '50px' }}>#</th>
+                                            <th className="fw-bold" style={{ minWidth: '185px' }}>Department</th>
+                                            <th className="fw-bold" style={{ minWidth: '175px' }}>Class</th>
+                                            <th className="fw-bold" style={{ minWidth: '220px' }}>Subject</th>
+                                            <th className="text-center fw-bold" style={{ width: '95px' }}>Type</th>
+                                            <th className="text-center fw-bold" style={{ width: '145px' }}>Credits (L / T / P)</th>
+                                            <th className="text-center fw-bold" style={{ width: '135px' }}>Scheduled / Wk</th>
+                                            <th className="text-center fw-bold" style={{ width: '115px' }}>Room</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {(() => {
+                                            const filteredRows = allotmentSummary.rows.filter(r =>
+                                                allotmentTypeFilter === 'all' ||
+                                                (allotmentTypeFilter === 'lab' ? r.allocType === 'lab' : r.allocType !== 'lab')
+                                            );
+                                            if (filteredRows.length === 0) {
+                                                return (
+                                                    <tr>
+                                                        <td colSpan={8} className="text-center py-4 allotments-subtext">
+                                                            No {allotmentTypeFilter} courses found for this academic session.
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            }
+                                            return filteredRows.map((r, idx) => {
+                                                const isLab = r.allocType === 'lab';
+                                                const isComplete = r.scheduledPeriods >= r.targetPeriods && r.targetPeriods > 0;
+                                                return (
+                                                    <tr key={r.key} className={isLab ? 'allotments-row-lab' : undefined}>
+                                                        <td className="text-center fw-semibold allotments-subtext">{idx + 1}</td>
+                                                        <td>
+                                                            <div className="fw-semibold text-dark" style={{ fontSize: '0.88rem' }}>{r.deptNameDisplay || '—'}</div>
+                                                            {r.deptDisplay && (
+                                                                <span className="badge dept-code-badge mt-1" style={{ fontSize: '0.68rem' }}>{r.deptDisplay}</span>
+                                                            )}
+                                                        </td>
+                                                        <td>
+                                                            <div className="fw-bold text-dark">{r.classDisplay}</div>
+                                                            {r.isMerged && (
+                                                                <span className="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 mt-1" style={{ fontSize: '0.68rem' }}>Merged</span>
+                                                            )}
+                                                        </td>
+                                                        <td>
+                                                            <div className="fw-bold text-dark">{r.subjectName}</div>
+                                                            <div className="d-flex flex-wrap align-items-center gap-1 mt-1">
+                                                                {r.subjectCode && (
+                                                                    <span className="badge code-pill-badge" style={{ fontSize: '0.7rem' }}>{r.subjectCode}</span>
+                                                                )}
+                                                                {r.isOnline && (
+                                                                    <span className="badge bg-primary text-white" style={{ fontSize: '0.68rem' }}>ONLINE</span>
+                                                                )}
+                                                                {r.isNptel && (
+                                                                    <span className="badge bg-danger text-white" style={{ fontSize: '0.68rem' }}>MOOC / NPTEL</span>
+                                                                )}
+                                                                {r.isElective && (
+                                                                    <span className="badge bg-warning text-dark" style={{ fontSize: '0.68rem' }}>Elective</span>
+                                                                )}
+                                                            </div>
+                                                        </td>
+                                                        <td className="text-center">
+                                                            <span className={`badge px-2 py-1 fw-bold ${isLab ? 'type-badge--lab' : 'type-badge--theory'}`}>
+                                                                {isLab ? 'LAB' : 'THEORY'}
+                                                            </span>
+                                                        </td>
+                                                        <td className="text-center">
+                                                            <div className="fw-bold text-dark">{r.effectiveCredits} Cr</div>
+                                                            <div className="small allotments-subtext">
+                                                                {isLab ? `P: ${r.pCredit || r.effectiveCredits}` : `L: ${r.lCredit} | T: ${r.tCredit}`}
+                                                            </div>
+                                                        </td>
+                                                        <td className="text-center">
+                                                            <span className={`badge px-2 py-1 ${isComplete ? 'status-badge--complete' : 'status-badge--pending'}`}>
+                                                                {r.scheduledPeriods} / {r.targetPeriods} periods
+                                                            </span>
+                                                        </td>
+                                                        <td className="text-center fw-semibold">
+                                                            {r.roomDisplay === 'Online' ? (
+                                                                <span className="text-primary fw-bold">Online</span>
+                                                            ) : (
+                                                                <span className="badge code-pill-badge">{r.roomDisplay}</span>
+                                                            )}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            });
+                                        })()}
+                                    </tbody>
+                                    <tfoot>
+                                        <tr>
+                                            <td colSpan={5} className="text-end fw-bold text-dark">Total Workload Summary:</td>
+                                            <td className="text-center fw-bold text-primary">{allotmentSummary.totalCredits} Credits</td>
+                                            <td className="text-center fw-bold text-dark">{allotmentSummary.totalScheduledPeriods} / {allotmentSummary.totalTargetPeriods} periods</td>
+                                            <td></td>
+                                        </tr>
+                                    </tfoot>
+                                </table>
+                            </div>
+                        ) : (
+                            <div className="text-center py-4 allotments-subtext">
+                                No subjects are currently allotted to your account for this session.
+                            </div>
+                        )}
+                    </div>
                 </div>
             )}
         </div>

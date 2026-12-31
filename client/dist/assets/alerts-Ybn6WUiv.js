@@ -1,0 +1,11 @@
+import{i as e}from"./rolldown-runtime-aKtaBQYM.js";import{t}from"./sweetalert2.all-52egNBBD.js";var n=e(t(),1),r=async(e,t)=>{(await n.default.fire({title:`Delete ${e}?`,text:`Are you sure you want to delete this record?`,icon:`warning`,showCancelButton:!0,confirmButtonColor:`#d33`,cancelButtonColor:`#6c757d`,confirmButtonText:`Continue`,cancelButtonText:`Cancel`})).isConfirmed&&(await n.default.fire({title:`Final Confirmation`,text:`This action is permanent and cannot be undone. Do you really want to continue?`,icon:`error`,showCancelButton:!0,confirmButtonColor:`#dc3545`,cancelButtonColor:`#6c757d`,confirmButtonText:`Yes, Delete Permanently`,cancelButtonText:`Cancel`,focusCancel:!0})).isConfirmed&&await t()},i=e=>{n.default.fire({icon:`success`,title:`Success!`,text:e,timer:2e3,showConfirmButton:!1})},a=async({title:e,text:t,confirmPhrase:r=`CLEAR`,step1ConfirmText:i=`Yes, continue!`,step2Title:a=`Verify Action`,step2Detail:o=``})=>{if(!(await n.default.fire({title:e,text:t,icon:`warning`,showCancelButton:!0,confirmButtonColor:`#d33`,cancelButtonColor:`#3085d6`,confirmButtonText:i,cancelButtonText:`Cancel`})).isConfirmed)return!1;let s=String(r).trim().toUpperCase(),c=s.replace(/[<>&"']/g,``);return!!(await n.default.fire({title:a,html:`
+            <div style="text-align:left; font-size:0.92rem;">
+                ${o?`<p class="mb-2">${o}</p>`:``}
+                <p class="mb-2 text-danger fw-semibold">
+                    This action will permanently remove the selected assignments.
+                </p>
+                <p class="mb-0">
+                    Please type <code style="background:#fee2e2; color:#991b1b; padding:2px 8px; border-radius:6px; font-weight:700;">${c}</code> below to confirm:
+                </p>
+            </div>
+        `,icon:`error`,input:`text`,inputPlaceholder:`Type ${s} to confirm`,inputAttributes:{autocomplete:`off`,autocapitalize:`characters`,spellcheck:`false`},showCancelButton:!0,confirmButtonColor:`#dc3545`,cancelButtonColor:`#6c757d`,confirmButtonText:`Confirm & Clear`,cancelButtonText:`Cancel`,focusCancel:!0,inputValidator:e=>String(e||``).trim().toUpperCase()===s?null:`Please type "${s}" to confirm!`})).isConfirmed};export{r as n,i as r,a as t};

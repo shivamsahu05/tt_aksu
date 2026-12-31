@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../utils/api';
 import { toast } from 'react-toastify';
-import { safeDelete, showSuccess } from '../../utils/alerts';
+import { safeDelete, showSuccess, confirmDoubleTypedAction } from '../../utils/alerts';
 import PageHeader from '../../components/common/PageHeader';
 import FormModal from '../../components/common/FormModal';
 import { useForm } from 'react-hook-form';
@@ -207,22 +207,24 @@ const Allocations = () => {
             return;
         }
 
-        const result = await Swal.fire({
+        const isSingleClassScope = selectedClassFilter !== 'all' && selectedClassFilter !== 'all_detailed';
+        const scopedClass = isSingleClassScope ? matrixData[parseInt(selectedClassFilter)] : null;
+        const confirmed = await confirmDoubleTypedAction({
             title: 'Clear All Allocations?',
-            text: `Are you sure you want to unassign all teachers for the selected session and department${selectedClassFilter !== 'all' && selectedClassFilter !== 'all_detailed' ? ' (for this class only)' : ''}? This action cannot be undone.`,
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonColor: '#d33',
-            cancelButtonColor: '#3085d6',
-            confirmButtonText: 'Yes, clear them!'
+            text: `Are you sure you want to unassign all teachers for the selected session and department${isSingleClassScope ? ' (for this class only)' : ''}? This action cannot be undone.`,
+            confirmPhrase: 'CLEAR',
+            step1ConfirmText: 'Yes, clear them!',
+            step2Title: 'Final Confirmation Required',
+            step2Detail: scopedClass
+                ? `Target: <strong>${scopedClass.program_name}</strong> (${scopedClass.term_type === 'yearly' ? `Year ${scopedClass.semester}` : `Semester ${scopedClass.semester}`})`
+                : 'Target: <strong>All classes in the selected department &amp; session</strong>'
         });
 
-        if (result.isConfirmed) {
+        if (confirmed) {
             try {
                 let url = `/allocations/clear/all?session_id=${selectedSession}&department_id=${selectedDepartment}`;
-                if (selectedClassFilter !== 'all' && selectedClassFilter !== 'all_detailed') {
-                    const cls = matrixData[parseInt(selectedClassFilter)];
-                    if (cls) url += `&class_id=${cls.class_id}`;
+                if (scopedClass) {
+                    url += `&class_id=${scopedClass.class_id}`;
                 }
                 
                 const res = await api.delete(url);

@@ -347,7 +347,7 @@ export const sendOtp = async (req, res) => {
             } else {
                 return res.status(500).json({
                     success: false,
-                    message: sendResult.message || 'Failed to deliver SMS through Renflair gateway. Please try another channel or contact administrator.'
+                    message: sendResult.message || 'Failed to deliver SMS OTP. Please try another channel or contact administrator.'
                 });
             }
         }
@@ -394,7 +394,7 @@ export const sendOtp = async (req, res) => {
             } else {
                 return res.status(500).json({
                     success: false,
-                    message: sendResult.message || 'Failed to deliver OTP through Renflair WhatsApp gateway. Please try another channel or contact administrator.'
+                    message: sendResult.message || 'Failed to deliver WhatsApp OTP. Please try another channel or contact administrator.'
                 });
             }
         }

@@ -14,6 +14,7 @@ import logoImg from '../../assets/logo.png';
 import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel } from '../../utils/roomDisplayUtils';
 import { getDesignationShortCode, isLabStaffDesignation, getDesignationBadgeStyle } from '../../utils/teacherDesignationUtils';
 import { exportDailyTimetableExcel, exportDailyTimetableRegisterExcel } from '../../utils/dailyTimetableExcel';
+import QuickDateButtons, { toLocalDateStr } from '../../components/timetable/QuickDateButtons';
 
 
 const isNptelSubject = (item) => {
@@ -62,7 +63,7 @@ const isLibraryEntry = (e) => {
 const DailyTimetable = () => {
     const [logoBase64, setLogoBase64] = useState(null);
     const [orientation, setOrientation] = useState('landscape');
-    const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+    const [date, setDate] = useState(() => toLocalDateStr(new Date()));
     const [sessions, setSessions] = useState([]);
     const [selectedSession, setSelectedSession] = useState('');
     const [departments, setDepartments] = useState([]);
@@ -71,6 +72,7 @@ const DailyTimetable = () => {
     const [loading, setLoading] = useState(false);
     const [dayName, setDayName] = useState('');
     const [holidayInfo, setHolidayInfo] = useState(null);
+    const [holidaysList, setHolidaysList] = useState([]);
     const [schema, setSchema] = useState(null);
     const orientationRef = useRef(orientation);
     useEffect(() => { orientationRef.current = orientation; }, [orientation]);
@@ -441,10 +443,29 @@ const DailyTimetable = () => {
     useEffect(() => {
         if (selectedSession) {
             fetchDepartmentSections();
+            fetchSessionHolidays();
         } else {
             setDepartmentSections([]);
+            setHolidaysList([]);
         }
     }, [selectedSession, selectedDepartment]);
+
+    const fetchSessionHolidays = async () => {
+        try {
+            const res = await api.get('/holidays', {
+                params: {
+                    session_id: selectedSession,
+                    is_active: 1,
+                    ...(selectedDepartment ? { department_id: selectedDepartment } : {})
+                }
+            });
+            if (res.data.success) {
+                setHolidaysList(res.data.data || []);
+            }
+        } catch (error) {
+            setHolidaysList([]);
+        }
+    };
 
     const fetchDepartmentSections = async () => {
         try {
@@ -973,8 +994,8 @@ const DailyTimetable = () => {
 
             <div className="card mb-4">
                 <div className="card-body">
-                    <div className="row g-3 align-items-center">
-                        <div className="col-md-3">
+                    <div className="row g-3 align-items-end">
+                        <div className="col-12 col-md-auto" style={{ minWidth: '210px' }}>
                             <label className="form-label">Select Date</label>
                             <input
                                 type="date"
@@ -983,7 +1004,16 @@ const DailyTimetable = () => {
                                 onChange={(e) => setDate(e.target.value)}
                             />
                         </div>
-                        <div className="col-md-4">
+                        <div className="col-12 col-md-auto">
+                            <label className="form-label d-block">Quick Switch</label>
+                            <QuickDateButtons
+                                date={date}
+                                onChangeDate={setDate}
+                                holidays={holidaysList}
+                                schemaDays={schema?.days}
+                            />
+                        </div>
+                        <div className="col-12 col-md-3">
                             <label className="form-label">Department</label>
                             <select
                                 className="form-select"
@@ -996,9 +1026,9 @@ const DailyTimetable = () => {
                                 ))}
                             </select>
                         </div>
-                        <div className="col-md-4 d-flex align-items-end">
+                        <div className="col-12 col-md d-flex align-items-end">
                             {dayName && (
-                                <div className="ms-auto bg-light border px-4 py-2 rounded-3 text-center">
+                                <div className="ms-md-auto bg-light border px-4 py-2 rounded-3 text-center">
                                     <span className="d-block small text-muted text-uppercase fw-bold">Day of Week</span>
                                     <span className="fs-5 fw-bold text-primary">{dayName}</span>
                                 </div>

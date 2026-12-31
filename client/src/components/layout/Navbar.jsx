@@ -6,8 +6,9 @@ import api from '../../utils/api';
 const routeLabels = {
     '/dashboard': 'Dashboard',
     '/departments': 'Departments',
+    '/hod-dean-offices': 'HOD / Dean Offices',
     '/teachers': 'Teachers',
-    '/subjects': 'Subjects',
+    '/subjects': 'Manage Subjects',
     '/classes': 'Classes & Sections',
     '/rooms': 'Rooms & Labs',
     '/room-allocator': 'Smart Room Allocator',
@@ -15,21 +16,38 @@ const routeLabels = {
     '/timeslots': 'Time Slots',
     '/allocations': 'Allocations',
     '/timetable': 'Timetable Manager',
+    '/timetable-manager': 'Manage Timetable',
     '/timetable/reports': 'Timetable Reports',
     '/timetable/daily': 'Daily Timetable',
-    '/timetable/analysis': 'Timetable Analysis',
+    '/timetable/analysis': 'Deep Analysis',
     '/internal-tests': 'Internal Tests & Exams',
     '/library-allotments': 'Library Schedule',
     '/holidays': 'Academic Holidays',
     '/leaves': 'Leave Approvals',
+    '/manage-leaves': 'Manage Leaves',
     '/replacements': 'Substitutions & Replacements',
     '/users': 'Users & Roles',
+    '/uploaded-files': 'Uploaded Backups',
     '/audit': 'Audit Logs',
     '/settings': 'Settings',
+    '/department/settings': 'Maintenance & AI',
     '/faculty/dashboard': 'My Dashboard',
     '/faculty/timetable': 'My Timetable',
-    '/faculty/leaves': 'Leave Application',
-    '/messages': 'Contact Messages',
+    '/faculty/leaves': 'Apply Leave',
+    '/faculty/messages': 'Messages',
+    '/faculty/subjects': 'Manage Subjects',
+    '/faculty/classes': 'Manage Classes',
+    '/faculty/rooms': 'Manage Rooms',
+    '/faculty/allocations': 'Allocations',
+    '/faculty/room-allocator': 'Smart Allocator',
+    '/faculty/timetable-manager': 'Manage Timetable',
+    '/faculty/timetable/daily': 'Daily Class TT',
+    '/faculty/timetable/reports': 'Timetable Reports',
+    '/faculty/timetable/analysis': 'Deep Analysis',
+    '/faculty/manage-leaves': 'Manage Leaves',
+    '/faculty/internal-tests': 'Internal Tests',
+    '/faculty/settings': 'Maintenance & AI',
+    '/messages': 'Messages',
 };
 
 const resolveTheme = (themeValue) => {
@@ -56,13 +74,16 @@ const Navbar = ({ toggleSidebar }) => {
     const notifRef = useRef(null);
     const profileRef = useRef(null);
 
-    let normalizedPath = location.pathname;
+    const cleanPath = (location.pathname || '/').replace(/\/+$/, '') || '/';
+    let normalizedPath = cleanPath;
     if (normalizedPath.startsWith('/admin')) {
         normalizedPath = normalizedPath.replace('/admin', '') || '/dashboard';
     } else if (normalizedPath.startsWith('/department')) {
         normalizedPath = normalizedPath.replace('/department', '') || '/dashboard';
+    } else if (normalizedPath.startsWith('/faculty')) {
+        normalizedPath = normalizedPath.replace('/faculty', '') || '/dashboard';
     }
-    const currentLabel = routeLabels[normalizedPath] || routeLabels[location.pathname] || 'Dashboard';
+    const currentLabel = routeLabels[cleanPath] || routeLabels[normalizedPath] || 'Dashboard';
     const displayName = user?.name || user?.full_name || user?.username || 'User';
     const initials = displayName ? displayName.slice(0, 2).toUpperCase() : 'AD';
 

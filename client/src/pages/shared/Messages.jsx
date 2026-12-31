@@ -196,10 +196,22 @@ const Messages = () => {
         return new Date(dateString).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
     };
 
+    const isFacultyUser = user?.role === 'FACULTY';
+
+    const formatContactSubtitle = (c) => {
+        if (!c) return '';
+        const hideUser = !c.username || (isFacultyUser && c.isAdminContact);
+        const roleOrDept = (!hideUser || !c.department)
+            ? (c.department || c.role)
+            : (c.role && c.role !== c.department ? `${c.role} • ${c.department}` : c.department);
+        return hideUser ? roleOrDept : `@${c.username} • ${roleOrDept}`;
+    };
+
     const filteredContacts = contacts.filter(c => {
         const q = searchQuery.toLowerCase();
+        const allowUsernameSearch = Boolean(c.username) && !(isFacultyUser && c.isAdminContact);
         return (c.name?.toLowerCase().includes(q) || 
-                c.username?.toLowerCase().includes(q) || 
+                (allowUsernameSearch && c.username?.toLowerCase().includes(q)) || 
                 c.department?.toLowerCase().includes(q) || 
                 c.role?.toLowerCase().includes(q));
     });
@@ -218,7 +230,7 @@ const Messages = () => {
                                 <input 
                                     type="text" 
                                     className="form-control border-0 bg-transparent shadow-none" 
-                                    placeholder="Search name, username, department..."
+                                    placeholder={isFacultyUser ? 'Search name, department, role...' : 'Search name, username, department...'}
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
                                     style={{ color: 'var(--text-primary)' }}
@@ -273,7 +285,7 @@ const Messages = () => {
                                             </div>
                                             <div className="d-flex justify-content-between align-items-center mb-1">
                                                 <small className="text-truncate" style={{ color: isActive ? 'rgba(255,255,255,0.8)' : 'var(--text-secondary)', fontSize: '0.75rem', maxWidth: '100%' }}>
-                                                    @{c.username} • {c.department || c.role}
+                                                    {formatContactSubtitle(c)}
                                                 </small>
                                             </div>
                                             <div className="d-flex justify-content-between align-items-center">
@@ -350,7 +362,7 @@ const Messages = () => {
                                             {selectedContact.name} {selectedContact.isFavourite && <i className="bi bi-star-fill text-warning ms-1" style={{ fontSize: '0.9rem' }}></i>}
                                         </h5>
                                         <small className="text-truncate d-block" style={{ color: 'var(--text-muted)' }}>
-                                            @{selectedContact.username} • {selectedContact.department || selectedContact.role}
+                                            {formatContactSubtitle(selectedContact)}
                                             <span className="d-none d-lg-inline">
                                                 {selectedContact.designation ? ` • ${selectedContact.designation}` : ''}
                                             </span>

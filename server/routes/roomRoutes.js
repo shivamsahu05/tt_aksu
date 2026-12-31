@@ -1,7 +1,7 @@
 import express from 'express';
 import { body } from 'express-validator';
 import { getRooms, getBuildings, createRoom, updateRoom, toggleRoomStatus, deleteRoom, bulkUploadRooms, deleteRoomsByDepartment } from '../controllers/roomController.js';
-import { protect, departmentScope, hasPermission } from '../middlewares/authMiddleware.js';
+import { protect, requireRole, departmentScope, hasPermission } from '../middlewares/authMiddleware.js';
 import { uploadCSV } from '../middlewares/uploadMiddleware.js';
 
 const router = express.Router();
@@ -30,9 +30,9 @@ router.get('/', getRooms);
 router.get('/buildings', getBuildings);
 router.post('/bulk', hasPermission('manage_rooms'), uploadCSV.single('file'), bulkUploadRooms);
 router.post('/', hasPermission('manage_rooms'), validateRoom, createRoom);
-router.post('/bulk-delete', hasPermission('manage_rooms'), deleteRoomsByDepartment);
+router.post('/bulk-delete', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), deleteRoomsByDepartment);
 router.patch('/:id/toggle-status', hasPermission('manage_rooms'), toggleRoomStatus);
 router.put('/:id', hasPermission('manage_rooms'), validateRoomUpdate, updateRoom);
-router.delete('/:id', hasPermission('manage_rooms'), deleteRoom);
+router.delete('/:id', requireRole('SUPER_ADMIN', 'DEPARTMENT_ADMIN'), deleteRoom);
 
 export default router;

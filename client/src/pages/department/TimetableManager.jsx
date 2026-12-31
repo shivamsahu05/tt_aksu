@@ -729,7 +729,7 @@ const TimetableManager = () => {
                         </div>
                         {genStatus.leadHod && !genStatus.isLeadHod && (
                             <span className="text-muted" style={{ fontSize: '0.78rem' }}>
-                                Lead HOD: <strong>{genStatus.leadHod.username}</strong>
+                                Lead HOD: <strong>{genStatus.leadHod.display_name || genStatus.leadHod.username}</strong>
                             </span>
                         )}
                     </div>

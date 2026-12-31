@@ -18,21 +18,31 @@ export const getAllocations = async (req, res, next) => {
         let query = `
             SELECT ss.*, 
                    s.full_name as subject_name, s.short_code as subject_code, s.subject_type, s.total_credits, s.l_credit, s.t_credit, s.p_credit, s.is_nptel, s.nptel_mode, s.department_id as subject_department_id,
-                   t.full_name as teacher_name, t.employee_code, t.photo,
-                   sec.section_name, sec.mode as section_mode,
+                   t.full_name as teacher_name, t.employee_code, t.photo, t.max_weekly_load as max_credits_per_week,
+                   sec.section_name, sec.mode as section_mode, sec.merge_group_id,
                    (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
                    c.department_id as department_id,
                    c.program_name, c.semester, c.term_type,
+                   d.name as department_name, d.short_code as department_code,
+                   COALESCE(alloc_r.room_number, home_r.room_number) as room_number,
                    sess.name as session_name
             FROM section_subjects ss
             JOIN subjects s ON ss.subject_id = s.id
             JOIN teachers t ON ss.teacher_id = t.id
             JOIN sections sec ON ss.section_id = sec.id
             JOIN classes c ON sec.class_id = c.id
+            LEFT JOIN departments d ON c.department_id = d.id
+            LEFT JOIN rooms alloc_r ON ss.room_id = alloc_r.id
+            LEFT JOIN rooms home_r ON sec.home_room_id = home_r.id
             JOIN academic_sessions sess ON c.session_id = sess.id
         `;
         const params = [];
         const whereConditions = [];
+        const isSelfFacultyQuery =
+            req.user?.role === 'FACULTY' &&
+            teacher_id &&
+            req.user?.teacher_id &&
+            Number(teacher_id) === Number(req.user.teacher_id);
 
         if (section_id) {
             whereConditions.push('ss.section_id = ?');
@@ -52,17 +62,17 @@ export const getAllocations = async (req, res, next) => {
             params.push(teacher_id);
         }
 
-        if (department_id && !req.departmentId) {
+        if (department_id && (!req.departmentId || isSelfFacultyQuery)) {
             whereConditions.push('c.department_id = ?');
             params.push(department_id);
         }
 
         if (whereConditions.length > 0) {
             query += ' WHERE ' + whereConditions.join(' AND ');
-            if (req.departmentId) {
+            if (req.departmentId && !isSelfFacultyQuery) {
                 query += ' AND c.department_id = ' + db.escape(req.departmentId);
             }
-        } else if (req.departmentId) {
+        } else if (req.departmentId && !isSelfFacultyQuery) {
             query += ' WHERE c.department_id = ' + db.escape(req.departmentId);
         }
 
