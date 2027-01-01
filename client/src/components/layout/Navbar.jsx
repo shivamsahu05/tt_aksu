@@ -6,6 +6,7 @@ import api from '../../utils/api';
 const routeLabels = {
     '/dashboard': 'Dashboard',
     '/departments': 'Departments',
+    '/buildings': 'Buildings & Blocks',
     '/hod-dean-offices': 'HOD / Dean Offices',
     '/teachers': 'Teachers',
     '/subjects': 'Manage Subjects',

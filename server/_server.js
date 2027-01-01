@@ -38,6 +38,7 @@ import dashboardRoutes from './routes/dashboardRoutes.js';
 import departmentRoutes from './routes/departmentRoutes.js';
 import sessionRoutes from './routes/sessionRoutes.js';
 import roomRoutes from './routes/roomRoutes.js';
+import buildingRoutes from './routes/buildingRoutes.js';
 import teacherRoutes from './routes/teacherRoutes.js';
 import subjectRoutes from './routes/subjectRoutes.js';
 import classRoutes from './routes/classRoutes.js';
@@ -105,6 +106,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/departments', departmentRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/rooms', roomRoutes);
+app.use('/api/buildings', buildingRoutes);
 app.use('/api/teachers', teacherRoutes);
 app.use('/api/subjects', subjectRoutes);
 app.use('/api/classes', classRoutes);
@@ -143,7 +145,7 @@ app.get('/api/system-status', async (req, res) => {
             .map(r => r.trim().toUpperCase())
             .filter(r => ['FACULTY', 'DEPARTMENT_ADMIN', 'SUPER_ADMIN'].includes(r));
 
-    const FORCE_PORTAL_MAINTENANCE = true;
+    const FORCE_PORTAL_MAINTENANCE = false;
     const envFlag = String(process.env.MAINTENANCE_MODE || (FORCE_PORTAL_MAINTENANCE ? 'enabled' : '')).trim().toLowerCase();
     if (['true', '1', 'enabled', 'on'].includes(envFlag)) {
         return res.json({

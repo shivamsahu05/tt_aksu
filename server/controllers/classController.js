@@ -1,4 +1,5 @@
 import db from '../config/db.js';
+import { fetchMergedSubjectGroups } from '../utils/subjectMergeHelper.js';
 import { validationResult } from 'express-validator';
 import fs from 'fs';
 import * as xlsx from 'xlsx';
@@ -94,6 +95,7 @@ export const getClasses = async (req, res, next) => {
                 SUM(IF(c.is_active=0, 1, 0)) as inactive_count,
                 SUM(IF((SELECT COUNT(*) FROM class_electives WHERE class_id = c.id) > 0, 1, 0)) as with_electives_count
             FROM classes c
+            JOIN departments d ON c.department_id = d.id
         `;
         const params = [];
         const whereConditions = [];
@@ -120,6 +122,12 @@ export const getClasses = async (req, res, next) => {
         if (term_type === 'semester' || term_type === 'yearly') {
             whereConditions.push('c.term_type = ?');
             params.push(term_type);
+        }
+
+        const building_id = req.query.building_id;
+        if (building_id) {
+            whereConditions.push('COALESCE(c.building_id, d.building_id) = ?');
+            params.push(building_id);
         }
 
         if (whereConditions.length > 0) {
@@ -1513,6 +1521,7 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
                    sec.mode, sec.merge_group_id,
                    c.program_name, c.semester, c.department_id, c.building_id,
                    CASE WHEN hr.is_active = 1 THEN hr.room_number ELSE NULL END as home_room_number,
+                   CASE WHEN hr.is_active = 1 THEN hr.floor ELSE NULL END as home_room_floor,
                    d.short_code as dept_short_code,
                    d.building_id as dept_building_id,
                    COALESCE(c.building_id, d.building_id) as class_building_id
@@ -1526,7 +1535,7 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
 
         // Fetch rooms (Theory allocator pool: active non-office rooms; allocation counts scoped to active classes in this session)
         const [rooms] = await db.query(`
-            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
+            SELECT r.id, r.room_number, r.floor, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
                    (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocation_count,
                    (SELECT COUNT(DISTINCT CONCAT(IFNULL(sec.merge_group_id, sec.id), '_', ss.subject_id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE ss.room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as lab_allocation_count,
                    (SELECT GROUP_CONCAT(DISTINCT CONCAT(c.semester, ' ', c.program_name, IF(sec.section_name != '', CONCAT(' ', sec.section_name), '')) SEPARATOR ', ') FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocated_classes
@@ -1548,7 +1557,7 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
                 fbParams.push(building_id);
             }
             const [fbRows] = await db.query(`
-                SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
+                SELECT r.id, r.room_number, r.floor, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
                        (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocation_count,
                        0 as lab_allocation_count,
                        (SELECT GROUP_CONCAT(DISTINCT CONCAT(c.semester, ' ', c.program_name, IF(sec.section_name != '', CONCAT(' ', sec.section_name), '')) SEPARATOR ', ') FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocated_classes
@@ -1563,7 +1572,7 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
 
         // Fetch all active campus lab rooms across buildings & departments so cross-building shared & subject-matched labs are always available
         const [labRooms] = await db.query(`
-            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
+            SELECT r.id, r.room_number, r.floor, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active, r.department_id, d.name as department_name, d.short_code as department_short_code, b.name as building_name, r.building_id, r.is_smart_room,
                    0 as theory_allocation_count,
                    (SELECT COUNT(DISTINCT CONCAT(IFNULL(sec.merge_group_id, sec.id), '_', ss.subject_id)) FROM section_subjects ss JOIN sections sec ON ss.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE ss.room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as lab_allocation_count
             FROM rooms r
@@ -1576,7 +1585,7 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
         // Fetch all active campus shared classrooms & laboratories across all buildings:
         // includes both general shared (no specific dept) and multi-department rooms/labs (2+ assigned departments)
         const [allSharedRooms] = await db.query(`
-            SELECT r.id, r.room_number, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active,
+            SELECT r.id, r.room_number, r.floor, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active,
                    r.department_id, d.name as department_name, d.short_code as department_short_code,
                    b.name as building_name, r.building_id, r.is_smart_room,
                    (SELECT COUNT(DISTINCT IFNULL(sec.merge_group_id, sec.id)) FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.home_room_id = r.id AND c.is_active = 1 AND c.session_id = ?) as theory_allocation_count,
@@ -1597,7 +1606,23 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
         `, [session_id, session_id, session_id, session_id]);
 
         // Attach multi-department assignments (department_ids + joined labels)
-        const allRoomIds = [...new Set([...rooms.map(r => r.id), ...fallbackTheoryRooms.map(r => r.id), ...labRooms.map(r => r.id), ...allSharedRooms.map(r => r.id)])];
+        const [allCampusRooms] = await db.query(`
+            SELECT r.id, r.room_number, r.floor, r.capacity, r.room_type, r.lab_type, r.is_office, r.is_active,
+                   r.department_id, d.name as department_name, d.short_code as department_short_code,
+                   b.name as building_name, r.building_id, r.is_smart_room
+            FROM rooms r
+            LEFT JOIN buildings b ON r.building_id = b.id
+            LEFT JOIN departments d ON r.department_id = d.id
+            WHERE r.is_active = 1 AND r.room_type != 'office' AND (IFNULL(r.is_office, 0) = 0 OR r.room_type = 'lab')
+            ORDER BY b.name ASC, r.room_number ASC
+        `);
+        const allRoomIds = [...new Set([
+            ...rooms.map(r => r.id),
+            ...fallbackTheoryRooms.map(r => r.id),
+            ...labRooms.map(r => r.id),
+            ...allSharedRooms.map(r => r.id),
+            ...allCampusRooms.map(r => r.id)
+        ])];
         if (allRoomIds.length > 0) {
             const [rdRows] = await db.query(`
                 SELECT rd.room_id, rd.department_id, d.name, d.short_code
@@ -1624,6 +1649,7 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             fallbackTheoryRooms.forEach(enrich);
             labRooms.forEach(enrich);
             allSharedRooms.forEach(enrich);
+            allCampusRooms.forEach(enrich);
         }
 
         // Fetch lab subjects (include p_credit so Smart Room Allocator balances by weekly lab sessions; prefer non-null saved_room_id first)
@@ -1642,6 +1668,12 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
             ORDER BY s.id ASC, ss.room_id IS NULL ASC
         `, [...subParams, session_id]);
 
+        // Fetch Merged Subject Groups for this session
+        const mergedSubjectGroups = await fetchMergedSubjectGroups(db, {
+            sessionId: session_id,
+            departmentId: department_id
+        });
+
         res.json({
             success: true,
             data: {
@@ -1650,7 +1682,9 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
                 fallbackTheoryRooms,
                 labRooms,
                 allSharedRooms,
-                labSubjects
+                labSubjects,
+                mergedSubjectGroups,
+                allCampusRooms
             }
         });
     } catch (error) {
@@ -1663,7 +1697,7 @@ export const getAllSectionsWithRooms = async (req, res, next) => {
 export const saveRoomAllocations = async (req, res, next) => {
     const conn = await db.getConnection();
     try {
-        const { theoryAllocations, labAllocations } = req.body;
+        const { theoryAllocations, labAllocations, mergedSubjectAllocations } = req.body;
         
         await conn.beginTransaction();
 
@@ -1696,6 +1730,16 @@ export const saveRoomAllocations = async (req, res, next) => {
                         WHERE section_id = ? AND subject_id = ? AND allocation_type = 'lab'
                     `, [alloc.section_id, alloc.subject_id]);
                 }
+            }
+        }
+
+        // 3. Save Merged Subject Group Room Allotments (Update merged_subject_groups.room_id)
+        if (Array.isArray(mergedSubjectAllocations) && mergedSubjectAllocations.length > 0) {
+            for (const mAlloc of mergedSubjectAllocations) {
+                const gId = Number(mAlloc?.group_id);
+                if (!gId) continue;
+                const rId = (mAlloc.room_id && mAlloc.room_id !== 'none') ? Number(mAlloc.room_id) : null;
+                await conn.query('UPDATE merged_subject_groups SET room_id = ? WHERE id = ?', [rId, gId]);
             }
         }
 

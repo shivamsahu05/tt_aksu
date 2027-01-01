@@ -20,7 +20,20 @@ const validateTeacher = [
 router.use(protect);
 router.use(departmentScope);
 
-import { getTeacherPreferences, updateTeacherPreferences, getDepartmentTeacherPreferences } from '../controllers/teacherPreferenceController.js';
+import {
+    getTeacherPreferences,
+    updateTeacherPreferences,
+    getDepartmentTeacherPreferences,
+    getSharedRoomsForConstraints,
+    getSharedRoomHistory,
+    getSharedRoomPreferences,
+    updateSharedRoomPreferences
+} from '../controllers/teacherPreferenceController.js';
+
+router.get('/shared-rooms/history', getSharedRoomHistory);
+router.get('/shared-rooms', getSharedRoomsForConstraints);
+router.get('/shared-rooms/:roomId/preferences', getSharedRoomPreferences);
+router.post('/shared-rooms/:roomId/preferences', hasPermission('manage_timetable'), updateSharedRoomPreferences);
 
 router.get('/department/:deptId/preferences', getDepartmentTeacherPreferences);
 router.get('/preferences/:id', getTeacherPreferences);

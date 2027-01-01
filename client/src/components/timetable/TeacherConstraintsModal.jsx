@@ -2,6 +2,37 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { toast } from 'react-toastify';
 import Select from 'react-select';
 import api from '../../utils/api';
+import { formatFloorShort } from '../../utils/roomsExcelExport';
+
+const ROOM_PAINT_MODES = [
+    {
+        id: 'preferred',
+        label: 'Priority (This Dept)',
+        shortHint: 'Prefer scheduling this department in this Shared Room at these slots',
+        color: '#16a34a',
+        bgSoft: '#dcfce7',
+        border: '#86efac',
+        icon: 'bi-star-fill'
+    },
+    {
+        id: 'unavailable',
+        label: 'Leave Free for Other Dept',
+        shortHint: 'Block this department in these slots so other sharing departments can use the room',
+        color: '#dc2626',
+        bgSoft: '#fee2e2',
+        border: '#fca5a5',
+        icon: 'bi-slash-circle'
+    },
+    {
+        id: 'clear',
+        label: 'Clear / Flexible',
+        shortHint: 'Reset slot back to normal shared availability',
+        color: '#64748b',
+        bgSoft: '#f8fafc',
+        border: '#cbd5e1',
+        icon: 'bi-eraser'
+    }
+];
 
 const PAINT_MODES = [
     {
@@ -76,18 +107,49 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
     const [historyFilter, setHistoryFilter] = useState('all'); // 'all' | 'theory' | 'lab' | 'combined' | 'unavailable'
     const [togglingCombined, setTogglingCombined] = useState(false);
 
+    // Shared Room & Lab Priority Tab State
+    const [activeTab, setActiveTab] = useState('teacher'); // 'teacher' | 'shared_room'
+    const [departmentsList, setDepartmentsList] = useState([]);
+    const [roomDeptOverride, setRoomDeptOverride] = useState('');
+    const [sharedRooms, setSharedRooms] = useState([]);
+    const [selectedSharedRoom, setSelectedSharedRoom] = useState('');
+    const [roomPreferences, setRoomPreferences] = useState([]);
+    const [roomOtherPrefs, setRoomOtherPrefs] = useState([]);
+    const [roomBookings, setRoomBookings] = useState([]);
+    const [roomPaintMode, setRoomPaintMode] = useState('preferred');
+    const [roomLoading, setRoomLoading] = useState(false);
+    const [sharedRoomHistory, setSharedRoomHistory] = useState([]);
+
+    const isDailyMode = Boolean(dailyDayName) || Array.isArray(dailyTeacherIds);
+    const effectiveRoomDeptId = useMemo(() => {
+        if (selectedDepartment && selectedDepartment !== 'all') return String(selectedDepartment);
+        return roomDeptOverride ? String(roomDeptOverride) : '';
+    }, [selectedDepartment, roomDeptOverride]);
+
     useEffect(() => {
         if (show) {
             fetchInitialData();
         } else {
             setViewHistory(false);
+            setActiveTab('teacher');
         }
     }, [show, selectedDepartment]);
 
     useEffect(() => {
         setHistoryData([]);
         setHistoryCombinedBlocks([]);
+        setSharedRoomHistory([]);
         setViewHistory(false);
+        setSelectedTeacher('');
+        setSelectedTarget(null);
+        setPreferences([]);
+        setAllocations([]);
+        setDeptOnlineAllocs([]);
+        setSelectedSharedRoom('');
+        setSharedRooms([]);
+        setRoomPreferences([]);
+        setRoomOtherPrefs([]);
+        setRoomBookings([]);
     }, [selectedDepartment]);
 
     const fetchInitialData = async () => {
@@ -124,12 +186,82 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                 setDays(schemaRes.data.data.days || []);
                 setTimeSlots(rawSlots.filter(s => s.slot_type !== 'break'));
             }
+            if (!selectedDepartment || selectedDepartment === 'all') {
+                api.get('/departments?limit=100').then(dRes => {
+                    if (dRes.data?.success) {
+                        const list = dRes.data.data || [];
+                        setDepartmentsList(list);
+                        if (list.length > 0 && !roomDeptOverride) {
+                            setRoomDeptOverride(String(list[0].id));
+                        }
+                    }
+                }).catch(() => {});
+            }
         } catch (error) {
             toast.error('Failed to load required data');
         } finally {
             setLoading(false);
         }
     };
+
+    const fetchSharedRoomsList = async (deptIdStr = effectiveRoomDeptId) => {
+        if (!deptIdStr) {
+            setSharedRooms([]);
+            return;
+        }
+        try {
+            const url = `/teachers/shared-rooms?department_id=${deptIdStr}${selectedSession ? `&session_id=${selectedSession}` : ''}`;
+            const res = await api.get(url);
+            if (res.data?.success) {
+                const list = res.data.data || [];
+                setSharedRooms(list);
+                if (selectedSharedRoom && !list.some(r => String(r.id) === String(selectedSharedRoom))) {
+                    setSelectedSharedRoom('');
+                }
+            }
+        } catch (error) {
+            console.error('Failed to load shared rooms:', error);
+        }
+    };
+
+    const fetchSharedRoomSlotData = async (roomIdStr = selectedSharedRoom, deptIdStr = effectiveRoomDeptId) => {
+        if (!roomIdStr || !deptIdStr) {
+            setRoomPreferences([]);
+            setRoomOtherPrefs([]);
+            setRoomBookings([]);
+            return;
+        }
+        setRoomLoading(true);
+        try {
+            const url = `/teachers/shared-rooms/${roomIdStr}/preferences?department_id=${deptIdStr}${selectedSession ? `&session_id=${selectedSession}` : ''}`;
+            const res = await api.get(url);
+            if (res.data?.success) {
+                setRoomPreferences(res.data.data?.ownPreferences || []);
+                setRoomOtherPrefs(res.data.data?.otherPreferences || []);
+                setRoomBookings(res.data.data?.bookings || []);
+            }
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Failed to load shared room constraints');
+        } finally {
+            setRoomLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        if (show && !isDailyMode && effectiveRoomDeptId) {
+            fetchSharedRoomsList(effectiveRoomDeptId);
+        }
+    }, [show, isDailyMode, effectiveRoomDeptId, selectedSession]);
+
+    useEffect(() => {
+        if (show && activeTab === 'shared_room' && selectedSharedRoom && effectiveRoomDeptId) {
+            fetchSharedRoomSlotData(selectedSharedRoom, effectiveRoomDeptId);
+        } else {
+            setRoomPreferences([]);
+            setRoomOtherPrefs([]);
+            setRoomBookings([]);
+        }
+    }, [show, activeTab, selectedSharedRoom, effectiveRoomDeptId, selectedSession]);
 
     useEffect(() => {
         setSelectedTarget(null);
@@ -142,7 +274,6 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         }
     }, [selectedTeacher, selectedSession, selectedDepartment]);
 
-    const isDailyMode = Boolean(dailyDayName) || Array.isArray(dailyTeacherIds);
     const dailyDayObj = useMemo(() => {
         if (!isDailyMode || !dailyDayName || days.length === 0) return null;
         return days.find(d => String(d.name || '').trim().toLowerCase() === String(dailyDayName).trim().toLowerCase()) || null;
@@ -200,11 +331,14 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                 String(pickedTeacher?.short_name || '').toUpperCase() === 'ONLINE' ||
                 ['online', 'online virtual class'].includes(String(pickedTeacher?.full_name || '').trim().toLowerCase())
             );
+            const deptQueryPart = (selectedDepartment && selectedDepartment !== 'all')
+                ? `&department_id=${selectedDepartment}`
+                : '';
             const allocUrl = selectedSession
-                ? `/allocations?teacher_id=${selectedTeacher}&session_id=${selectedSession}`
-                : `/allocations?teacher_id=${selectedTeacher}`;
+                ? `/allocations?teacher_id=${selectedTeacher}&session_id=${selectedSession}${deptQueryPart}`
+                : `/allocations?teacher_id=${selectedTeacher}${selectedDepartment && selectedDepartment !== 'all' ? `&department_id=${selectedDepartment}` : ''}`;
             const deptAllocUrl = isVirtualOnlinePicked && selectedSession
-                ? `/allocations?session_id=${selectedSession}${selectedDepartment ? `&department_id=${selectedDepartment}` : ''}`
+                ? `/allocations?session_id=${selectedSession}${deptQueryPart}`
                 : null;
             const [prefRes, allocRes, deptAllocRes] = await Promise.all([
                 api.get(`/teachers/preferences/${selectedTeacher}`),
@@ -214,9 +348,8 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
             if (prefRes.data.success) setPreferences(prefRes.data.data);
             if (allocRes.data.success) {
                 let allocData = allocRes.data.data || [];
-                if (isVirtualOnlinePicked && selectedDepartment) {
-                    const deptScoped = allocData.filter(a => !a.department_id || Number(a.department_id) === Number(selectedDepartment));
-                    if (deptScoped.length > 0) allocData = deptScoped;
+                if (selectedDepartment && selectedDepartment !== 'all') {
+                    allocData = allocData.filter(a => !a.department_id || Number(a.department_id) === Number(selectedDepartment));
                 }
                 setAllocations(allocData);
                 const hasTh = allocData.some(a => ['theory', 'both'].includes(String(a.allocation_type || '').toLowerCase()) || Number(a.weekly_lectures || 0) > 0);
@@ -532,6 +665,104 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         }
     };
 
+    const handleRoomCellClick = (dayId, slot) => {
+        if (!selectedSharedRoom) {
+            toast.warning('Please select a shared room or lab first');
+            return;
+        }
+        const existing = roomPreferences.find(p => Number(p.day_id) === Number(dayId) && Number(p.time_slot_id) === Number(slot.id));
+        let next = [...roomPreferences];
+        if (roomPaintMode === 'clear') {
+            if (!existing) return;
+            next = next.filter(p => !(Number(p.day_id) === Number(dayId) && Number(p.time_slot_id) === Number(slot.id)));
+        } else if (existing && existing.preference_type === roomPaintMode) {
+            next = next.filter(p => !(Number(p.day_id) === Number(dayId) && Number(p.time_slot_id) === Number(slot.id)));
+        } else {
+            next = next.filter(p => !(Number(p.day_id) === Number(dayId) && Number(p.time_slot_id) === Number(slot.id)));
+            next.push({ day_id: dayId, time_slot_id: slot.id, preference_type: roomPaintMode });
+        }
+        setRoomPreferences(next);
+    };
+
+    const handleSaveRoomPreferences = async () => {
+        if (!selectedSharedRoom || !effectiveRoomDeptId) return;
+        setSaving(true);
+        try {
+            const res = await api.post(`/teachers/shared-rooms/${selectedSharedRoom}/preferences`, {
+                department_id: Number(effectiveRoomDeptId),
+                preferences: roomPreferences
+            });
+            if (res.data?.success) {
+                toast.success('Shared room slot constraints saved!');
+                await fetchSharedRoomsList(effectiveRoomDeptId);
+                onHide();
+            }
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Failed to save shared room preferences');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleClearRoomPreferences = async () => {
+        if (!selectedSharedRoom || !effectiveRoomDeptId || roomPreferences.length === 0) return;
+        setSaving(true);
+        try {
+            const res = await api.post(`/teachers/shared-rooms/${selectedSharedRoom}/preferences`, {
+                department_id: Number(effectiveRoomDeptId),
+                preferences: []
+            });
+            if (res.data?.success) {
+                setRoomPreferences([]);
+                await fetchSharedRoomsList(effectiveRoomDeptId);
+                toast.success('Cleared all slot constraints for this shared room!');
+            }
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Failed to clear shared room constraints');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const sharedRoomSelectOptions = useMemo(() => {
+        const labs = [];
+        const classrooms = [];
+        sharedRooms.forEach(r => {
+            const floorShort = r.floor ? formatFloorShort(r.floor) : '';
+            const opt = {
+                value: String(r.id),
+                label: `${r.room_number}${floorShort ? ` (${floorShort})` : ''} • ${r.building_name} [${r.shared_label}]`,
+                room: r
+            };
+            if (r.room_type === 'lab') labs.push(opt);
+            else classrooms.push(opt);
+        });
+        const groups = [];
+        if (labs.length > 0) groups.push({ label: `Shared Laboratories (${labs.length})`, options: labs });
+        if (classrooms.length > 0) groups.push({ label: `Shared Classrooms (${classrooms.length})`, options: classrooms });
+        return groups;
+    }, [sharedRooms]);
+
+    const selectedSharedRoomOption = useMemo(() => {
+        if (!selectedSharedRoom) return null;
+        const found = sharedRooms.find(r => String(r.id) === String(selectedSharedRoom));
+        if (!found) return null;
+        const floorShort = found.floor ? formatFloorShort(found.floor) : '';
+        return {
+            value: String(found.id),
+            label: `${found.room_number}${floorShort ? ` (${floorShort})` : ''} • ${found.building_name} [${found.shared_label}]`,
+            room: found
+        };
+    }, [selectedSharedRoom, sharedRooms]);
+
+    const roomPrefStats = useMemo(() => {
+        const priority = roomPreferences.filter(p => p.preference_type === 'preferred').length;
+        const blocked = roomPreferences.filter(p => p.preference_type === 'unavailable').length;
+        const otherPriority = roomOtherPrefs.filter(p => p.preference_type === 'preferred').length;
+        const otherBooked = roomBookings.filter(b => String(b.department_id) !== String(effectiveRoomDeptId)).length;
+        return { priority, blocked, otherPriority, otherBooked };
+    }, [roomPreferences, roomOtherPrefs, roomBookings, effectiveRoomDeptId]);
+
     const matchesClearScope = (pref, clearAllTeacher = false) => {
         if (clearAllTeacher) return true;
         if (dailyDayObj && Number(pref.day_id) !== Number(dailyDayObj.id)) return false;
@@ -802,10 +1033,19 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
             setHistoryLoading(true);
             try {
                 const url = selectedDepartment ? `/teachers/department/${selectedDepartment}/preferences` : '/teachers/department/all/preferences';
-                const res = await api.get(url);
+                const roomHistUrl = effectiveRoomDeptId
+                    ? `/teachers/shared-rooms/history?department_id=${effectiveRoomDeptId}`
+                    : '/teachers/shared-rooms/history?department_id=all';
+                const [res, roomRes] = await Promise.all([
+                    api.get(url),
+                    api.get(roomHistUrl).catch(() => ({ data: { success: false, data: [] } }))
+                ]);
                 if (res.data.success) {
                     setHistoryData(res.data.data || []);
                     setHistoryCombinedBlocks(res.data.combinedBlocks || []);
+                }
+                if (roomRes.data?.success) {
+                    setSharedRoomHistory(roomRes.data.data || []);
                 }
             } catch (error) {
                 toast.error('Failed to load history');
@@ -1072,6 +1312,84 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
         });
     }, [groupedHistoryRows, historySearch, historyFilter]);
 
+    const groupedSharedRoomHistory = useMemo(() => {
+        const sortedDaysList = [...days].sort((a, b) => Number(a.day_order || a.id) - Number(b.day_order || b.id));
+        const dayMetaById = new Map(
+            sortedDaysList.map((d, idx) => [Number(d.id), { idx, short: String(d.name || '').trim().slice(0, 3) }])
+        );
+        const totalWorkingDaysCount = sortedDaysList.length || 6;
+
+        const compressSlots = (rows) => {
+            const byDay = new Map();
+            rows.forEach(r => {
+                const dId = Number(r.day_id);
+                if (!byDay.has(dId)) byDay.set(dId, []);
+                byDay.get(dId).push(Number(r.time_slot_id));
+            });
+            const dayRuns = [];
+            for (const [dayId, slotIds] of byDay.entries()) {
+                const matched = timeSlots.filter(s => slotIds.includes(Number(s.id))).sort((a, b) => a.slot_order - b.slot_order);
+                let i = 0;
+                while (i < matched.length) {
+                    let j = i;
+                    while (j + 1 < matched.length && matched[j + 1].slot_order - matched[j].slot_order === 1) j++;
+                    dayRuns.push({ dayId, timeStr: `${matched[i].start_time.slice(0, 5)}–${matched[j].end_time.slice(0, 5)}` });
+                    i = j + 1;
+                }
+            }
+            const byTime = new Map();
+            dayRuns.forEach(run => {
+                if (!byTime.has(run.timeStr)) byTime.set(run.timeStr, new Set());
+                byTime.get(run.timeStr).add(run.dayId);
+            });
+            return Array.from(byTime.entries()).map(([timeStr, dSet]) => {
+                const mDays = Array.from(dSet).map(id => dayMetaById.get(id)).filter(Boolean).sort((a, b) => a.idx - b.idx);
+                if (mDays.length === 0) return timeStr;
+                if (mDays.length >= totalWorkingDaysCount && totalWorkingDaysCount >= 5) {
+                    return `All Days • ${timeStr}`;
+                }
+                const parts = [];
+                let k = 0;
+                while (k < mDays.length) {
+                    let end = k;
+                    while (end + 1 < mDays.length && mDays[end + 1].idx === mDays[end].idx + 1) end++;
+                    if (end - k + 1 >= 3) parts.push(`${mDays[k].short}–${mDays[end].short}`);
+                    else for (let x = k; x <= end; x++) parts.push(mDays[x].short);
+                    k = end + 1;
+                }
+                return `${parts.join(', ')} • ${timeStr}`;
+            });
+        };
+
+        const map = new Map();
+        sharedRoomHistory.forEach(row => {
+            const key = `${row.room_id}_${row.department_id}`;
+            if (!map.has(key)) {
+                map.set(key, {
+                    room_id: row.room_id,
+                    room_number: row.room_number,
+                    room_type: row.room_type,
+                    lab_type: row.lab_type,
+                    floor: row.floor,
+                    building_name: row.building_name,
+                    department_id: row.department_id,
+                    dept_label: row.department_short_code || row.department_name || `Dept #${row.department_id}`,
+                    preferredRaw: [],
+                    blockedRaw: []
+                });
+            }
+            const bucket = map.get(key);
+            if (row.preference_type === 'unavailable') bucket.blockedRaw.push(row);
+            else bucket.preferredRaw.push(row);
+        });
+
+        return Array.from(map.values()).map(item => ({
+            ...item,
+            preferredLabels: compressSlots(item.preferredRaw),
+            blockedLabels: compressSlots(item.blockedRaw)
+        }));
+    }, [sharedRoomHistory, days, timeSlots]);
+
     if (!show) return null;
 
     return (
@@ -1079,7 +1397,7 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
             <div className="modal-dialog modal-xl modal-dialog-centered">
                 <div className="modal-content">
                     <div className="modal-header align-items-center">
-                        <h5 className="modal-title"><i className="bi bi-person-lines-fill me-2"></i>Teacher Priority & Constraints</h5>
+                        <h5 className="modal-title"><i className="bi bi-sliders me-2"></i>Teacher &amp; Shared Room Priority &amp; Constraints</h5>
                         <div className="ms-auto d-flex align-items-center gap-3">
                             <button type="button" className={`btn btn-sm ${viewHistory ? 'btn-primary' : 'btn-outline-primary'}`} onClick={handleViewHistory}>
                                 <i className="bi bi-clock-history me-1"></i> {viewHistory ? 'Back to Editor' : 'View History'}
@@ -1088,6 +1406,31 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                         </div>
                     </div>
                     <div className="modal-body">
+                        {!loading && !viewHistory && !isDailyMode && (
+                            <div className="d-flex flex-wrap gap-2 mb-3 pb-2 border-bottom">
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('teacher')}
+                                    className={`btn btn-sm fw-semibold d-inline-flex align-items-center gap-2 px-3 py-2 ${activeTab === 'teacher' ? 'btn-primary shadow-sm' : 'btn-light border text-secondary'}`}
+                                >
+                                    <i className="bi bi-person-lines-fill"></i>
+                                    <span>Teacher Priority &amp; Constraints</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('shared_room')}
+                                    className={`btn btn-sm fw-semibold d-inline-flex align-items-center gap-2 px-3 py-2 ${activeTab === 'shared_room' ? 'btn-primary shadow-sm' : 'btn-light border text-secondary'}`}
+                                >
+                                    <i className="bi bi-building-fill-gear"></i>
+                                    <span>Shared Rooms &amp; Labs (Time Slots)</span>
+                                    {sharedRooms.length > 0 && (
+                                        <span className={`badge rounded-pill ${activeTab === 'shared_room' ? 'bg-white text-primary' : 'bg-secondary bg-opacity-25 text-dark'}`} style={{ fontSize: '0.68rem' }}>
+                                            {sharedRooms.length}
+                                        </span>
+                                    )}
+                                </button>
+                            </div>
+                        )}
                         {loading ? (
                             <div className="text-center py-5">
                                 <div className="spinner-border text-primary" role="status">
@@ -1270,7 +1613,351 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                                                 </tbody>
                                             </table>
                                         </div>
+
+                                        {groupedSharedRoomHistory.length > 0 && (
+                                            <div className="mt-3">
+                                                <h6 className="fw-bold text-dark mb-2">
+                                                    <i className="bi bi-building-fill-gear text-primary me-2"></i>
+                                                    Shared Rooms &amp; Labs Slot Constraints ({groupedSharedRoomHistory.length})
+                                                </h6>
+                                                <div className="table-responsive border rounded" style={{ maxHeight: '32vh' }}>
+                                                    <table className="table table-hover align-middle mb-0" style={{ fontSize: '0.84rem' }}>
+                                                        <thead className="table-light sticky-top">
+                                                            <tr>
+                                                                <th style={{ width: '24%' }}>Shared Room / Lab</th>
+                                                                <th style={{ width: '16%' }}>Department</th>
+                                                                <th style={{ width: '30%' }}>Priority Slots (This Dept)</th>
+                                                                <th style={{ width: '30%' }}>Leave Free / Blocked (For Other Dept)</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {groupedSharedRoomHistory.map((item, idx) => (
+                                                                <tr key={`${item.room_id}_${item.department_id}_${idx}`}>
+                                                                    <td>
+                                                                        <button
+                                                                            type="button"
+                                                                            className="btn btn-link p-0 fw-bold text-primary text-decoration-none text-start"
+                                                                            onClick={() => {
+                                                                                setActiveTab('shared_room');
+                                                                                setSelectedSharedRoom(String(item.room_id));
+                                                                                setViewHistory(false);
+                                                                            }}
+                                                                        >
+                                                                            {item.room_number}
+                                                                            {item.floor ? ` (${formatFloorShort(item.floor)})` : ''}
+                                                                        </button>
+                                                                        <div className="small text-muted">
+                                                                            {item.building_name} • {item.room_type === 'lab' ? `Lab${item.lab_type ? ` (${item.lab_type})` : ''}` : 'Classroom'}
+                                                                        </div>
+                                                                    </td>
+                                                                    <td>
+                                                                        <span className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25">
+                                                                            {item.dept_label}
+                                                                        </span>
+                                                                    </td>
+                                                                    <td>
+                                                                        {item.preferredLabels.length > 0 ? (
+                                                                            <div className="d-flex flex-wrap gap-1">
+                                                                                {item.preferredLabels.map((lbl, i) => (
+                                                                                    <span key={i} className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25" style={{ fontSize: '0.72rem' }}>
+                                                                                        {lbl}
+                                                                                    </span>
+                                                                                ))}
+                                                                            </div>
+                                                                        ) : <span className="text-muted small">—</span>}
+                                                                    </td>
+                                                                    <td>
+                                                                        {item.blockedLabels.length > 0 ? (
+                                                                            <div className="d-flex flex-wrap gap-1">
+                                                                                {item.blockedLabels.map((lbl, i) => (
+                                                                                    <span key={i} className="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25" style={{ fontSize: '0.72rem' }}>
+                                                                                        {lbl}
+                                                                                    </span>
+                                                                                ))}
+                                                                            </div>
+                                                                        ) : <span className="text-muted small">—</span>}
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        )}
                                     </>
+                                )}
+                            </div>
+                        ) : activeTab === 'shared_room' ? (
+                            <div>
+                                <div className="alert alert-info d-flex align-items-start mb-3 shadow-sm border-0 border-start border-4 border-info" role="alert" style={{ backgroundColor: '#eff6ff', color: '#1e3a8a' }}>
+                                    <i className="bi bi-building-check fs-4 me-3 text-primary flex-shrink-0"></i>
+                                    <div className="small">
+                                        <strong>Shared Rooms &amp; Labs Priority Control:</strong> Yahan sirf wahi <strong>Shared Classrooms / Shared Labs</strong> dikhte hain jo is department ko assign kiye gaye hain (ya Campus Shared hain).
+                                        <span className="d-block mt-1">
+                                            <strong className="text-success">Priority (Green):</strong> Is department ko in time slots me is room/lab par priority milegi. &nbsp;|&nbsp;
+                                            <strong className="text-danger">Leave Free for Other Dept (Red):</strong> In slots me yeh department is room me schedule nahi hoga taaki dusra department aasani se use kar sake.
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div className="row mb-3 align-items-end g-3">
+                                    {(!selectedDepartment || selectedDepartment === 'all') && (
+                                        <div className="col-md-3">
+                                            <label className="form-label fw-bold mb-1">Select Department</label>
+                                            <select
+                                                className="form-select"
+                                                value={roomDeptOverride}
+                                                onChange={(e) => {
+                                                    setRoomDeptOverride(e.target.value);
+                                                    setSelectedSharedRoom('');
+                                                }}
+                                            >
+                                                <option value="">-- Choose Department --</option>
+                                                {departmentsList.map(d => (
+                                                    <option key={d.id} value={d.id}>{d.name} ({d.short_code})</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    )}
+                                    <div className={(!selectedDepartment || selectedDepartment === 'all') ? 'col-md-4' : 'col-md-5'}>
+                                        <label className="form-label fw-bold mb-1">
+                                            Select Shared Classroom / Lab
+                                            <span className="badge bg-secondary bg-opacity-10 text-secondary border ms-2" style={{ fontSize: '0.7rem' }}>
+                                                {sharedRooms.length} Available
+                                            </span>
+                                        </label>
+                                        <Select
+                                            options={sharedRoomSelectOptions}
+                                            value={selectedSharedRoomOption}
+                                            onChange={(opt) => setSelectedSharedRoom(opt ? opt.value : '')}
+                                            placeholder={sharedRooms.length === 0 ? 'No shared rooms assigned to this department' : '-- Search & Choose Shared Room / Lab --'}
+                                            isClearable
+                                            isDisabled={sharedRooms.length === 0}
+                                            menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                                            styles={{
+                                                menuPortal: (base) => ({ ...base, zIndex: 1090 }),
+                                                menu: (base) => ({ ...base, zIndex: 1090 })
+                                            }}
+                                            formatOptionLabel={({ room: r }) => {
+                                                const isLabR = r.room_type === 'lab';
+                                                const floorS = r.floor ? formatFloorShort(r.floor) : '';
+                                                return (
+                                                    <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                                                        <div>
+                                                            <i className={`bi ${isLabR ? 'bi-pc-display text-info' : 'bi-easel2 text-primary'} me-2`}></i>
+                                                            <span className="fw-bold text-dark">{r.room_number}</span>
+                                                            {floorS && <span className="text-muted small ms-1">({floorS})</span>}
+                                                            <span className="text-muted small ms-1">• {r.building_name}</span>
+                                                        </div>
+                                                        <div className="d-flex align-items-center gap-1 flex-wrap">
+                                                            <span className="badge rounded-pill" style={{ backgroundColor: isLabR ? '#f3e8ff' : '#eef2ff', color: isLabR ? '#6b21a8' : '#3730a3', fontSize: '0.67rem' }}>
+                                                                {isLabR ? `Lab${r.lab_type ? ` · ${r.lab_type}` : ''}` : 'Classroom'}
+                                                            </span>
+                                                            <span className="badge rounded-pill bg-warning bg-opacity-25 text-dark" style={{ fontSize: '0.67rem' }}>
+                                                                {r.shared_label}
+                                                            </span>
+                                                            {r.pref_count > 0 && (
+                                                                <span className="badge rounded-pill bg-success text-white" style={{ fontSize: '0.66rem' }}>
+                                                                    {r.pref_count} set
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            }}
+                                        />
+                                    </div>
+                                    {selectedSharedRoom && (
+                                        <div className={(!selectedDepartment || selectedDepartment === 'all') ? 'col-md-5 text-start text-md-end' : 'col-md-7 text-start text-md-end'}>
+                                            <div className="d-flex flex-wrap gap-2 justify-content-start justify-content-md-end align-items-center">
+                                                <span className="badge rounded-pill px-3 py-2 bg-success bg-opacity-10 text-success border border-success border-opacity-25">
+                                                    Priority Slots: {roomPrefStats.priority}
+                                                </span>
+                                                <span className="badge rounded-pill px-3 py-2 bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25">
+                                                    For Other Dept: {roomPrefStats.blocked}
+                                                </span>
+                                                {roomPrefStats.otherPriority > 0 && (
+                                                    <span className="badge rounded-pill px-3 py-2" style={{ backgroundColor: '#fff7ed', color: '#c2410c', border: '1px solid #fdba74' }}>
+                                                        Other Dept Priority: {roomPrefStats.otherPriority}
+                                                    </span>
+                                                )}
+                                                {roomPrefStats.otherBooked > 0 && (
+                                                    <span className="badge rounded-pill px-3 py-2 bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25">
+                                                        Other Dept Booked: {roomPrefStats.otherBooked}
+                                                    </span>
+                                                )}
+                                                {roomPreferences.length > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-sm btn-outline-danger"
+                                                        onClick={handleClearRoomPreferences}
+                                                        disabled={saving}
+                                                    >
+                                                        <i className="bi bi-eraser-fill me-1"></i>Clear Room ({roomPreferences.length})
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {selectedSharedRoom ? (
+                                    roomLoading ? (
+                                        <div className="text-center py-5"><div className="spinner-border text-primary" role="status"></div></div>
+                                    ) : (
+                                        <>
+                                            <div className="mb-3 p-2 bg-white rounded border shadow-sm">
+                                                <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                                    <div className="d-flex flex-wrap align-items-center gap-2">
+                                                        <span className="small fw-bold text-dark me-1">Click Mode:</span>
+                                                        {ROOM_PAINT_MODES.map(mode => {
+                                                            const active = roomPaintMode === mode.id;
+                                                            return (
+                                                                <button
+                                                                    key={mode.id}
+                                                                    type="button"
+                                                                    onClick={() => setRoomPaintMode(mode.id)}
+                                                                    className="btn btn-sm fw-semibold d-inline-flex align-items-center gap-1"
+                                                                    title={mode.shortHint}
+                                                                    style={{
+                                                                        backgroundColor: active ? mode.color : mode.bgSoft,
+                                                                        color: active ? '#ffffff' : mode.color,
+                                                                        border: `1.5px solid ${active ? mode.color : mode.border}`
+                                                                    }}
+                                                                >
+                                                                    <i className={`bi ${mode.icon}`}></i>
+                                                                    <span>{mode.label}</span>
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                    {selectedSharedRoomOption?.room && (
+                                                        <div className="small text-muted">
+                                                            <strong>{selectedSharedRoomOption.room.room_number}</strong> • Cap: <strong>{selectedSharedRoomOption.room.capacity || 'Not set'}</strong> • Shared: <strong>{selectedSharedRoomOption.room.shared_label}</strong>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <div className="table-responsive border rounded shadow-sm" style={{ overflowX: 'auto', width: '100%' }}>
+                                                <table className="table table-bordered text-center align-middle mb-0" style={{ tableLayout: 'fixed', width: '100%', minWidth: '880px' }}>
+                                                    <thead className="bg-light">
+                                                        <tr>
+                                                            <th style={{ width: '105px' }} className="small fw-bold text-secondary">Day \ Time</th>
+                                                            {timeSlots.map((slot, sIdx) => {
+                                                                const breakAfter = hasBreakAfterSlot(sIdx);
+                                                                return (
+                                                                    <th
+                                                                        key={slot.id}
+                                                                        className="small px-1 py-2"
+                                                                        style={{ borderRight: breakAfter ? '3px dashed #f59e0b' : undefined }}
+                                                                        title={breakAfter ? 'Lunch Break follows this slot' : undefined}
+                                                                    >
+                                                                        <div className="fw-semibold text-dark" style={{ fontSize: '0.76rem' }}>
+                                                                            {slot.start_time.slice(0, 5)}–{slot.end_time.slice(0, 5)}
+                                                                        </div>
+                                                                        {breakAfter && (
+                                                                            <span className="badge bg-warning bg-opacity-25 text-dark mt-1" style={{ fontSize: '0.58rem' }}>
+                                                                                Pre-Break
+                                                                            </span>
+                                                                        )}
+                                                                    </th>
+                                                                );
+                                                            })}
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {days.map(day => (
+                                                            <tr key={day.id}>
+                                                                <th className="bg-light text-start ps-2 small fw-bold text-dark" style={{ whiteSpace: 'nowrap' }}>{day.name}</th>
+                                                                {timeSlots.map((slot, sIdx) => {
+                                                                    const ownPref = roomPreferences.find(p => Number(p.day_id) === Number(day.id) && Number(p.time_slot_id) === Number(slot.id));
+                                                                    const otherPref = roomOtherPrefs.find(p => Number(p.day_id) === Number(day.id) && Number(p.time_slot_id) === Number(slot.id) && p.preference_type === 'preferred');
+                                                                    const slotBookingOther = roomBookings.find(b => Number(b.day_id) === Number(day.id) && Number(b.time_slot_id) === Number(slot.id) && String(b.department_id) !== String(effectiveRoomDeptId));
+                                                                    const slotBookingOwn = roomBookings.find(b => Number(b.day_id) === Number(day.id) && Number(b.time_slot_id) === Number(slot.id) && String(b.department_id) === String(effectiveRoomDeptId));
+                                                                    const breakAfter = hasBreakAfterSlot(sIdx);
+
+                                                                    let bgClass = 'bg-white text-muted';
+                                                                    let styleObj = {
+                                                                        cursor: 'pointer',
+                                                                        userSelect: 'none',
+                                                                        padding: '6px 4px',
+                                                                        height: '52px',
+                                                                        verticalAlign: 'middle',
+                                                                        borderRight: breakAfter ? '3px dashed #f59e0b' : undefined
+                                                                    };
+                                                                    let titleText = 'Flexible';
+                                                                    let subText = null;
+
+                                                                    if (ownPref?.preference_type === 'preferred') {
+                                                                        bgClass = 'bg-success text-white fw-bold';
+                                                                        titleText = 'Priority';
+                                                                    } else if (ownPref?.preference_type === 'unavailable') {
+                                                                        bgClass = 'bg-danger text-white fw-bold';
+                                                                        titleText = 'For Other Dept';
+                                                                    } else if (otherPref) {
+                                                                        bgClass = 'fw-semibold';
+                                                                        styleObj = { ...styleObj, backgroundColor: '#fff7ed', color: '#c2410c' };
+                                                                        titleText = `${otherPref.department_short_code || 'Other'} Priority`;
+                                                                    } else if (slotBookingOther) {
+                                                                        bgClass = 'fw-semibold';
+                                                                        styleObj = { ...styleObj, backgroundColor: '#eff6ff', color: '#1d4ed8' };
+                                                                        titleText = `${slotBookingOther.department_short_code || 'Other'} Booked`;
+                                                                        subText = `${slotBookingOther.semester || ''} ${slotBookingOther.program_name || ''}`.trim();
+                                                                    } else {
+                                                                        titleText = '—';
+                                                                    }
+
+                                                                    if (slotBookingOwn && ownPref) {
+                                                                        subText = `Booked (${slotBookingOwn.subject_code || 'Own'})`;
+                                                                    } else if (!subText && slotBookingOwn) {
+                                                                        subText = `${slotBookingOwn.subject_code || 'Booked'}`;
+                                                                    } else if (ownPref && otherPref) {
+                                                                        subText = `${otherPref.department_short_code || 'Other'} Prio`;
+                                                                    }
+
+                                                                    const tooltipParts = [`${day.name} (${slot.start_time.slice(0, 5)}-${slot.end_time.slice(0, 5)})`];
+                                                                    if (ownPref) tooltipParts.push(ownPref.preference_type === 'preferred' ? 'This Dept Priority' : 'Blocked / Leave Free for Other Dept');
+                                                                    if (otherPref) tooltipParts.push(`${otherPref.department_name || otherPref.department_short_code} marked Priority here`);
+                                                                    if (slotBookingOther) tooltipParts.push(`Active Booking: ${slotBookingOther.department_short_code || ''} ${slotBookingOther.semester || ''} ${slotBookingOther.program_name || ''} (${slotBookingOther.subject_code || ''})`);
+                                                                    if (slotBookingOwn) tooltipParts.push(`Your Class Booked: ${slotBookingOwn.semester || ''} ${slotBookingOwn.program_name || ''} (${slotBookingOwn.subject_code || ''})`);
+
+                                                                    return (
+                                                                        <td
+                                                                            key={slot.id}
+                                                                            className={bgClass}
+                                                                            style={styleObj}
+                                                                            onClick={() => handleRoomCellClick(day.id, slot)}
+                                                                            title={tooltipParts.join(' | ')}
+                                                                        >
+                                                                            <div className="text-truncate mx-auto" style={{ fontSize: titleText === '—' ? '0.85rem' : '0.73rem', opacity: titleText === '—' ? 0.35 : 1 }}>
+                                                                                {titleText}
+                                                                            </div>
+                                                                            {subText && (
+                                                                                <div className="text-truncate mx-auto" style={{ fontSize: '0.62rem', opacity: 0.85 }}>
+                                                                                    {subText}
+                                                                                </div>
+                                                                            )}
+                                                                        </td>
+                                                                    );
+                                                                })}
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </>
+                                    )
+                                ) : (
+                                    <div className="text-center py-5 bg-light rounded text-muted">
+                                        <i className="bi bi-building-fill-gear fs-1 d-block mb-3"></i>
+                                        <h5>{sharedRooms.length === 0 ? 'No shared classrooms or labs found for this department' : 'Select a shared room or lab to configure time slots'}</h5>
+                                        <p className="small mb-0">
+                                            {sharedRooms.length === 0
+                                                ? 'Assign 2+ departments (or mark a room Shared) in Rooms & Labs to manage shared time slots here.'
+                                                : 'Choose a room from the dropdown above to set Priority slots or leave slots free for other departments.'}
+                                        </p>
+                                    </div>
                                 )}
                             </div>
                         ) : (
@@ -1890,9 +2577,14 @@ const TeacherConstraintsModal = ({ show, onHide, selectedDepartment, selectedSes
                     </div>
                     <div className="modal-footer bg-light">
                         <button type="button" className="btn btn-outline-secondary" onClick={onHide}>Close</button>
-                        {!viewHistory && (
+                        {!viewHistory && activeTab === 'teacher' && (
                             <button type="button" className="btn btn-primary" onClick={handleSave} disabled={!selectedTeacher || saving}>
                                 {saving ? <span className="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> : <i className="bi bi-save me-1"></i>} Save Preferences
+                            </button>
+                        )}
+                        {!viewHistory && activeTab === 'shared_room' && (
+                            <button type="button" className="btn btn-primary" onClick={handleSaveRoomPreferences} disabled={!selectedSharedRoom || !effectiveRoomDeptId || saving}>
+                                {saving ? <span className="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> : <i className="bi bi-save me-1"></i>} Save Room Constraints
                             </button>
                         )}
                     </div>

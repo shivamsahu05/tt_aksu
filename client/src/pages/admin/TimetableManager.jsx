@@ -1397,34 +1397,55 @@ const TimetableManager = () => {
 
                                                                 const renderMergedDash = (dashKey, sectionId, targetSlotObj, gridCol = null, gridRow = null, addBottomMargin = false) => {
                                                                     const secObj = row.sections.find(s => s.id === sectionId) || primarySec;
+                                                                    const isHomeRoomBusyAtSlot = Boolean(secObj.home_room_id) && departmentTimetable.some(
+                                                                        t => t.day_id === day.id && t.time_slot_id === targetSlotObj.id && Number(t.room_id) === Number(secObj.home_room_id)
+                                                                    );
+                                                                    const secLabel = secObj.program_name
+                                                                        ? `${secObj.semester ? `${secObj.semester} ` : ''}${secObj.program_name}${secObj.section_name ? ` (${secObj.section_name})` : ''}`
+                                                                        : (secObj.section_name ? `${rowLabel} (${secObj.section_name})` : rowLabel);
                                                                     return (
                                                                         <div
                                                                             key={dashKey}
-                                                                            className={`d-flex align-items-center justify-content-center rounded border ${addBottomMargin ? 'mb-1' : ''}`}
+                                                                            className={`d-flex align-items-center justify-content-center gap-1 rounded border position-relative ${addBottomMargin ? 'mb-1' : ''}`}
                                                                             style={{
                                                                                 minHeight: '24px',
                                                                                 backgroundColor: '#f8fafc',
-                                                                                borderColor: '#e2e8f0',
+                                                                                borderColor: '#cbd5e1',
+                                                                                borderStyle: 'dashed',
                                                                                 cursor: 'pointer',
                                                                                 ...(gridCol ? { gridColumn: gridCol } : {}),
                                                                                 ...(gridRow ? { gridRow } : {}),
                                                                             }}
-                                                                            title="No class scheduled for this section (Click to assign)"
+                                                                            title={`Click to add/assign class for ${secLabel}`}
+                                                                            onMouseEnter={(ev) => {
+                                                                                ev.currentTarget.style.backgroundColor = '#eff6ff';
+                                                                                ev.currentTarget.style.borderColor = '#3b82f6';
+                                                                                ev.currentTarget.querySelector('.dash-edit-hint')?.classList.remove('d-none');
+                                                                            }}
+                                                                            onMouseLeave={(ev) => {
+                                                                                ev.currentTarget.style.backgroundColor = '#f8fafc';
+                                                                                ev.currentTarget.style.borderColor = '#cbd5e1';
+                                                                                ev.currentTarget.querySelector('.dash-edit-hint')?.classList.add('d-none');
+                                                                            }}
                                                                             onClick={() => {
                                                                                 setEditingEntries([{
                                                                                     isNew: true,
+                                                                                    session_id: Number(selectedSession),
                                                                                     section_id: secObj.id,
                                                                                     day_id: day.id,
                                                                                     time_slot_id: targetSlotObj.id,
-                                                                                    room_id: secObj.home_room_id || '',
+                                                                                    room_id: isHomeRoomBusyAtSlot ? '' : (secObj.home_room_id || ''),
                                                                                     class_department_id: secObj.department_id,
                                                                                     class_building_id: secObj.building_id
                                                                                 }]);
-                                                                                setEditMeta({ day: day.name, time: `${targetSlotObj.start_time} - ${targetSlotObj.end_time}`, class: secObj.section_name ? `${rowLabel} (${secObj.section_name})` : rowLabel });
+                                                                                setEditMeta({ session_id: Number(selectedSession), day: day.name, time: `${targetSlotObj.start_time} - ${targetSlotObj.end_time}`, class: secLabel });
                                                                                 setShowManualEditModal(true);
                                                                             }}
                                                                         >
-                                                                            <div style={{ width: '40%', height: 0, borderTop: '2px solid #94a3b8', borderRadius: '2px' }} />
+                                                                            <div style={{ width: '36%', height: 0, borderTop: '2px solid #94a3b8', borderRadius: '2px' }} />
+                                                                            <span className="dash-edit-hint d-none text-primary fw-semibold" style={{ fontSize: '10px' }}>
+                                                                                <i className="bi bi-plus-circle me-1"></i>Edit
+                                                                            </span>
                                                                         </div>
                                                                     );
                                                                 };

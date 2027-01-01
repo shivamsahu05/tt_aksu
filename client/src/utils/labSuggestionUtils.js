@@ -3,6 +3,7 @@
  * Matches subjects to compatible lab types across buildings (e.g., Chemistry -> Chemistry Lab in B Block)
  * and strictly filters out incompatible lab domains (e.g., Computer or Agriculture labs for Chemistry).
  */
+import { formatFloorShort } from './roomsExcelExport';
 
 const BOUNDARY_TOKENS = new Set([
     'ai', 'ml', 'os', 'ee', 'me', 'ce', 'ct', 'ag', 'it', 'cs',
@@ -370,35 +371,48 @@ export const getRoomFloorRank = (room) => {
     if (!room) return 9;
     const rawFloor = String(room.floor || '').trim().toLowerCase();
     if (rawFloor) {
-        if (rawFloor.includes('ground') || rawFloor === 'g' || rawFloor === '0') return 0;
-        if (rawFloor.includes('first') || rawFloor === '1' || rawFloor === '1st') return 1;
-        if (rawFloor.includes('second') || rawFloor === '2' || rawFloor === '2nd') return 2;
-        if (rawFloor.includes('third') || rawFloor === '3' || rawFloor === '3rd') return 3;
-        if (rawFloor.includes('top') || rawFloor.includes('fourth') || rawFloor === '4' || rawFloor === '4th') return 4;
+        if (/basement|\bbf\b|\blgf\b/.test(rawFloor)) return -1;
+        if (rawFloor.includes('ground') || rawFloor === 'g' || rawFloor === 'gf' || rawFloor === '0') return 0;
+        if (rawFloor.includes('first') || rawFloor === '1' || rawFloor === '1st' || rawFloor === 'ff') return 1;
+        if (rawFloor.includes('second') || rawFloor === '2' || rawFloor === '2nd' || rawFloor === 'sf') return 2;
+        if (rawFloor.includes('third') || rawFloor === '3' || rawFloor === '3rd' || rawFloor === 'tf') return 3;
+        if (rawFloor.includes('fourth') || rawFloor === '4' || rawFloor === '4th' || rawFloor === '4f') return 4;
+        if (rawFloor.includes('fifth') || rawFloor === '5' || rawFloor === '5th' || rawFloor === '5f') return 5;
+        if (rawFloor.includes('sixth') || rawFloor === '6' || rawFloor === '6th' || rawFloor === '6f') return 6;
+        if (rawFloor.includes('top')) return 5;
     }
     const num = String(room.room_number || '').trim().toUpperCase();
     const ch = num.charAt(0);
     if (ch === 'A') return 0; // Ground floor (A1..A17)
     if (ch === 'B') return 1; // First floor (B1..B20)
     if (ch === 'C') return 2; // Second floor (C1..C20)
-    if (ch === 'D') return 3; // Upper floor (D1..D11)
-    if (ch === 'E') return 4; // Top floor
-    if (ch === 'H') return 5; // Top floor / Hall (H1..H7)
+    if (ch === 'D') return 3; // Third / Upper floor (D1..D11)
+    if (ch === 'E') return 4; // Fourth / Top floor
+    if (ch === 'H') return 5; // Fifth / Hall (H1..H7)
     const numMatch = num.match(/^(\d{1,3})/);
     if (numMatch && numMatch[1].length >= 3) {
         const hundreds = parseInt(numMatch[1][0], 10);
-        if (!isNaN(hundreds)) return Math.min(5, hundreds);
+        if (!isNaN(hundreds)) return Math.min(6, hundreds);
     }
     return 1;
 };
 
 export const getFloorLabel = (room) => {
+    if (!room) return '';
+    const rawFloor = String(room.floor || '').trim();
+    if (rawFloor) {
+        const short = formatFloorShort(rawFloor);
+        if (short) return short;
+    }
     const rank = getRoomFloorRank(room);
-    if (rank === 0) return 'Ground Floor';
-    if (rank === 1) return '1st Floor';
-    if (rank === 2) return '2nd Floor';
-    if (rank === 3) return 'Upper Floor';
-    if (rank >= 4) return 'Top Floor';
+    if (rank === -1) return 'BF';
+    if (rank === 0) return 'GF';
+    if (rank === 1) return 'FF';
+    if (rank === 2) return 'SF';
+    if (rank === 3) return 'TF';
+    if (rank === 4) return '4F';
+    if (rank === 5) return '5F';
+    if (rank >= 6) return '6F';
     return '';
 };
 
@@ -694,7 +708,9 @@ export const getSelectableTheoryRooms = ({
     fallbackTheoryRooms = [],
     item,
     selectedBuilding = 'all',
-    selectedDepartment = 'all'
+    selectedDepartment = 'all',
+    selectedFloor = 'all',
+    currentSelectedRoomId = null
 }) => {
     const targetDept = (selectedDepartment && selectedDepartment !== 'all')
         ? selectedDepartment
@@ -713,6 +729,11 @@ export const getSelectableTheoryRooms = ({
             return;
         }
         if (item?.building_id && String(r.building_id) !== String(item.building_id)) {
+            return;
+        }
+
+        const isCurrentSelection = currentSelectedRoomId && currentSelectedRoomId !== 'none' && String(r.id) === String(currentSelectedRoomId);
+        if (selectedFloor && selectedFloor !== 'all' && !isCurrentSelection && getFloorLabel(r) !== selectedFloor) {
             return;
         }
 
@@ -994,13 +1015,16 @@ export const getFilteredTheoryRoomPools = ({
     allSharedRooms = [],
     selectedBuilding = 'all',
     selectedDepartment = 'all',
+    selectedFloor = 'all',
     baseRoomUsage = {},
     currentRoomAllocations = {}
 }) => {
     const matchesBuilding = (r) =>
         !selectedBuilding || selectedBuilding === 'all' || String(r.building_id) === String(selectedBuilding);
+    const matchesFloor = (r) =>
+        !selectedFloor || selectedFloor === 'all' || getFloorLabel(r) === selectedFloor;
 
-    const theoryInBuilding = rooms.filter(r => isTheoryRoom(r) && matchesBuilding(r));
+    const theoryInBuilding = rooms.filter(r => isTheoryRoom(r) && matchesBuilding(r) && matchesFloor(r));
 
     const deptFilteredRooms = (selectedDepartment && selectedDepartment !== 'all')
         ? theoryInBuilding.filter(r => isRoomAssignedToDept(r, selectedDepartment))
@@ -1017,7 +1041,7 @@ export const getFilteredTheoryRoomPools = ({
         ? allSharedRooms
         : theoryInBuilding.filter(r => isSharedRoom(r) || getRoomDeptIds(r).length > 1);
     const sharedRooms = sharedSource.filter(r => {
-        if (!matchesBuilding(r)) return false;
+        if (!matchesBuilding(r) || !matchesFloor(r)) return false;
         const dIds = getRoomDeptIds(r);
         if (dIds.length === 0) return true; // General shared (no specific dept) always shown
         // Multi-department shared room (2+ depts):

@@ -9,8 +9,9 @@ const router = express.Router();
 // Validations
 const validateRoom = [
     body('room_number').notEmpty().withMessage('Room number is required').trim(),
-    body('capacity').isInt({ min: 1 }).withMessage('Capacity must be at least 1'),
+    body('capacity').optional({ nullable: true, checkFalsy: true }).isInt({ min: 0 }).withMessage('Capacity must be 0 or greater'),
     body('building').optional().trim(),
+    body('floor').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 20 }),
     body('is_lab').optional().isBoolean(),
     body('is_active').optional().isBoolean()
 ];
@@ -19,6 +20,7 @@ const validateRoomUpdate = [
     body('room_number').notEmpty().withMessage('Room number is required').trim(),
     body('capacity').optional({ nullable: true, checkFalsy: true }).isInt({ min: 0 }).withMessage('Capacity must be 0 or greater'),
     body('building').optional().trim(),
+    body('floor').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 20 }),
     body('is_lab').optional().isBoolean(),
     body('is_active').optional().isBoolean()
 ];

@@ -1,6 +1,10 @@
 import express from 'express';
 import { body } from 'express-validator';
-import { getSubjects, getSubjectStats, getOverviewDetails, createSubject, updateSubject, deleteSubject, bulkUploadSubjects, bulkDeleteSubjects, deleteSubjectsByDepartment, clearAllNptel } from '../controllers/subjectController.js';
+import {
+    getSubjects, getSubjectStats, getOverviewDetails, createSubject, updateSubject, deleteSubject,
+    bulkUploadSubjects, bulkDeleteSubjects, deleteSubjectsByDepartment, clearAllNptel,
+    getSubjectMergeCandidates, getMergedSubjectGroups, mergeSubjects, unmergeSubjects, saveMergedSubjectRooms
+} from '../controllers/subjectController.js';
 import { protect, requireRole, departmentScope, hasPermission } from '../middlewares/authMiddleware.js';
 import { uploadCSV } from '../middlewares/uploadMiddleware.js';
 
@@ -24,6 +28,11 @@ router.use(departmentScope);
 
 router.get('/stats', getSubjectStats);
 router.get('/overview-details', getOverviewDetails);
+router.get('/merge-candidates', getSubjectMergeCandidates);
+router.get('/merged-groups', getMergedSubjectGroups);
+router.post('/merge', hasPermission('manage_subjects', 'manage_timetable'), mergeSubjects);
+router.post('/unmerge', hasPermission('manage_subjects', 'manage_timetable'), unmergeSubjects);
+router.post('/merged-groups/save-rooms', hasPermission('manage_room_allocator', 'manage_classes', 'manage_subjects'), saveMergedSubjectRooms);
 router.get('/', getSubjects);
 router.post('/clear-nptel', hasPermission('manage_subjects'), clearAllNptel);
 router.post('/bulk', hasPermission('manage_subjects'), uploadCSV.single('file'), bulkUploadSubjects);

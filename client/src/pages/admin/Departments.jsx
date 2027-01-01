@@ -13,6 +13,7 @@ const Departments = () => {
     const [buildings, setBuildings] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
+    const [buildingFilter, setBuildingFilter] = useState('');
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const [totalRows, setTotalRows] = useState(0);
@@ -25,7 +26,14 @@ const Departments = () => {
         try {
             setLoading(true);
             const [res, bldgRes] = await Promise.all([
-                api.get(`/departments?page=${page}&limit=10&search=${searchTerm}`),
+                api.get('/departments', {
+                    params: {
+                        page,
+                        limit: 10,
+                        search: searchTerm,
+                        ...(buildingFilter ? { building_id: buildingFilter } : {})
+                    }
+                }),
                 api.get('/rooms/buildings')
             ]);
             if (res.data.success) {
@@ -43,9 +51,10 @@ const Departments = () => {
         }
     };
 
-    useEffect(() => { fetchDepartments(); }, [page, searchTerm]);
+    useEffect(() => { fetchDepartments(); }, [page, searchTerm, buildingFilter]);
 
     const handleSearch = (val) => { setSearchTerm(val); setPage(1); };
+    const handleBuildingFilter = (e) => { setBuildingFilter(e.target.value); setPage(1); };
 
     const openAddModal = () => {
         setEditItem(null);
@@ -117,6 +126,20 @@ const Departments = () => {
                 totalRows={totalRows}
                 setPage={setPage}
                 searchPlaceholder="Search departments..."
+                rightActions={
+                    <select
+                        className="form-select form-select-sm bg-light rounded-pill border-0 px-3 w-auto"
+                        style={{ minWidth: '175px' }}
+                        value={buildingFilter}
+                        onChange={handleBuildingFilter}
+                    >
+                        <option value="">All Buildings / Blocks</option>
+                        <option value="unassigned">Unassigned Block</option>
+                        {buildings.map(b => (
+                            <option key={b.id} value={b.id}>{b.name}</option>
+                        ))}
+                    </select>
+                }
                 emptyMessage="No departments have been created yet."
                 emptyIcon="bi-building"
                 renderRow={(dept, idx) => (

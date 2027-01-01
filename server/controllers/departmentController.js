@@ -7,27 +7,35 @@ export const getDepartments = async (req, res, next) => {
         const page = parseInt(req.query.page) || 1;
         const limit = parseInt(req.query.limit) || 10;
         const search = req.query.search || '';
+        const buildingId = req.query.building_id || '';
         const offset = (page - 1) * limit;
 
         let query = 'SELECT d.*, b.name as building_name FROM departments d LEFT JOIN buildings b ON d.building_id = b.id';
         let countQuery = 'SELECT COUNT(*) as total FROM departments d LEFT JOIN buildings b ON d.building_id = b.id';
+        const whereConditions = [];
         const params = [];
 
         if (search) {
-            query += ' WHERE (d.name LIKE ? OR d.short_code LIKE ?)';
-            countQuery += ' WHERE (d.name LIKE ? OR d.short_code LIKE ?)';
-            params.push(`%${search}%`, `%${search}%`);
+            whereConditions.push('(d.name LIKE ? OR d.short_code LIKE ? OR b.name LIKE ?)');
+            params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+        }
+
+        if (buildingId === 'unassigned') {
+            whereConditions.push('d.building_id IS NULL');
+        } else if (buildingId) {
+            whereConditions.push('d.building_id = ?');
+            params.push(Number(buildingId));
         }
 
         if (req.departmentId && req.query.all !== 'true') {
-            if (params.length > 0) {
-                query += ' AND d.id = ?';
-                countQuery += ' AND d.id = ?';
-            } else {
-                query += ' WHERE d.id = ?';
-                countQuery += ' WHERE d.id = ?';
-            }
+            whereConditions.push('d.id = ?');
             params.push(req.departmentId);
+        }
+
+        if (whereConditions.length > 0) {
+            const whereClause = ' WHERE ' + whereConditions.join(' AND ');
+            query += whereClause;
+            countQuery += whereClause;
         }
 
         query += ' ORDER BY d.name ASC LIMIT ? OFFSET ?';
@@ -37,9 +45,6 @@ export const getDepartments = async (req, res, next) => {
 
         // Add limit and offset
         params.push(limit.toString(), offset.toString()); 
-        // Note: mysql2 execute treats all params as strings if passing numbers sometimes, 
-        // but passing literal numbers is supported if configured, else use cast.
-        // Better to use casted numbers:
         const [rows] = await db.query(query, params.map(p => isNaN(p) ? p : Number(p)));
 
         res.json({

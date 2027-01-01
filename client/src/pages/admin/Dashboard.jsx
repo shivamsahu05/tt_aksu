@@ -222,18 +222,30 @@ const Dashboard = () => {
                         {new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
                     </p>
                 </div>
-                {stats?.activeSession && (
-                    <div style={{
-                        display: 'inline-flex', alignItems: 'center', gap: '7px',
-                        background: 'rgba(34,197,94,0.08)',
-                        border: '1px solid rgba(34,197,94,0.2)',
-                        borderRadius: '8px', padding: '6px 12px',
-                        fontSize: '12.5px', fontWeight: 600, color: '#15803d'
-                    }}>
-                        <span style={{ width: '7px', height: '7px', background: '#22c55e', borderRadius: '50%' }}/>
-                        {stats.activeSession.name}
-                    </div>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    {!isDeptAdmin && (
+                        <Link
+                            to="/admin/buildings"
+                            className="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold"
+                            style={{ fontSize: '12.5px' }}
+                        >
+                            <i className="bi bi-buildings-fill me-1"></i>
+                            Buildings &amp; Blocks
+                        </Link>
+                    )}
+                    {stats?.activeSession && (
+                        <div style={{
+                            display: 'inline-flex', alignItems: 'center', gap: '7px',
+                            background: 'rgba(34,197,94,0.08)',
+                            border: '1px solid rgba(34,197,94,0.2)',
+                            borderRadius: '8px', padding: '6px 12px',
+                            fontSize: '12.5px', fontWeight: 600, color: '#15803d'
+                        }}>
+                            <span style={{ width: '7px', height: '7px', background: '#22c55e', borderRadius: '50%' }}/>
+                            {stats.activeSession.name}
+                        </div>
+                    )}
+                </div>
             </div>
 
             {/* Stat Cards Grid — 2 per row on mobile, 4 on md, 4 on lg */}

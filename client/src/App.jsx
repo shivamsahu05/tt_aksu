@@ -30,6 +30,7 @@ const lazyWithRetry = (componentImport) =>
 // --- Admin Pages ---
 const AdminDashboard = lazyWithRetry(() => import('./pages/admin/Dashboard'));
 const AdminDepartments = lazyWithRetry(() => import('./pages/admin/Departments'));
+const AdminBuildings = lazyWithRetry(() => import('./pages/admin/Buildings'));
 const AdminSessions = lazyWithRetry(() => import('./pages/admin/Sessions'));
 const AdminTimeSlots = lazyWithRetry(() => import('./pages/admin/TimeSlots'));
 const AdminRooms = lazyWithRetry(() => import('./pages/admin/Rooms'));
@@ -111,6 +112,7 @@ function App() {
                 <Route element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']} />}>
                   <Route path="/admin/dashboard" element={<AdminDashboard />} />
                   <Route path="/admin/departments" element={<AdminDepartments />} />
+                  <Route path="/admin/buildings" element={<AdminBuildings />} />
                   <Route path="/admin/sessions" element={<AdminSessions />} />
                   <Route path="/admin/timeslots" element={<AdminTimeSlots />} />
                   <Route path="/admin/rooms" element={<AdminRooms />} />

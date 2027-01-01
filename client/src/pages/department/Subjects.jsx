@@ -12,6 +12,7 @@ import Swal from 'sweetalert2';
 import { useAuth } from '../../context/AuthContext';
 import * as XLSX from 'xlsx';
 import { openSubjectsExcelExportModal } from '../../utils/subjectExcelExport';
+import MergeSubjectsModal from '../../components/admin/MergeSubjectsModal';
 
 const Subjects = () => {
     const { user } = useAuth();
@@ -40,6 +41,7 @@ const Subjects = () => {
     // Modal state
     const [showModal, setShowModal] = useState(false);
     const [editItem, setEditItem] = useState(null);
+    const [showMergeSubjectsModal, setShowMergeSubjectsModal] = useState(false);
 
     // Bulk Upload
     const [showBulkUpload, setShowBulkUpload] = useState(false);
@@ -704,6 +706,11 @@ const Subjects = () => {
                                 <i className="bi bi-file-earmark-excel me-2"></i>
                                 <span className="d-none d-sm-inline">Export Excel</span>
                                 <span className="d-sm-none">Export</span>
+                            </button>
+                            <button onClick={() => setShowMergeSubjectsModal(true)} className="btn btn-outline-primary btn-sm rounded-pill px-3 shadow-sm text-nowrap" title="Merge same subject across multiple classes into one time slot & room">
+                                <i className="bi bi-layers-half me-2"></i>
+                                <span className="d-none d-sm-inline">Manage Merged Subjects</span>
+                                <span className="d-sm-none">Merge Subj</span>
                             </button>
                             <button onClick={() => { setBulkFile(null); setBulkErrors(null); setBulkSuccess(null); setShowBulkUpload(true); }} className="btn btn-secondary btn-sm rounded-pill px-3 shadow-sm text-nowrap">
                                 <i className="bi bi-cloud-upload me-2"></i>
@@ -1569,6 +1576,19 @@ const Subjects = () => {
                     </div>
                 </>
             )}
+
+            <MergeSubjectsModal
+                show={showMergeSubjectsModal}
+                onClose={() => setShowMergeSubjectsModal(false)}
+                initialDepartmentId={user?.department_id || ''}
+                initialSessionId={sessionFilter}
+                sessions={sessions}
+                isDeptScoped={true}
+                onMergedChange={() => {
+                    fetchSubjects();
+                    fetchSubjectStats();
+                }}
+            />
         </div>
     );
 };

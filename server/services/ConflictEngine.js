@@ -18,6 +18,8 @@ class ConflictEngine {
         this.timeSlots = context.timeSlots || []; // Array of time slots
         this.settings = context.settings || {}; // Global settings
         this.teacherPreferences = context.teacherPreferences || new Map(); // Map of teacher_id -> [preferences]
+        this.roomPreferences = context.roomPreferences || new Map(); // Map of room_id -> [department slot preferences]
+        this.allocMergeGroupMap = context.allocMergeGroupMap || new Map(); // Map of `${section_id}_${subject_id}_${allocType}` -> merged subject group
         // dummyTeacherIds: placeholders ('Class Teacher' and 'Online') allowed to appear in any number
         // of sections simultaneously without double-booking conflicts or faculty workload limits.
         this.dummyTeacherId = context.dummyTeacherId || null;
@@ -76,6 +78,19 @@ class ConflictEngine {
             activeEntries = combinedTimetable.filter(t => t.status === 'active');
         }
 
+        const proposalInferredType = (lab_group_id || proposal.allocation_type === 'lab') ? 'lab' : 'theory';
+        const proposalMergedGroup = proposal.mergedSubjectGroupId
+            ? { id: Number(proposal.mergedSubjectGroupId) }
+            : (this.allocMergeGroupMap.get(`${section_id}_${subject_id}_${proposalInferredType}`) || null);
+        const isSameMergedSubjectEntry = (t) => {
+            if (!proposalMergedGroup || !t) return false;
+            const tType = (t.lab_group_id || t.allocation_type === 'lab') ? 'lab' : 'theory';
+            const tGrp = t.mergedSubjectGroupId
+                ? { id: Number(t.mergedSubjectGroupId) }
+                : this.allocMergeGroupMap.get(`${t.section_id}_${t.subject_id}_${tType}`);
+            return Boolean(tGrp && Number(tGrp.id) === Number(proposalMergedGroup.id));
+        };
+
         // 1. Teacher Conflict (Double Booking)
         // Skip conflict, load, and constraint checks for system placeholder teachers ('Class Teacher' & 'Online')
         // so multiple sections can run concurrently without blocking real faculty or counting workload credits.
@@ -89,7 +104,7 @@ class ConflictEngine {
                 t.teacher_id === teacher_id && 
                 t.day_id === day_id && 
                 t.time_slot_id === time_slot_id &&
-                !(t.room_id === room_id && proposal.isShared) // Allowed only if it's explicitly a shared block
+                !((t.room_id === room_id && proposal.isShared) || isSameMergedSubjectEntry(t)) // Allowed if shared block or same Merged Subject group
             );
             if (teacherClash) {
                 const t = this.teachers.get(teacher_id);
@@ -103,7 +118,7 @@ class ConflictEngine {
                 t.room_id === room_id &&
                 t.day_id === day_id &&
                 t.time_slot_id === time_slot_id &&
-                !(t.teacher_id === teacher_id && proposal.isShared) // Allowed only if it's explicitly a shared block
+                !((t.teacher_id === teacher_id && proposal.isShared) || isSameMergedSubjectEntry(t)) // Allowed if shared block or same Merged Subject group
             );
             if (roomClash) {
                 const r = this.rooms.get(room_id);
@@ -181,6 +196,24 @@ class ConflictEngine {
             }
             if (subject.subject_type === 'lab' && room.room_type !== 'lab') {
                 return { valid: false, reason: `Subject requires a lab, but Room ${room.room_number} is a ${room.room_type}.` };
+            }
+        }
+
+        // 4.b Shared Room Department Slot Constraint (Leave Free / Blocked for Other Dept)
+        if (!proposal.ignoreRoomPreference && room_id && section && section.department_id && this.roomPreferences) {
+            const rPrefs = this.roomPreferences.get(Number(room_id)) || [];
+            const secDeptId = Number(section.department_id);
+            const isBlockedForDept = rPrefs.some(
+                p => Number(p.department_id) === secDeptId &&
+                     Number(p.day_id) === Number(day_id) &&
+                     Number(p.time_slot_id) === Number(time_slot_id) &&
+                     p.preference_type === 'unavailable'
+            );
+            if (isBlockedForDept) {
+                return {
+                    valid: false,
+                    reason: `Room ${room ? room.room_number : room_id} is marked Blocked / Leave Free for other department at this slot.`
+                };
             }
         }
 

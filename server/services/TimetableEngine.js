@@ -5,6 +5,8 @@ import { getTimeSlotsForDepartment } from '../utils/timeSlotHelper.js';
 import { doesPrefTargetMatch, evaluateTeacherSlotPref } from '../utils/preferenceHelper.js';
 import { ensureSystemTeachers } from '../utils/systemTeachers.js';
 import { ensureCombinedTheoryColumn } from '../utils/allocationSchemaHelper.js';
+import { ensureRoomDepartmentPreferencesTable } from '../controllers/teacherPreferenceController.js';
+import { ensureMergedSubjectTables } from '../utils/subjectMergeHelper.js';
 
 class TimetableEngine {
     constructor() {
@@ -25,6 +27,9 @@ class TimetableEngine {
             allocationsList: [],
             timetable: [], // Active timetable entries
             teacherPreferences: new Map(), // teacher_id -> [preferences]
+            roomPreferences: new Map(), // room_id -> [department slot preferences]
+            mergedSubjectGroups: new Map(), // group_id -> { id, allocation_type, room_id, items: [...] }
+            allocMergeGroupMap: new Map(), // `${section_id}_${subject_id}_${allocation_type}` -> groupObj
             libraryAllotments: [] // library allotments: { class_ids, days, start_time, end_time }
         };
 
@@ -40,6 +45,36 @@ class TimetableEngine {
             }
             context.teacherPreferences.get(p.teacher_id).push(p);
         });
+
+        // Shared Room Department Preferences
+        await ensureRoomDepartmentPreferencesTable();
+        const [roomPrefs] = await this.db.query('SELECT * FROM room_department_preferences');
+        roomPrefs.forEach(rp => {
+            const rid = Number(rp.room_id);
+            if (!context.roomPreferences.has(rid)) {
+                context.roomPreferences.set(rid, []);
+            }
+            context.roomPreferences.get(rid).push(rp);
+        });
+
+        // Merged Subject Groups (cross-class / cross-dept same-subject joint scheduling)
+        await ensureMergedSubjectTables(this.db);
+        const [msgRows] = await this.db.query('SELECT * FROM merged_subject_groups WHERE session_id = ?', [sessionId]);
+        if (msgRows.length > 0) {
+            const msgIds = msgRows.map(g => g.id);
+            const [msgiRows] = await this.db.query('SELECT * FROM merged_subject_group_items WHERE group_id IN (?)', [msgIds]);
+            msgRows.forEach(g => {
+                const gObj = {
+                    ...g,
+                    items: msgiRows.filter(it => Number(it.group_id) === Number(g.id))
+                };
+                context.mergedSubjectGroups.set(Number(g.id), gObj);
+                gObj.items.forEach(it => {
+                    const mKey = `${it.section_id}_${it.subject_id}_${String(it.allocation_type || 'theory').toLowerCase()}`;
+                    context.allocMergeGroupMap.set(mKey, gObj);
+                });
+            });
+        }
 
         // 2. Days & Slots (TimeSlots will be department-aware later in the strategy, but we can load global default or all)
         const [days] = await this.db.query('SELECT * FROM days ORDER BY day_order ASC');

@@ -710,8 +710,9 @@ const ManualEditModal = ({ show, onHide, entries, editMeta, timetable, departmen
 
             if (isNewMode) {
                 const sectionIds = [...new Set(entries.map(e => e.section_id).filter(Boolean))];
+                const resolvedSessionId = primaryEntry.session_id || editMeta?.session_id || timetable?.[0]?.session_id || undefined;
                 await api.post('/timetable', {
-                    session_id: primaryEntry.session_id,
+                    session_id: resolvedSessionId,
                     section_id: sectionIds[0],
                     section_ids: sectionIds,
                     subject_id: formData.subject_id,

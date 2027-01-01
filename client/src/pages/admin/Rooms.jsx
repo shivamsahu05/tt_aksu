@@ -11,7 +11,7 @@ import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
 import Select from 'react-select';
 import { exportToExcel } from '../../utils/exportToExcel';
-import { openRoomsExcelExportModal } from '../../utils/roomsExcelExport';
+import { openRoomsExcelExportModal, FLOOR_OPTIONS, FLOOR_FILTER_OPTIONS, formatFloorShort } from '../../utils/roomsExcelExport';
 import { getDesignationShortCode, isLabStaffDesignation, getDesignationBadgeStyle } from '../../utils/teacherDesignationUtils';
 
 const Rooms = () => {
@@ -155,7 +155,7 @@ const Rooms = () => {
 
     const openAddModal = () => {
         setEditItem(null);
-        reset({ room_number: '', building: '', capacity: 30, is_lab: false, is_office: false, lab_type: '', is_active: true, is_smart_room: false, department_ids: [], incharge_ids: [] });
+        reset({ room_number: '', building: '', floor: '', capacity: '', is_lab: false, is_office: false, lab_type: '', is_active: true, is_smart_room: false, department_ids: [], incharge_ids: [] });
         setShowModal(true);
     };
 
@@ -166,6 +166,7 @@ const Rooms = () => {
         reset({
             room_number: room.room_number,
             building: room.building || '',
+            floor: room.floor || '',
             capacity: Number(room.capacity) > 0 ? room.capacity : '',
             is_lab: roomIsLab,
             is_office: roomIsOffice,
@@ -187,10 +188,11 @@ const Rooms = () => {
                 : deptList.map(d => Number(d.value)).filter(id => !isNaN(id) && id > 0);
             const parsedCap = data.capacity !== '' && data.capacity !== null && data.capacity !== undefined
                 ? parseInt(data.capacity, 10)
-                : (editItem ? (Number(editItem.capacity) || 0) : 30);
+                : 0;
             const payload = { 
                 ...data, 
-                capacity: isNaN(parsedCap) ? 0 : parsedCap, 
+                floor: data.floor ? String(data.floor).trim() : '',
+                capacity: isNaN(parsedCap) ? 0 : Math.max(0, parsedCap), 
                 is_lab: data.is_lab ? 1 : 0,
                 is_office: data.is_office ? 1 : 0,
                 lab_type: data.is_lab && data.lab_type ? data.lab_type.trim() : null,
@@ -210,6 +212,7 @@ const Rooms = () => {
             }
             setShowModal(false);
             fetchRooms();
+            fetchBuildings();
         } catch (error) {
             toast.error(error.response?.data?.message || 'Operation failed');
         }
@@ -252,21 +255,22 @@ const Rooms = () => {
     };
 
     const handleDownloadTemplate = () => {
-        const headers = ["Room Number", "Building", "Capacity", "Type", "Department Code", "Lab Type (Optional)", "Lab Incharge / Faculty (Optional)"];
+        const headers = ["Room Number", "Building", "Floor", "Capacity", "Type", "Department Code", "Lab Type (Optional)", "Lab Incharge / Faculty (Optional)"];
         const data = [
-            ["101", "Main Block", 60, "Classroom", "CSE", "", ""],
-            ["Lab-1", "Main Block", "", "Laboratory", "CSE", "Computer Lab", "E1985, E2665"],
-            ["Lab-2", "E Block", 40, "Laboratory", "CSE + EE", "Computer / Electrical Lab", ""],
-            ["Cabin-1", "E Block", 2, "Office", "CSE", "", "Aarti Singh Parihar"],
-            ["R&D-1", "E Block", 25, "Office + Laboratory", "CSE + EE", "Research / Computer Lab", "RJ, SKP"],
-            ["A14", "B Block", 40, "Laboratory", "Shared", "Chemistry Lab", ""],
-            ["301", "Main Block", "", "Classroom", "Shared", "", ""]
+            ["101", "Main Block", "First Floor", "", "Classroom", "CSE", "", ""],
+            ["Lab-1", "Main Block", "Ground Floor", "", "Laboratory", "CSE", "Computer Lab", "E1985, E2665"],
+            ["Lab-2", "E Block", "First Floor", 40, "Laboratory", "CSE + EE", "Computer / Electrical Lab", ""],
+            ["Cabin-1", "E Block", "Ground Floor", 2, "Office", "CSE", "", "Aarti Singh Parihar"],
+            ["R&D-1", "E Block", "Second Floor", 25, "Office + Laboratory", "CSE + EE", "Research / Computer Lab", "RJ, SKP"],
+            ["A14", "B Block", "Ground Floor", 40, "Laboratory", "Shared", "Chemistry Lab", ""],
+            ["301", "Main Block", "Third Floor", "", "Classroom", "Shared", "", ""]
         ];
 
         const ws = XLSX.utils.aoa_to_sheet([headers, ...data]);
         ws['!cols'] = [
             { wch: 15 }, // Room Number
             { wch: 20 }, // Building
+            { wch: 16 }, // Floor
             { wch: 12 }, // Capacity
             { wch: 15 }, // Type
             { wch: 20 }, // Department Code
@@ -288,6 +292,7 @@ const Rooms = () => {
                 columns: [
                     { header: 'Room Number', key: 'room_number' },
                     { header: 'Building', key: 'building' },
+                    { header: 'Floor', key: 'floor' },
                     { header: 'Capacity', key: 'capacity' },
                     { header: 'Type', key: 'type' },
                     { header: 'Department Code', key: 'department_code' },
@@ -295,16 +300,16 @@ const Rooms = () => {
                     { header: 'Lab Incharge / Faculty (Optional)', key: 'incharges' }
                 ],
                 data: [
-                    { room_number: '101', building: 'Main Block', capacity: 60, type: 'Classroom', department_code: 'CSE', lab_type: '', incharges: '' },
-                    { room_number: 'Lab-1', building: 'Main Block', capacity: '', type: 'Laboratory', department_code: 'CSE', lab_type: 'Computer Lab', incharges: 'E1985, E2665' },
-                    { room_number: 'Lab-2', building: 'E Block', capacity: 40, type: 'Laboratory', department_code: 'CSE + EE', lab_type: 'Computer / Electrical Lab', incharges: '' },
-                    { room_number: 'Cabin-1', building: 'E Block', capacity: 2, type: 'Office', department_code: 'CSE', lab_type: '', incharges: 'Aarti Singh Parihar' },
-                    { room_number: 'R&D-1', building: 'E Block', capacity: 25, type: 'Office + Laboratory', department_code: 'CSE + EE', lab_type: 'Research Lab', incharges: 'RJ, SKP' },
-                    { room_number: 'A14', building: 'B Block', capacity: 40, type: 'Laboratory', department_code: 'Shared', lab_type: 'Chemistry Lab', incharges: '' }
+                    { room_number: '101', building: 'Main Block', floor: 'First Floor', capacity: '', type: 'Classroom', department_code: 'CSE', lab_type: '', incharges: '' },
+                    { room_number: 'Lab-1', building: 'Main Block', floor: 'Ground Floor', capacity: '', type: 'Laboratory', department_code: 'CSE', lab_type: 'Computer Lab', incharges: 'E1985, E2665' },
+                    { room_number: 'Lab-2', building: 'E Block', floor: 'First Floor', capacity: 40, type: 'Laboratory', department_code: 'CSE + EE', lab_type: 'Computer / Electrical Lab', incharges: '' },
+                    { room_number: 'Cabin-1', building: 'E Block', floor: 'Ground Floor', capacity: 2, type: 'Office', department_code: 'CSE', lab_type: '', incharges: 'Aarti Singh Parihar' },
+                    { room_number: 'R&D-1', building: 'E Block', floor: 'Second Floor', capacity: 25, type: 'Office + Laboratory', department_code: 'CSE + EE', lab_type: 'Research Lab', incharges: 'RJ, SKP' },
+                    { room_number: 'A14', building: 'B Block', floor: 'Ground Floor', capacity: 40, type: 'Laboratory', department_code: 'Shared', lab_type: 'Chemistry Lab', incharges: '' }
                 ],
                 notes: [
                     '✅ Matches Bulk Upload Rooms column format (Row 1 headers ready for upload)',
-                    '✅ Mandatory fields: Room Number, Capacity'
+                    '✅ Mandatory fields: Room Number (Floor & Capacity are optional)'
                 ],
                 excludeTitleAndNotes: true
             });
@@ -653,12 +658,9 @@ const Rooms = () => {
                         </select>
                         <select className="form-select form-select-sm bg-light rounded-pill border-0 px-3 w-auto" value={floorFilter} onChange={handleFloorFilter}>
                             <option value="">All Floors</option>
-                            <option value="A">Ground Floor (A)</option>
-                            <option value="B">First Floor (B)</option>
-                            <option value="C">Second Floor (C)</option>
-                            <option value="D">Third Floor (D)</option>
-                            <option value="E_PLUS">Fourth Floor & Above (E+, 6)</option>
-                            <option value="OTHER">Other / Fields (e.g. Fld)</option>
+                            {FLOOR_FILTER_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                            ))}
                         </select>
                     </div>
                 }
@@ -689,7 +691,19 @@ const Rooms = () => {
                                 </div>
                             </div>
                         </td>
-                        <td style={{ color: 'var(--text-secondary)', fontSize: '13.5px' }}>{room.building || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Not specified</span>}</td>
+                        <td style={{ color: 'var(--text-secondary)', fontSize: '13.5px' }}>
+                            <div>{room.building || <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Not specified</span>}</div>
+                            {room.floor && (
+                                <div
+                                    className="small text-muted d-inline-flex align-items-center gap-1"
+                                    style={{ fontSize: '11.5px', whiteSpace: 'nowrap' }}
+                                    title={room.floor}
+                                >
+                                    <i className="bi bi-layers"></i>
+                                    <span>{formatFloorShort(room.floor)}</span>
+                                </div>
+                            )}
+                        </td>
                         <td style={{ color: 'var(--text-secondary)', fontSize: '13.5px' }} title={room.department_name || 'Shared'}>
                             {room.department_code || room.department_name
                                 ? <span className="fw-semibold text-dark">{room.department_code || room.department_name}</span>
@@ -777,7 +791,7 @@ const Rooms = () => {
                 isSubmitting={isSubmitting}
             >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.8fr', gap: '12px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                         <div>
                             <label className="form-label">Room Number <span style={{ color: 'var(--danger)' }}>*</span></label>
                             <input
@@ -790,25 +804,38 @@ const Rooms = () => {
                             {errors.room_number && <div className="invalid-feedback">{errors.room_number.message}</div>}
                         </div>
                         <div>
-                            <label className="form-label">Building</label>
+                            <label className="form-label">Building / Block</label>
                             <select className="form-select" {...register('building')}>
-                                <option value="">Select Building</option>
-                                <option value="A Block">A Block</option>
-                                <option value="B Block">B Block</option>
-                                <option value="C Block">C Block</option>
-                                <option value="D Block">D Block</option>
-                                <option value="E Block">E Block</option>
+                                <option value="">Select Building / Block</option>
+                                {buildings.map(b => (
+                                    <option key={b.id} value={b.name}>{b.name}</option>
+                                ))}
+                                {editItem?.building && !buildings.some(b => b.name === editItem.building) && (
+                                    <option value={editItem.building}>{editItem.building}</option>
+                                )}
                             </select>
                         </div>
                         <div>
-                            <label className="form-label">Seat Capacity {!editItem && <span style={{ color: 'var(--danger)' }}>*</span>}</label>
+                            <label className="form-label">Floor <span className="text-muted fw-normal small">(Optional)</span></label>
+                            <select className="form-select" {...register('floor')}>
+                                <option value="">Select Floor (Optional)</option>
+                                {FLOOR_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                ))}
+                                {editItem?.floor && !FLOOR_OPTIONS.some((opt) => opt.value === editItem.floor) && (
+                                    <option value={editItem.floor}>{editItem.floor}</option>
+                                )}
+                            </select>
+                        </div>
+                        <div>
+                            <label className="form-label">Seat Capacity <span className="text-muted fw-normal small">(Optional)</span></label>
                             <input
                                 type="number"
                                 className={`form-control ${errors.capacity ? 'is-invalid' : ''}`}
-                                min={editItem ? '0' : '1'}
+                                min="0"
+                                placeholder="Leave blank if unknown"
                                 {...register('capacity', {
-                                    required: editItem ? false : 'Capacity is required',
-                                    min: { value: editItem ? 0 : 1, message: editItem ? 'Min 0' : 'Min 1 seat' }
+                                    min: { value: 0, message: 'Min 0 seats' }
                                 })}
                             />
                             {errors.capacity && <div className="invalid-feedback">{errors.capacity.message}</div>}
@@ -1032,7 +1059,8 @@ const Rooms = () => {
                     <i className="bi bi-file-earmark-spreadsheet text-success mb-2" style={{ fontSize: '3rem' }}></i>
                     <h5 className="fw-bold text-dark mt-2">Download Template</h5>
                     <p className="text-muted small mb-2">Please use the standard Excel/CSV template for bulk uploading rooms.</p>
-                    <p className="small mb-2 fw-semibold">Mandatory in Bulk Upload: Room Number <span className="text-muted fw-normal">(Capacity is optional — leave blank if unknown &amp; edit later)</span></p>
+                    <p className="small mb-2 fw-semibold">Mandatory in Bulk Upload: Room Number <span className="text-muted fw-normal">(Floor &amp; Capacity are optional — leave blank if unknown)</span></p>
+                    <p className="small mb-2 text-muted">Optional <code>Floor</code> values: <code>GF / Ground Floor</code>, <code>FF / First Floor</code>, <code>SF / Second Floor</code>, <code>TF / Third Floor</code>, <code>4F / Fourth Floor</code>, etc.</p>
                     <p className="small mb-2 text-primary fw-semibold"><i className="bi bi-info-circle me-1"></i>Note: For 'Department Code', enter a short code (e.g. <code>CSE</code>) or multiple departments joined with <code>+</code> (e.g. <code>CSE + EE + ME</code>). Write <code>Shared</code> or leave blank to make it a campus-wide Shared room.</p>
                     <p className="small mb-2 text-secondary fw-semibold"><i className="bi bi-briefcase me-1"></i>Supported 'Type' values: <code>Classroom</code> (or theory), <code>Laboratory</code> (or lab / Labratory), <code>Office</code>, or <code>Office + Laboratory</code>.</p>
                     <p className="small mb-3 text-info-emphasis fw-semibold"><i className="bi bi-pc-display me-1"></i>Optional 'Lab Type': For <code>lab</code> rooms (especially Shared labs), specify what lab it is (e.g. <code>Chemistry Lab</code>, <code>Computer Lab</code>, <code>Workshop</code>) for smart suggestions.</p>

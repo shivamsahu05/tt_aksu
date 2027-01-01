@@ -23,6 +23,8 @@ import {
     MAX_WEEKLY_LAB_BLOCKS
 } from '../../utils/labSuggestionUtils';
 import { exportToExcel } from '../../utils/exportToExcel';
+import { FLOOR_OPTIONS } from '../../utils/roomsExcelExport';
+import MergedSubjectsRoomCard from '../../components/admin/MergedSubjectsRoomCard';
 
 const formatClassName = (sec, sectionCounts = {}) => {
     const mapSection = (secName, total) => {
@@ -61,6 +63,7 @@ const SmartRoomAllocator = () => {
     const [sessions, setSessions] = useState([]);
 
     const [selectedBuilding, setSelectedBuilding] = useState('all');
+    const [selectedFloor, setSelectedFloor] = useState('all');
     const [selectedDepartment, setSelectedDepartment] = useState('all');
     const [selectedSession, setSelectedSession] = useState('');
     const [selectedSemester, setSelectedSemester] = useState('all');
@@ -72,11 +75,14 @@ const SmartRoomAllocator = () => {
     const [labRooms, setLabRooms] = useState([]);
     const [allSharedRooms, setAllSharedRooms] = useState([]);
     const [labSubjects, setLabSubjects] = useState([]);
+    const [mergedSubjectGroups, setMergedSubjectGroups] = useState([]);
+    const [allCampusRooms, setAllCampusRooms] = useState([]);
     const [loading, setLoading] = useState(false);
 
     // Interactive Selection State
     const [selectedTheoryRooms, setSelectedTheoryRooms] = useState({});
     const [selectedLabRooms, setSelectedLabRooms] = useState({});
+    const [selectedMergedSubjRooms, setSelectedMergedSubjRooms] = useState({});
     const [isSaving, setIsSaving] = useState(false);
 
     const handleRoomSelect = (secId, selectedRoomId, currentRoomId) => {
@@ -221,6 +227,15 @@ const SmartRoomAllocator = () => {
     const displayedSuggestions = React.useMemo(() => {
         const needle = searchTerm.trim().toLowerCase();
         return sectionSuggestions.filter(sec => {
+            if (selectedFloor !== 'all') {
+                const activeRoomId = selectedTheoryRooms[sec.id] !== undefined
+                    ? selectedTheoryRooms[sec.id]
+                    : (sec.home_room_id || (sec.theorySugg ? sec.theorySugg.room.id : null));
+                const activeRoom = (activeRoomId && activeRoomId !== 'none')
+                    ? [...rooms, ...fallbackTheoryRooms].find(r => String(r.id) === String(activeRoomId))
+                    : null;
+                if (!activeRoom || getFloorLabel(activeRoom) !== selectedFloor) return false;
+            }
             if (selectedSemester !== 'all') {
                 const tType = sec.term_type === 'yearly' ? 'yearly' : 'semester';
                 const semVal = (sec.semester !== null && sec.semester !== undefined && sec.semester !== '') ? Number(sec.semester) : null;
@@ -233,11 +248,12 @@ const SmartRoomAllocator = () => {
             }
             return true;
         });
-    }, [sectionSuggestions, selectedSemester, searchTerm]);
+    }, [sectionSuggestions, selectedFloor, selectedTheoryRooms, rooms, fallbackTheoryRooms, selectedSemester, searchTerm]);
 
     // Stats Modal State
     const [statsModal, setStatsModal] = useState({ show: false, title: '', type: '', data: [] });
     const [modalBuildingFilter, setModalBuildingFilter] = useState('all');
+    const [modalFloorFilter, setModalFloorFilter] = useState('all');
     const [modalTypeFilter, setModalTypeFilter] = useState('all');
     const [modalSearch, setModalSearch] = useState('');
 
@@ -248,6 +264,7 @@ const SmartRoomAllocator = () => {
             allSharedRooms,
             selectedBuilding,
             selectedDepartment,
+            selectedFloor,
             baseRoomUsage,
             currentRoomAllocations
         });
@@ -267,6 +284,7 @@ const SmartRoomAllocator = () => {
         }
 
         setModalBuildingFilter('all');
+        setModalFloorFilter('all');
         setModalTypeFilter('all');
         setModalSearch('');
         setStatsModal({ show: true, title, type, data });
@@ -322,6 +340,9 @@ const SmartRoomAllocator = () => {
                 setLabRooms(res.data.data.labRooms || []);
                 setAllSharedRooms(res.data.data.allSharedRooms || []);
                 setLabSubjects(res.data.data.labSubjects || []);
+                setMergedSubjectGroups(res.data.data.mergedSubjectGroups || []);
+                setAllCampusRooms(res.data.data.allCampusRooms || []);
+                setSelectedMergedSubjRooms({});
             }
         } catch (error) {
             toast.error('Failed to fetch smart room suggestions');
@@ -437,11 +458,26 @@ const SmartRoomAllocator = () => {
                 }
             });
 
-            const res = await api.post('/classes/save-room-allocations', { theoryAllocations, labAllocations });
+            const mergedSubjectAllocations = mergedSubjectGroups.map(grp => {
+                const rawVal = selectedMergedSubjRooms[grp.id] !== undefined
+                    ? selectedMergedSubjRooms[grp.id]
+                    : (grp.room_id ? String(grp.room_id) : 'none');
+                return {
+                    group_id: grp.id,
+                    room_id: (rawVal && rawVal !== 'none') ? Number(rawVal) : null
+                };
+            });
+
+            const res = await api.post('/classes/save-room-allocations', {
+                theoryAllocations,
+                labAllocations,
+                mergedSubjectAllocations
+            });
             if (res.data.success) {
                 toast.success(successMsg);
                 setSelectedTheoryRooms({});
                 setSelectedLabRooms({});
+                setSelectedMergedSubjRooms({});
                 fetchSuggestions(); // Refresh data
             }
         } catch (error) {
@@ -667,6 +703,7 @@ const SmartRoomAllocator = () => {
             allSharedRooms,
             selectedBuilding,
             selectedDepartment,
+            selectedFloor,
             baseRoomUsage,
             currentRoomAllocations
         });
@@ -685,6 +722,7 @@ const SmartRoomAllocator = () => {
                 allSharedRooms,
                 selectedBuilding,
                 selectedDepartment: dId,
+                selectedFloor,
                 baseRoomUsage,
                 currentRoomAllocations
             });
@@ -750,7 +788,7 @@ const SmartRoomAllocator = () => {
             labOverloadCount,
             overloadedLabSummary
         };
-    }, [sectionSuggestions, rooms, labRooms, allSharedRooms, currentRoomAllocations, selectedLabRooms, currentLabLoadMap, baseRoomUsage, selectedBuilding, selectedDepartment, selectedTheoryRooms]);
+    }, [sectionSuggestions, rooms, labRooms, allSharedRooms, currentRoomAllocations, selectedLabRooms, currentLabLoadMap, baseRoomUsage, selectedBuilding, selectedFloor, selectedDepartment, selectedTheoryRooms]);
 
     const handleExportAllocations = async () => {
         if (!displayedSuggestions.length) {
@@ -922,13 +960,14 @@ const SmartRoomAllocator = () => {
             <div className="card mb-4">
                 <div className="card-body">
                     <div className="row g-3">
-                        <div className="col-md-3 col-sm-6">
+                        <div className="col-xl col-md-4 col-sm-6">
                             <label className="form-label text-muted small fw-semibold text-uppercase mb-2">Building</label>
                             <select
                                 className="form-select border-0 bg-light fw-medium"
                                 value={selectedBuilding}
                                 onChange={(e) => {
                                     setSelectedBuilding(e.target.value);
+                                    setSelectedFloor('all');
                                     setSelectedDepartment('all'); // Reset dept when building changes
                                     setSelectedSemester('all');
                                 }}
@@ -939,7 +978,20 @@ const SmartRoomAllocator = () => {
                                 ))}
                             </select>
                         </div>
-                        <div className="col-md-3 col-sm-6">
+                        <div className="col-xl col-md-4 col-sm-6">
+                            <label className="form-label text-muted small fw-semibold text-uppercase mb-2">Floor</label>
+                            <select
+                                className="form-select border-0 bg-light fw-medium"
+                                value={selectedFloor}
+                                onChange={(e) => setSelectedFloor(e.target.value)}
+                            >
+                                <option value="all">All Floors</option>
+                                {FLOOR_OPTIONS.map(opt => (
+                                    <option key={opt.short} value={opt.short}>{opt.label}</option>
+                                ))}
+                            </select>
+                        </div>
+                        <div className="col-xl col-md-4 col-sm-6">
                             <label className="form-label text-muted small fw-semibold text-uppercase mb-2">Department</label>
                             <select
                                 className="form-select border-0 bg-light fw-medium"
@@ -961,7 +1013,7 @@ const SmartRoomAllocator = () => {
                                 ))}
                             </select>
                         </div>
-                        <div className="col-md-3 col-sm-6">
+                        <div className="col-xl col-md-4 col-sm-6">
                             <label className="form-label text-muted small fw-semibold text-uppercase mb-2">Semester / Year</label>
                             <select
                                 className="form-select border-0 bg-light fw-medium"
@@ -974,7 +1026,7 @@ const SmartRoomAllocator = () => {
                                 ))}
                             </select>
                         </div>
-                        <div className="col-md-3 col-sm-6">
+                        <div className="col-xl col-md-4 col-sm-6">
                             <label className="form-label text-muted small fw-semibold text-uppercase mb-2">Search Class</label>
                             <input
                                 type="text"
@@ -1226,7 +1278,9 @@ const SmartRoomAllocator = () => {
                                                                     fallbackTheoryRooms,
                                                                     item: sec,
                                                                     selectedBuilding,
-                                                                    selectedDepartment
+                                                                    selectedDepartment,
+                                                                    selectedFloor,
+                                                                    currentSelectedRoomId: selectedTheoryRooms[sec.id] !== undefined ? selectedTheoryRooms[sec.id] : (sec.home_room_id || (sec.theorySugg ? sec.theorySugg.room.id : 'none'))
                                                                 }).map(r => {
                                                                     const isShared = r._tier === 2;
                                                                     const isOtherDept = r._tier === 3;
@@ -1378,7 +1432,7 @@ const SmartRoomAllocator = () => {
                                                                         <span className="fw-bold">{subObj.subject.short_code}</span>
                                                                         {ownerChipTag && <span className="opacity-75">· {ownerChipTag}</span>}
                                                                         <span className="fw-semibold">
-                                                                            → {curLabObj ? `${curLabObj.room_number} (${curLabObj.capacity})` : 'None'}
+                                                                            → {curLabObj ? `${curLabObj.room_number}${getFloorLabel(curLabObj) ? ` (${getFloorLabel(curLabObj)})` : ''} (${curLabObj.capacity})` : 'None'}
                                                                         </span>
                                                                     </button>
                                                                 );
@@ -1403,11 +1457,23 @@ const SmartRoomAllocator = () => {
                 </div>
             </div>
 
+            <MergedSubjectsRoomCard
+                mergedSubjectGroups={mergedSubjectGroups}
+                allCampusRooms={allCampusRooms}
+                selectedMergedSubjRooms={selectedMergedSubjRooms}
+                setSelectedMergedSubjRooms={setSelectedMergedSubjRooms}
+                selectedBuilding={selectedBuilding}
+                onSaved={fetchSuggestions}
+            />
+
             {/* Stats Details Modal */}
             {statsModal.show && (() => {
                 const isSectionTable = ['total', 'allocated', 'pending', 'online'].includes(statsModal.type);
                 const modalBuildings = !isSectionTable
                     ? [...new Set(statsModal.data.map(r => r.building_name).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+                    : [];
+                const modalFloors = !isSectionTable
+                    ? [...new Set(statsModal.data.map(r => getFloorLabel(r)).filter(Boolean))]
                     : [];
                 const hasAnyLabs = !isSectionTable && statsModal.data.some(r => r.room_type === 'lab');
                 const needle = modalSearch.trim().toLowerCase();
@@ -1415,10 +1481,11 @@ const SmartRoomAllocator = () => {
                     ? statsModal.data
                     : statsModal.data.filter(item => {
                         if (modalBuildingFilter !== 'all' && item.building_name !== modalBuildingFilter) return false;
+                        if (modalFloorFilter !== 'all' && getFloorLabel(item) !== modalFloorFilter) return false;
                         if (modalTypeFilter === 'theory' && item.room_type === 'lab') return false;
                         if (modalTypeFilter === 'lab' && item.room_type !== 'lab') return false;
                         if (needle) {
-                            const hay = `${item.room_number || ''} ${item.building_name || ''} ${item.department_short_code || ''} ${item.department_name || ''} ${item.lab_type || ''}`.toLowerCase();
+                            const hay = `${item.room_number || ''} ${item.building_name || ''} ${item.floor || ''} ${getFloorLabel(item) || ''} ${item.department_short_code || ''} ${item.department_name || ''} ${item.lab_type || ''}`.toLowerCase();
                             if (!hay.includes(needle)) return false;
                         }
                         return true;
@@ -1446,6 +1513,18 @@ const SmartRoomAllocator = () => {
                                             <option value="all">All Buildings ({statsModal.data.length})</option>
                                             {modalBuildings.map(b => (
                                                 <option key={b} value={b}>{b}</option>
+                                            ))}
+                                        </select>
+                                    )}
+                                    {modalFloors.length > 1 && (
+                                        <select
+                                            className="form-select form-select-sm w-auto bg-light fw-medium"
+                                            value={modalFloorFilter}
+                                            onChange={(e) => setModalFloorFilter(e.target.value)}
+                                        >
+                                            <option value="all">All Floors</option>
+                                            {FLOOR_OPTIONS.filter(opt => modalFloors.includes(opt.short)).map(opt => (
+                                                <option key={opt.short} value={opt.short}>{opt.label}</option>
                                             ))}
                                         </select>
                                     )}
@@ -1694,7 +1773,7 @@ const SmartRoomAllocator = () => {
                                                             </span>
                                                             {curLabObj && (
                                                                 <span className={`badge ${(isCurLabTooSmall || isCurLabOverloaded) ? 'bg-danger text-white' : 'bg-success bg-opacity-10 text-success border border-success-subtle'} ms-auto me-2`} style={{ fontSize: '0.72rem' }}>
-                                                                    {curLabObj.room_number} (Cap: {curLabObj.capacity}){isCurLabTooSmall ? ' · Too Small' : isCurLabOverloaded ? ` · Overloaded ${curLabLoad}/${MAX_WEEKLY_LAB_BLOCKS}` : ''}
+                                                                    {curLabObj.room_number}{getFloorLabel(curLabObj) ? ` (${getFloorLabel(curLabObj)})` : ''} (Cap: {curLabObj.capacity}){isCurLabTooSmall ? ' · Too Small' : isCurLabOverloaded ? ` · Overloaded ${curLabLoad}/${MAX_WEEKLY_LAB_BLOCKS}` : ''}
                                                                 </span>
                                                             )}
                                                         </button>
@@ -1736,7 +1815,7 @@ const SmartRoomAllocator = () => {
                                                                                                             <div className={`form-check form-check-inline m-0 me-2`}>
                                                                                                                 <input className="form-check-input cursor-pointer" type="radio" checked={isSelected} readOnly />
                                                                                                             </div>
-                                                                                                            <i className="bi bi-pc-display-horizontal text-primary me-2"></i>{Number(lab.is_smart_room) === 1 ? '🌟 ' : ''}{lab.room_number}{lab.building_name ? ` (${lab.building_name})` : ''}
+                                                                                                            <i className="bi bi-pc-display-horizontal text-primary me-2"></i>{Number(lab.is_smart_room) === 1 ? '🌟 ' : ''}{lab.room_number}{getFloorLabel(lab) ? ` (${getFloorLabel(lab)})` : ''}{lab.building_name ? ` (${lab.building_name})` : ''}
                                                                                                         </div>
                                                                                                         <div className="d-flex gap-1 align-items-center flex-wrap justify-content-end">
                                                                                                             {isSharedLab ? (

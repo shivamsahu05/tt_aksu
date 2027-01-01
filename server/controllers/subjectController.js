@@ -3,6 +3,7 @@ import { validationResult } from 'express-validator';
 import fs from 'fs';
 import * as xlsx from 'xlsx';
 import { archiveUploadedFile } from '../middlewares/uploadMiddleware.js';
+import { ensureMergedSubjectTables, fetchMergedSubjectGroups } from '../utils/subjectMergeHelper.js';
 xlsx.set_fs(fs);
 
 // @route   GET /api/subjects
@@ -908,5 +909,296 @@ export const getOverviewDetails = async (req, res, next) => {
         });
     } catch (error) {
         next(error);
+    }
+};
+
+// @route   GET /api/subjects/merge-candidates?session_id=...&department_id=...&allocation_type=...
+export const getSubjectMergeCandidates = async (req, res, next) => {
+    try {
+        await ensureMergedSubjectTables(db);
+        const sessionId = req.query.session_id && req.query.session_id !== 'all' ? parseInt(req.query.session_id, 10) : null;
+        if (!sessionId) {
+            return res.json({ success: true, data: [] });
+        }
+        const rawDept = req.departmentId ? req.departmentId : req.query.department_id;
+        const effectiveDeptId = (rawDept && rawDept !== 'all') ? parseInt(rawDept, 10) : null;
+        const allocTypeFilter = req.query.allocation_type && ['theory', 'lab'].includes(String(req.query.allocation_type).toLowerCase())
+            ? String(req.query.allocation_type).toLowerCase()
+            : null;
+
+        const deptSql = effectiveDeptId ? ' AND c.department_id = ?' : '';
+        const deptParams = effectiveDeptId ? [effectiveDeptId] : [];
+
+        // 1. Existing allocations (section_subjects) in this session
+        const [allocRows] = await db.query(`
+            SELECT ss.section_id, ss.subject_id, COALESCE(ss.allocation_type, 'theory') as allocation_type,
+                   ss.teacher_id, t.full_name as teacher_name, t.short_name as teacher_short_name,
+                   sec.section_name, sec.student_strength, sec.class_id, sec.mode,
+                   (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
+                   c.session_id, c.department_id, c.program_name, c.semester, c.term_type,
+                   d.name as department_name, d.short_code as department_short_code,
+                   s.full_name as subject_name, s.short_code as subject_code, s.subject_type,
+                   s.l_credit, s.t_credit, s.p_credit,
+                   msgi.group_id as merged_group_id
+            FROM section_subjects ss
+            JOIN sections sec ON ss.section_id = sec.id
+            JOIN classes c ON sec.class_id = c.id
+            JOIN subjects s ON ss.subject_id = s.id
+            LEFT JOIN departments d ON c.department_id = d.id
+            LEFT JOIN teachers t ON ss.teacher_id = t.id
+            LEFT JOIN merged_subject_group_items msgi ON msgi.section_id = ss.section_id
+                 AND msgi.subject_id = ss.subject_id
+                 AND msgi.allocation_type = COALESCE(ss.allocation_type, 'theory')
+            WHERE c.session_id = ? AND c.is_active = 1 AND s.is_active = 1
+              AND UPPER(TRIM(COALESCE(s.short_code, ''))) NOT IN ('SL', 'LIB', 'REMEDIAL', 'REM', 'ENGAGE')
+              ${deptSql}
+              ${allocTypeFilter ? ' AND COALESCE(ss.allocation_type, "theory") = ?' : ''}
+            ORDER BY d.short_code ASC, s.full_name ASC, c.semester ASC, c.program_name ASC, sec.section_name ASC
+        `, allocTypeFilter ? [sessionId, ...deptParams, allocTypeFilter] : [sessionId, ...deptParams]);
+
+        // 2. Also include eligible active class-subject mappings not yet in section_subjects
+        const [unallocSubjRows] = await db.query(`
+            SELECT sec.id as section_id, s.id as subject_id,
+                   s.full_name as subject_name, s.short_code as subject_code, s.subject_type,
+                   s.l_credit, s.t_credit, s.p_credit, s.is_elective,
+                   sec.section_name, sec.student_strength, sec.class_id, sec.mode,
+                   (SELECT COUNT(id) FROM sections WHERE class_id = c.id) as total_sections,
+                   c.session_id, c.department_id, c.program_name, c.semester, c.term_type,
+                   d.name as department_name, d.short_code as department_short_code
+            FROM sections sec
+            JOIN classes c ON sec.class_id = c.id
+            LEFT JOIN departments d ON c.department_id = d.id
+            JOIN subjects s ON s.is_active = 1
+                 AND s.department_id = c.department_id
+                 AND s.semester = c.semester
+                 AND (
+                     EXISTS (SELECT 1 FROM subject_section_mapping ssm WHERE ssm.subject_id = s.id AND ssm.section_id = sec.id)
+                     OR (
+                         NOT EXISTS (SELECT 1 FROM subject_section_mapping ssm2 WHERE ssm2.subject_id = s.id)
+                         AND (s.program_name = c.program_name OR s.program_name = CONCAT(c.program_name, ' ', sec.section_name))
+                     )
+                 )
+            WHERE c.session_id = ? AND c.is_active = 1
+              AND UPPER(TRIM(COALESCE(s.short_code, ''))) NOT IN ('SL', 'LIB', 'REMEDIAL', 'REM', 'ENGAGE')
+              AND (s.is_elective = 0 OR EXISTS (
+                  SELECT 1 FROM class_electives ce WHERE ce.class_id = c.id AND ce.subject_id = s.id
+              ))
+              ${deptSql}
+        `, [sessionId, ...deptParams]);
+
+        const candidateMap = new Map();
+        allocRows.forEach(row => {
+            const key = `${row.section_id}_${row.subject_id}_${row.allocation_type}`;
+            candidateMap.set(key, { ...row, has_allocation: true });
+        });
+
+        const [existingMergeItems] = await db.query('SELECT group_id, section_id, subject_id, allocation_type FROM merged_subject_group_items');
+        const mergeLookup = new Map(existingMergeItems.map(m => [`${m.section_id}_${m.subject_id}_${m.allocation_type}`, m.group_id]));
+
+        unallocSubjRows.forEach(row => {
+            const needTypes = [];
+            const lt = Number(row.l_credit || 0) + Number(row.t_credit || 0);
+            const p = Number(row.p_credit || 0);
+            if (lt > 0 || row.subject_type === 'theory') needTypes.push('theory');
+            if (p > 0 || row.subject_type === 'lab' || row.subject_type === 'both') needTypes.push('lab');
+            if (needTypes.length === 0) needTypes.push(row.subject_type === 'lab' ? 'lab' : 'theory');
+
+            needTypes.forEach(aType => {
+                if (allocTypeFilter && aType !== allocTypeFilter) return;
+                const key = `${row.section_id}_${row.subject_id}_${aType}`;
+                if (!candidateMap.has(key)) {
+                    candidateMap.set(key, {
+                        ...row,
+                        allocation_type: aType,
+                        teacher_id: null,
+                        teacher_name: null,
+                        teacher_short_name: null,
+                        merged_group_id: mergeLookup.get(key) || null,
+                        has_allocation: false
+                    });
+                }
+            });
+        });
+
+        const candidates = Array.from(candidateMap.values()).sort((a, b) => {
+            const sCmp = String(a.subject_name || '').localeCompare(String(b.subject_name || ''));
+            if (sCmp !== 0) return sCmp;
+            const dCmp = String(a.department_short_code || '').localeCompare(String(b.department_short_code || ''));
+            if (dCmp !== 0) return dCmp;
+            return (Number(a.semester) || 0) - (Number(b.semester) || 0) ||
+                String(a.program_name || '').localeCompare(String(b.program_name || '')) ||
+                String(a.section_name || '').localeCompare(String(b.section_name || ''));
+        });
+
+        res.json({ success: true, data: candidates });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   GET /api/subjects/merged-groups?session_id=...&department_id=...
+export const getMergedSubjectGroups = async (req, res, next) => {
+    try {
+        const sessionId = req.query.session_id && req.query.session_id !== 'all' ? parseInt(req.query.session_id, 10) : null;
+        const rawDept = req.departmentId ? req.departmentId : req.query.department_id;
+        const departmentId = (rawDept && rawDept !== 'all') ? parseInt(rawDept, 10) : null;
+        const groups = await fetchMergedSubjectGroups(db, { sessionId, departmentId });
+        res.json({ success: true, data: groups });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @route   POST /api/subjects/merge
+export const mergeSubjects = async (req, res, next) => {
+    const conn = await db.getConnection();
+    try {
+        await ensureMergedSubjectTables(conn);
+        const { items, session_id, group_name } = req.body;
+        if (!Array.isArray(items) || items.length < 2) {
+            return res.status(400).json({ success: false, message: 'Select at least 2 class-subject entries to merge.' });
+        }
+
+        const uniqueSecIds = [...new Set(items.map(i => Number(i.section_id)).filter(Boolean))];
+        if (uniqueSecIds.length < 2) {
+            return res.status(400).json({ success: false, message: 'Please select at least 2 different classes/sections to merge.' });
+        }
+
+        const types = [...new Set(items.map(i => String(i.allocation_type || 'theory').toLowerCase()))];
+        if (types.length !== 1 || !['theory', 'lab'].includes(types[0])) {
+            return res.status(400).json({ success: false, message: 'All merged entries must have the same type (either all Theory or all Lab).' });
+        }
+        const allocType = types[0];
+
+        const [secRows] = await conn.query(
+            `SELECT sec.id, c.session_id, c.department_id FROM sections sec JOIN classes c ON sec.class_id = c.id WHERE sec.id IN (?) AND c.is_active = 1`,
+            [uniqueSecIds]
+        );
+        if (secRows.length !== uniqueSecIds.length) {
+            return res.status(404).json({ success: false, message: 'One or more selected classes/sections were not found.' });
+        }
+        if (req.departmentId && secRows.some(s => Number(s.department_id) !== Number(req.departmentId))) {
+            return res.status(403).json({ success: false, message: 'Forbidden: You can only merge subjects for classes in your department.' });
+        }
+
+        const sessIds = [...new Set(secRows.map(s => Number(s.session_id)))];
+        if (sessIds.length !== 1) {
+            return res.status(400).json({ success: false, message: 'All selected classes must belong to the same Academic Session.' });
+        }
+        const resolvedSessionId = session_id ? Number(session_id) : sessIds[0];
+
+        for (const it of items) {
+            const [existing] = await conn.query(
+                `SELECT group_id FROM merged_subject_group_items WHERE section_id = ? AND subject_id = ? AND allocation_type = ? LIMIT 1`,
+                [Number(it.section_id), Number(it.subject_id), allocType]
+            );
+            if (existing.length > 0) {
+                return res.status(409).json({
+                    success: false,
+                    message: 'One or more selected class-subject items are already in a Merged Subject group. Unlink them first before creating a new group.'
+                });
+            }
+        }
+
+        const subjIds = [...new Set(items.map(i => Number(i.subject_id)).filter(Boolean))];
+        const [subjRows] = await conn.query(`SELECT full_name, short_code FROM subjects WHERE id IN (?) LIMIT 1`, [subjIds]);
+        const defaultName = subjRows[0]
+            ? `${subjRows[0].full_name} (${subjRows[0].short_code})`
+            : 'Merged Subject';
+        const finalGroupName = String(group_name || '').trim().slice(0, 150) || defaultName;
+
+        await conn.beginTransaction();
+        const [insGroup] = await conn.query(
+            `INSERT INTO merged_subject_groups (session_id, group_name, allocation_type, created_by) VALUES (?, ?, ?, ?)`,
+            [resolvedSessionId, finalGroupName, allocType, req.user?.id || null]
+        );
+        const groupId = insGroup.insertId;
+
+        const values = items.map(it => [groupId, Number(it.section_id), Number(it.subject_id), allocType]);
+        await conn.query(
+            `INSERT INTO merged_subject_group_items (group_id, section_id, subject_id, allocation_type) VALUES ?`,
+            [values]
+        );
+
+        await conn.commit();
+        res.status(201).json({ success: true, message: 'Subjects merged successfully!', id: groupId });
+    } catch (error) {
+        await conn.rollback();
+        next(error);
+    } finally {
+        conn.release();
+    }
+};
+
+// @route   POST /api/subjects/unmerge
+export const unmergeSubjects = async (req, res, next) => {
+    const conn = await db.getConnection();
+    try {
+        await ensureMergedSubjectTables(conn);
+        const { group_id, item_id } = req.body;
+        if (!group_id && !item_id) {
+            return res.status(400).json({ success: false, message: 'group_id or item_id is required.' });
+        }
+
+        await conn.beginTransaction();
+        if (group_id) {
+            if (req.departmentId) {
+                const [deptCheck] = await conn.query(
+                    `SELECT COUNT(*) as cnt FROM merged_subject_group_items msgi JOIN sections sec ON msgi.section_id = sec.id JOIN classes c ON sec.class_id = c.id WHERE msgi.group_id = ? AND c.department_id != ?`,
+                    [Number(group_id), Number(req.departmentId)]
+                );
+                if (Number(deptCheck[0]?.cnt || 0) > 0) {
+                    await conn.rollback();
+                    return res.status(403).json({ success: false, message: 'Only Super Admin can unmerge cross-department groups.' });
+                }
+            }
+            await conn.query('DELETE FROM merged_subject_group_items WHERE group_id = ?', [Number(group_id)]);
+            await conn.query('DELETE FROM merged_subject_groups WHERE id = ?', [Number(group_id)]);
+        } else if (item_id) {
+            const [itemRows] = await conn.query('SELECT group_id FROM merged_subject_group_items WHERE id = ? LIMIT 1', [Number(item_id)]);
+            if (itemRows.length > 0) {
+                const gId = itemRows[0].group_id;
+                await conn.query('DELETE FROM merged_subject_group_items WHERE id = ?', [Number(item_id)]);
+                const [rem] = await conn.query('SELECT COUNT(*) as cnt FROM merged_subject_group_items WHERE group_id = ?', [gId]);
+                if (Number(rem[0]?.cnt || 0) < 2) {
+                    await conn.query('DELETE FROM merged_subject_group_items WHERE group_id = ?', [gId]);
+                    await conn.query('DELETE FROM merged_subject_groups WHERE id = ?', [gId]);
+                }
+            }
+        }
+        await conn.commit();
+        res.json({ success: true, message: 'Merged subject unlinked successfully.' });
+    } catch (error) {
+        await conn.rollback();
+        next(error);
+    } finally {
+        conn.release();
+    }
+};
+
+// @route   POST /api/subjects/merged-groups/save-rooms
+export const saveMergedSubjectRooms = async (req, res, next) => {
+    const conn = await db.getConnection();
+    try {
+        await ensureMergedSubjectTables(conn);
+        const { allocations } = req.body; // [{ group_id, room_id }]
+        if (!Array.isArray(allocations)) {
+            return res.status(400).json({ success: false, message: 'Invalid allocations payload.' });
+        }
+
+        await conn.beginTransaction();
+        for (const item of allocations) {
+            const gId = Number(item?.group_id);
+            if (!gId) continue;
+            const rId = (item.room_id && item.room_id !== 'none') ? Number(item.room_id) : null;
+            await conn.query('UPDATE merged_subject_groups SET room_id = ? WHERE id = ?', [rId, gId]);
+        }
+        await conn.commit();
+        res.json({ success: true, message: 'Merged subject room allotments saved successfully!' });
+    } catch (error) {
+        await conn.rollback();
+        next(error);
+    } finally {
+        conn.release();
     }
 };

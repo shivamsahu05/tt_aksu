@@ -28,6 +28,7 @@ const Classes = () => {
     // Filters
     const [searchTerm, setSearchTerm] = useState('');
     const [deptFilter, setDeptFilter] = useState('');
+    const [buildingFilter, setBuildingFilter] = useState('');
     const [sessionFilter, setSessionFilter] = useState('');
     const [termTypeFilter, setTermTypeFilter] = useState('');
 
@@ -115,6 +116,7 @@ const Classes = () => {
             setLoading(true);
             let url = `/classes?page=${page}&limit=10&search=${searchTerm}`;
             if (deptFilter) url += `&department_id=${deptFilter}`;
+            if (buildingFilter) url += `&building_id=${buildingFilter}`;
             if (sessionFilter) url += `&session_id=${sessionFilter}`;
             if (termTypeFilter) url += `&term_type=${termTypeFilter}`;
 
@@ -160,7 +162,7 @@ const Classes = () => {
         if (!isDeptAdmin && viewMode === 'erp_batches') {
             fetchErpBatches();
         }
-    }, [page, searchTerm, deptFilter, sessionFilter, termTypeFilter, viewMode]);
+    }, [page, searchTerm, deptFilter, buildingFilter, sessionFilter, termTypeFilter, viewMode]);
 
     const watchDept = watch('department_id');
     const watchProgram = watch('program_name');
@@ -963,6 +965,12 @@ const Classes = () => {
                             <option value="">All Departments</option>
                             {departments.map(dept => (
                                 <option key={dept.id} value={dept.id}>{dept.short_code}</option>
+                            ))}
+                        </select>
+                        <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={buildingFilter} onChange={(e) => { setBuildingFilter(e.target.value); setPage(1); setErpPage(1); }}>
+                            <option value="">All Buildings / Blocks</option>
+                            {buildings.map(b => (
+                                <option key={b.id} value={b.id}>{b.name}</option>
                             ))}
                         </select>
                         <select className="form-select bg-light rounded-pill border-0 px-4 w-auto" value={termTypeFilter} onChange={(e) => { setTermTypeFilter(e.target.value); setPage(1); setErpPage(1); }}>

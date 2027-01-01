@@ -2,6 +2,48 @@ import Swal from 'sweetalert2';
 import api from './api';
 import { exportToExcel, exportMultiSheetExcel } from './exportToExcel';
 
+export const FLOOR_OPTIONS = [
+    { value: 'Ground Floor', short: 'GF', label: 'GF - Ground Floor' },
+    { value: 'First Floor', short: 'FF', label: 'FF - First Floor' },
+    { value: 'Second Floor', short: 'SF', label: 'SF - Second Floor' },
+    { value: 'Third Floor', short: 'TF', label: 'TF - Third Floor' },
+    { value: 'Fourth Floor', short: '4F', label: '4F - Fourth Floor' },
+    { value: 'Fifth Floor', short: '5F', label: '5F - Fifth Floor' },
+    { value: 'Sixth Floor', short: '6F', label: '6F - Sixth Floor' },
+    { value: 'Basement', short: 'BF', label: 'BF - Basement' },
+];
+
+export const FLOOR_FILTER_OPTIONS = [
+    { value: 'A', label: 'GF - Ground Floor (A)' },
+    { value: 'B', label: 'FF - First Floor (B)' },
+    { value: 'C', label: 'SF - Second Floor (C)' },
+    { value: 'D', label: 'TF - Third Floor (D)' },
+    { value: 'E_PLUS', label: '4F+ - Fourth Floor & Above' },
+    { value: 'OTHER', label: 'BF / Other (Basement / Fld)' },
+];
+
+export const formatFloorShort = (floorValue) => {
+    const clean = String(floorValue || '').trim();
+    if (!clean) return '';
+    const lower = clean.toLowerCase();
+    const found = FLOOR_OPTIONS.find(
+        (opt) =>
+            opt.value.toLowerCase() === lower ||
+            opt.short.toLowerCase() === lower ||
+            opt.label.toLowerCase() === lower
+    );
+    if (found) return found.short;
+    if (/ground/.test(lower)) return 'GF';
+    if (/first|1st/.test(lower)) return 'FF';
+    if (/second|2nd/.test(lower)) return 'SF';
+    if (/third|3rd/.test(lower)) return 'TF';
+    if (/fourth|4th/.test(lower)) return '4F';
+    if (/fifth|5th/.test(lower)) return '5F';
+    if (/sixth|6th/.test(lower)) return '6F';
+    if (/basement|lgf/.test(lower)) return 'BF';
+    return clean;
+};
+
 const escapeHtml = (str) =>
     String(str ?? '')
         .replace(/&/g, '&amp;')
@@ -52,6 +94,7 @@ const formatRoomExportRow = (r) => {
     return {
         room_number: r.room_number || '',
         building: r.building || 'Main Block',
+        floor: r.floor || '',
         capacity: Number(r.capacity) > 0 ? Number(r.capacity) : '',
         type: typeLabel,
         department_code: r.department_code || 'Shared',
@@ -67,6 +110,7 @@ const ROOM_EXPORT_COLUMNS = [
     { header: 'Sr', key: (_, idx) => idx + 1, align: 'center', type: 'number' },
     { header: 'Room Number', key: 'room_number' },
     { header: 'Building', key: 'building' },
+    { header: 'Floor', key: 'floor' },
     { header: 'Capacity', key: 'capacity', align: 'center', type: 'number' },
     { header: 'Type', key: 'type' },
     { header: 'Department Code', key: 'department_code', align: 'center' },

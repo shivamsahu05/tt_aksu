@@ -15,6 +15,7 @@ const menuItems = {
             group: 'Master Data',
             items: [
                 { to: '/admin/departments', icon: 'bi-building-fill', label: 'Departments' },
+                { to: '/admin/buildings', icon: 'bi-buildings-fill', label: 'Buildings & Blocks' },
                 { to: '/admin/hod-dean-offices', icon: 'bi-briefcase-fill', label: 'HOD / Dean Offices' },
                 { to: '/admin/teachers', icon: 'bi-person-badge-fill', label: 'Teachers' },
                 { to: '/admin/subjects', icon: 'bi-journal-bookmark-fill', label: 'Subjects' },

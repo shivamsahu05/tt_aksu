@@ -1,5 +1,34 @@
 import db from '../config/db.js';
 import { validationResult } from 'express-validator';
+import { fetchAllBuildingsWithUsage } from './buildingController.js';
+
+const findOrCreateBuildingId = async (buildingInput) => {
+    const buildingName = String(buildingInput || '').replace(/\s+/g, ' ').trim() || 'Main Block';
+    const [existingBuilding] = await db.query(
+        'SELECT id FROM buildings WHERE LOWER(TRIM(name)) = LOWER(?) LIMIT 1',
+        [buildingName]
+    );
+    if (existingBuilding.length > 0) {
+        return existingBuilding[0].id;
+    }
+    const [bRes] = await db.query('INSERT INTO buildings (name) VALUES (?)', [buildingName]);
+    return bRes.insertId;
+};
+
+const normalizeFloorLabel = (rawFloor) => {
+    const clean = String(rawFloor ?? '').replace(/\s+/g, ' ').trim();
+    if (!clean || ['-', 'na', 'n/a', 'null', 'nil', 'none'].includes(clean.toLowerCase())) return null;
+    const lower = clean.toLowerCase();
+    if (/^(0|gf|g|ground(\s*floor)?|gf\s*-\s*ground(\s*floor)?)$/.test(lower)) return 'Ground Floor';
+    if (/^(1|ff|1st(\s*floor)?|first(\s*floor)?|ff\s*-\s*first(\s*floor)?)$/.test(lower)) return 'First Floor';
+    if (/^(2|sf|2nd(\s*floor)?|second(\s*floor)?|sf\s*-\s*second(\s*floor)?)$/.test(lower)) return 'Second Floor';
+    if (/^(3|tf|3rd(\s*floor)?|third(\s*floor)?|tf\s*-\s*third(\s*floor)?)$/.test(lower)) return 'Third Floor';
+    if (/^(4|4f|4th(\s*floor)?|fourth(\s*floor)?|4f\s*-\s*fourth(\s*floor)?)$/.test(lower)) return 'Fourth Floor';
+    if (/^(5|5f|5th(\s*floor)?|fifth(\s*floor)?|5f\s*-\s*fifth(\s*floor)?)$/.test(lower)) return 'Fifth Floor';
+    if (/^(6|6f|6th(\s*floor)?|sixth(\s*floor)?|6f\s*-\s*sixth(\s*floor)?)$/.test(lower)) return 'Sixth Floor';
+    if (/^(basement|b|bf|lgf|bf\s*-\s*basement)$/.test(lower)) return 'Basement';
+    return clean.slice(0, 20);
+};
 
 const normalizeDeptIds = (body, reqDepartmentId) => {
     if (body.is_shared === true || body.is_shared === 1 || body.is_shared === 'true') {
@@ -105,13 +134,21 @@ export const getRooms = async (req, res, next) => {
         }
 
         if (floor) {
-            if (floor === 'E_PLUS') {
-                whereConditions.push('(r.room_number LIKE "E%" OR r.room_number LIKE "F%" OR r.room_number LIKE "G%" OR r.room_number LIKE "H%" OR r.room_number LIKE "I%" OR r.room_number LIKE "J%" OR r.room_number LIKE "K%" OR r.room_number LIKE "L%" OR r.room_number LIKE "6%")');
+            if (floor === 'A') {
+                whereConditions.push("(LOWER(COALESCE(r.floor, '')) LIKE '%ground%' OR LOWER(TRIM(COALESCE(r.floor, ''))) = 'gf' OR (NULLIF(TRIM(r.floor), '') IS NULL AND r.room_number LIKE 'A%'))");
+            } else if (floor === 'B') {
+                whereConditions.push("(LOWER(COALESCE(r.floor, '')) LIKE '%first%' OR LOWER(COALESCE(r.floor, '')) LIKE '%1st%' OR LOWER(TRIM(COALESCE(r.floor, ''))) = 'ff' OR (NULLIF(TRIM(r.floor), '') IS NULL AND r.room_number LIKE 'B%'))");
+            } else if (floor === 'C') {
+                whereConditions.push("(LOWER(COALESCE(r.floor, '')) LIKE '%second%' OR LOWER(COALESCE(r.floor, '')) LIKE '%2nd%' OR LOWER(TRIM(COALESCE(r.floor, ''))) = 'sf' OR (NULLIF(TRIM(r.floor), '') IS NULL AND r.room_number LIKE 'C%'))");
+            } else if (floor === 'D') {
+                whereConditions.push("(LOWER(COALESCE(r.floor, '')) LIKE '%third%' OR LOWER(COALESCE(r.floor, '')) LIKE '%3rd%' OR LOWER(TRIM(COALESCE(r.floor, ''))) = 'tf' OR (NULLIF(TRIM(r.floor), '') IS NULL AND r.room_number LIKE 'D%'))");
+            } else if (floor === 'E_PLUS') {
+                whereConditions.push("(LOWER(COALESCE(r.floor, '')) LIKE '%fourth%' OR LOWER(COALESCE(r.floor, '')) LIKE '%4th%' OR LOWER(TRIM(COALESCE(r.floor, ''))) = '4f' OR LOWER(COALESCE(r.floor, '')) LIKE '%fifth%' OR LOWER(COALESCE(r.floor, '')) LIKE '%5th%' OR LOWER(TRIM(COALESCE(r.floor, ''))) = '5f' OR LOWER(COALESCE(r.floor, '')) LIKE '%sixth%' OR LOWER(COALESCE(r.floor, '')) LIKE '%6th%' OR LOWER(TRIM(COALESCE(r.floor, ''))) = '6f' OR (NULLIF(TRIM(r.floor), '') IS NULL AND (r.room_number LIKE 'E%' OR r.room_number LIKE 'F%' OR r.room_number LIKE 'G%' OR r.room_number LIKE 'H%' OR r.room_number LIKE 'I%' OR r.room_number LIKE 'J%' OR r.room_number LIKE 'K%' OR r.room_number LIKE 'L%' OR r.room_number LIKE '6%')))");
             } else if (floor === 'OTHER') {
-                whereConditions.push('(r.room_number NOT LIKE "A%" AND r.room_number NOT LIKE "B%" AND r.room_number NOT LIKE "C%" AND r.room_number NOT LIKE "D%" AND r.room_number NOT LIKE "E%" AND r.room_number NOT LIKE "F%" AND r.room_number NOT LIKE "G%" AND r.room_number NOT LIKE "H%" AND r.room_number NOT LIKE "I%" AND r.room_number NOT LIKE "J%" AND r.room_number NOT LIKE "K%" AND r.room_number NOT LIKE "L%" AND r.room_number NOT LIKE "6%")');
+                whereConditions.push("((LOWER(COALESCE(r.floor, '')) LIKE '%basement%' OR LOWER(TRIM(COALESCE(r.floor, ''))) = 'bf' OR LOWER(COALESCE(r.floor, '')) LIKE '%other%') OR (NULLIF(TRIM(r.floor), '') IS NULL AND r.room_number NOT LIKE 'A%' AND r.room_number NOT LIKE 'B%' AND r.room_number NOT LIKE 'C%' AND r.room_number NOT LIKE 'D%' AND r.room_number NOT LIKE 'E%' AND r.room_number NOT LIKE 'F%' AND r.room_number NOT LIKE 'G%' AND r.room_number NOT LIKE 'H%' AND r.room_number NOT LIKE 'I%' AND r.room_number NOT LIKE 'J%' AND r.room_number NOT LIKE 'K%' AND r.room_number NOT LIKE 'L%' AND r.room_number NOT LIKE '6%'))");
             } else {
-                whereConditions.push('r.room_number LIKE ?');
-                params.push(`${floor}%`);
+                whereConditions.push('(LOWER(COALESCE(r.floor, "")) = LOWER(?) OR (NULLIF(TRIM(r.floor), "") IS NULL AND r.room_number LIKE ?))');
+                params.push(floor, `${floor}%`);
             }
         }
 
@@ -217,17 +254,10 @@ export const getRooms = async (req, res, next) => {
 // @route   GET /api/rooms/buildings
 export const getBuildings = async (req, res, next) => {
     try {
-        const [rows] = await db.query('SELECT id, name FROM buildings ORDER BY name ASC');
-        const [mappings] = await db.query('SELECT DISTINCT r.building_id, COALESCE(rd.department_id, r.department_id) as department_id FROM rooms r LEFT JOIN room_departments rd ON r.id = rd.room_id WHERE r.department_id IS NOT NULL OR rd.department_id IS NOT NULL');
-        
-        const data = rows.map(b => {
-            const depts = mappings.filter(m => m.building_id === b.id).map(m => m.department_id);
-            return { ...b, department_ids: depts };
-        });
-
+        const data = await fetchAllBuildingsWithUsage();
         res.json({
             success: true,
-            data: data
+            data
         });
     } catch (error) {
         next(error);
@@ -242,7 +272,11 @@ export const createRoom = async (req, res, next) => {
             return res.status(400).json({ success: false, errors: errors.array() });
         }
 
-        const { room_number, building, capacity, is_lab, is_office, lab_type, is_active, is_smart_room, incharge_ids } = req.body;
+        const { room_number, building, floor, capacity, is_lab, is_office, lab_type, is_active, is_smart_room, incharge_ids } = req.body;
+        const safeCapacity = (capacity !== undefined && capacity !== null && capacity !== '' && !isNaN(parseInt(capacity, 10)))
+            ? Math.max(0, parseInt(capacity, 10))
+            : 0;
+        const cleanFloor = normalizeFloorLabel(floor);
         const active = is_active !== undefined ? is_active : 1;
         const lab = Number(is_lab) === 1 || is_lab === true ? 1 : 0;
         const office = Number(is_office) === 1 || is_office === true ? 1 : 0;
@@ -250,15 +284,7 @@ export const createRoom = async (req, res, next) => {
         const cleanLabType = lab && lab_type ? String(lab_type).trim().slice(0, 100) : null;
         const smart = is_smart_room !== undefined ? (is_smart_room ? 1 : 0) : 0;
 
-        const buildingName = building || 'Main Block';
-        let [existingBuilding] = await db.query('SELECT id FROM buildings WHERE name = ?', [buildingName]);
-        let building_id;
-        if (existingBuilding.length > 0) {
-            building_id = existingBuilding[0].id;
-        } else {
-            const [bRes] = await db.query('INSERT INTO buildings (name) VALUES (?)', [buildingName]);
-            building_id = bRes.insertId;
-        }
+        const building_id = await findOrCreateBuildingId(building);
 
         const deptIds = normalizeDeptIds(req.body, req.departmentId);
         const final_department_id = deptIds.length > 0 ? deptIds[0] : null;
@@ -269,8 +295,8 @@ export const createRoom = async (req, res, next) => {
         }
 
         const [result] = await db.query(
-            'INSERT INTO rooms (building_id, room_number, capacity, room_type, lab_type, is_office, is_active, department_id, is_smart_room) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [building_id, room_number, capacity, roomTypeVal, cleanLabType, office, active, final_department_id, smart]
+            'INSERT INTO rooms (building_id, room_number, floor, capacity, room_type, lab_type, is_office, is_active, department_id, is_smart_room) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [building_id, room_number, cleanFloor, safeCapacity, roomTypeVal, cleanLabType, office, active, final_department_id, smart]
         );
 
         const roomId = result.insertId;
@@ -318,10 +344,11 @@ export const updateRoom = async (req, res, next) => {
                 return res.status(403).json({ success: false, message: 'Forbidden. You can only modify rooms assigned to your department or shared rooms.' });
             }
         }
-        const { room_number, building, capacity, is_lab, is_office, lab_type, is_active, is_smart_room, incharge_ids } = req.body;
+        const { room_number, building, floor, capacity, is_lab, is_office, lab_type, is_active, is_smart_room, incharge_ids } = req.body;
         const safeCapacity = (capacity !== undefined && capacity !== null && capacity !== '' && !isNaN(parseInt(capacity, 10)))
             ? parseInt(capacity, 10)
             : 0;
+        const cleanFloor = normalizeFloorLabel(floor);
         const active = is_active !== undefined ? is_active : 1;
         const lab = Number(is_lab) === 1 || is_lab === true ? 1 : 0;
         const office = Number(is_office) === 1 || is_office === true ? 1 : 0;
@@ -331,15 +358,7 @@ export const updateRoom = async (req, res, next) => {
         const deptIds = normalizeDeptIds(req.body, req.departmentId);
         const final_department_id = deptIds.length > 0 ? deptIds[0] : null;
 
-        const buildingName = building || 'Main Block';
-        let [existingBuilding] = await db.query('SELECT id FROM buildings WHERE name = ?', [buildingName]);
-        let building_id;
-        if (existingBuilding.length > 0) {
-            building_id = existingBuilding[0].id;
-        } else {
-            const [bRes] = await db.query('INSERT INTO buildings (name) VALUES (?)', [buildingName]);
-            building_id = bRes.insertId;
-        }
+        const building_id = await findOrCreateBuildingId(building);
 
         const [existing] = await db.query('SELECT id FROM rooms WHERE room_number = ? AND building_id = ? AND id != ?', [room_number, building_id, id]);
         if (existing.length > 0) {
@@ -347,8 +366,8 @@ export const updateRoom = async (req, res, next) => {
         }
 
         await db.query(
-            'UPDATE rooms SET room_number = ?, building_id = ?, capacity = ?, room_type = ?, lab_type = ?, is_office = ?, is_active = ?, department_id = ?, is_smart_room = ? WHERE id = ?',
-            [room_number, building_id, safeCapacity, roomTypeVal, cleanLabType, office, active, final_department_id, smart, id]
+            'UPDATE rooms SET room_number = ?, building_id = ?, floor = ?, capacity = ?, room_type = ?, lab_type = ?, is_office = ?, is_active = ?, department_id = ?, is_smart_room = ? WHERE id = ?',
+            [room_number, building_id, cleanFloor, safeCapacity, roomTypeVal, cleanLabType, office, active, final_department_id, smart, id]
         );
         await syncRoomDepartments(id, deptIds);
 
@@ -572,6 +591,8 @@ export const bulkUploadRooms = async (req, res, next) => {
                     try {
                         const roomNumber = row['Room Number']?.toString().trim();
                         const buildingName = row['Building']?.toString().trim() || 'Main Block';
+                        const floorRaw = (row['Floor'] || row['Floor (Optional)'] || row['floor'])?.toString().trim();
+                        const cleanFloor = normalizeFloorLabel(floorRaw);
                         const capacityStr = row['Capacity']?.toString().trim();
                         const typeStr = (row['Type'] || row['Type (theory/lab/both)'] || row['Type (theory/lab/office/office+lab)'])?.toString().trim().toLowerCase();
                         const labTypeRaw = (row['Lab Type (Optional)'] || row['Lab Type'] || row['Lab Specialization'] || row['Lab Name'] || row['lab_type'])?.toString().trim();
@@ -683,8 +704,8 @@ export const bulkUploadRooms = async (req, res, next) => {
                         ).toString().trim();
 
                         const [insRes] = await db.query(
-                            'INSERT INTO rooms (room_number, building_id, capacity, room_type, lab_type, is_office, is_active, department_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                            [roomNumber, buildingId, capacity, type, labTypeVal, isOffice, 1, finalDeptId]
+                            'INSERT INTO rooms (room_number, building_id, floor, capacity, room_type, lab_type, is_office, is_active, department_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                            [roomNumber, buildingId, cleanFloor, capacity, type, labTypeVal, isOffice, 1, finalDeptId]
                         );
                         await syncRoomDepartments(insRes.insertId, finalDeptIds);
 

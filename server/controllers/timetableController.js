@@ -1359,7 +1359,7 @@ export const getTimetableSchema = async (req, res, next) => {
 // Manual create a specific slot (supports single section_id or merged section_ids array)
 export const createTimetableSlot = async (req, res, next) => {
     try {
-        const {
+        let {
             session_id,
             section_id,
             section_ids,
@@ -1386,6 +1386,19 @@ export const createTimetableSlot = async (req, res, next) => {
 
         if (targetSections.length === 0) {
             return res.status(400).json({ success: false, message: 'Section is required.' });
+        }
+
+        if (!session_id) {
+            const [secSessRows] = await db.query(
+                'SELECT c.session_id FROM sections s JOIN classes c ON s.class_id = c.id WHERE s.id = ? LIMIT 1',
+                [targetSections[0]]
+            );
+            if (secSessRows.length > 0 && secSessRows[0].session_id) {
+                session_id = secSessRows[0].session_id;
+            }
+        }
+        if (!session_id) {
+            return res.status(400).json({ success: false, message: 'Session ID is required.' });
         }
 
         const targetSlots = Array.isArray(time_slot_ids) && time_slot_ids.length > 0
@@ -2130,13 +2143,14 @@ export const getSlotSuggestions = async (req, res, next) => {
         const allocInfo = context.allocations.get(`${targetSectionIds[0]}_${subject_id}_${allocation_type || 'theory'}`)
             || (context.allocationsByKey?.get(`${targetSectionIds[0]}_${subject_id}`)?.[0]);
         const isLabRequest = allocation_type === 'lab';
+        const mergedSubjGrp = context.allocMergeGroupMap?.get(`${targetSectionIds[0]}_${subject_id}_${isLabRequest ? 'lab' : 'theory'}`) || null;
         const homeRoomIds = new Set(
             targetSectionIds
                 .map(sId => Number(context.sections.get(sId)?.home_room_id))
                 .filter(Boolean)
         );
         const rawPreferredRoomId = room_id ? parseInt(room_id)
-            : (isLabRequest ? (allocInfo?.room_id || null) : (primarySec?.home_room_id || allocInfo?.room_id || null));
+            : (mergedSubjGrp?.room_id ? Number(mergedSubjGrp.room_id) : (isLabRequest ? (allocInfo?.room_id || null) : (primarySec?.home_room_id || allocInfo?.room_id || null)));
         const rawPrefRoomObj = rawPreferredRoomId ? context.rooms.get(Number(rawPreferredRoomId)) : null;
         // Never treat a pure Lab room as preferredRoomId when scheduling/moving a Theory class (and vice versa)
         const preferredRoomId = (rawPrefRoomObj && (
@@ -3145,12 +3159,13 @@ for (const r of rows) {
 }
 const combinedAfterLabs = [...standaloneRows, ...Array.from(labGroupsMerged.values())];
 
-// Step 2: Merge partner sections in a merge_group_id sharing same day, time, subject, teacher, room
+// Step 2: Merge partner sections in a merge_group_id OR same room+teacher+subject (Merged Subjects) sharing same day & time
 const mergedOutput = [];
 const mergeTracker = new Map();
 for (const r of combinedAfterLabs) {
-    if (r.merge_group_id) {
-        const mKey = `${ r.merge_group_id }_${ r.day_id }_${ r._startTime }_${ r._endTime }_${ r.subject_id }_${ r.teacher_id || 'none' }_${ r.room_id || 'none' } `;
+    if (r.merge_group_id || (r.room_id && r.teacher_id)) {
+        const groupPrefix = r.merge_group_id ? `mg_${r.merge_group_id}` : `ms_${r.subject_id}`;
+        const mKey = `${ groupPrefix }_${ r.day_id }_${ r._startTime }_${ r._endTime }_${ r.subject_id }_${ r.teacher_id || 'none' }_${ r.room_id || 'none' } `;
         if (!mergeTracker.has(mKey)) {
             const item = {
                 ...r,
