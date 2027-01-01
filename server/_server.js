@@ -143,13 +143,14 @@ app.get('/api/system-status', async (req, res) => {
             .map(r => r.trim().toUpperCase())
             .filter(r => ['FACULTY', 'DEPARTMENT_ADMIN', 'SUPER_ADMIN'].includes(r));
 
-    const envFlag = String(process.env.MAINTENANCE_MODE || '').trim().toLowerCase();
+    const FORCE_PORTAL_MAINTENANCE = true;
+    const envFlag = String(process.env.MAINTENANCE_MODE || (FORCE_PORTAL_MAINTENANCE ? 'enabled' : '')).trim().toLowerCase();
     if (['true', '1', 'enabled', 'on'].includes(envFlag)) {
         return res.json({
             success: true,
             maintenance_mode: true,
-            source: 'env',
-            roles: parseRoles(process.env.MAINTENANCE_ROLES || 'FACULTY,DEPARTMENT_ADMIN,SUPER_ADMIN'),
+            source: FORCE_PORTAL_MAINTENANCE ? 'code' : 'env',
+            roles: parseRoles(process.env.MAINTENANCE_ROLES || 'FACULTY,DEPARTMENT_ADMIN'),
             title: process.env.MAINTENANCE_TITLE || 'Portal & Timetable Under Scheduled Work',
             message: process.env.MAINTENANCE_MESSAGE || 'We are currently performing scheduled server & timetable maintenance. Your saved data and timetables are completely safe.',
             eta: process.env.MAINTENANCE_ETA || '30 Minutes',

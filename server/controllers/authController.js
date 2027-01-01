@@ -28,7 +28,7 @@ export const login = async (req, res, next) => {
         }
 
         const [users] = await db.execute(`
-            SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name
+            SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name, t.designation as designation
             FROM users u
             LEFT JOIN teachers t ON u.teacher_id = t.id
             WHERE u.username = ?
@@ -130,6 +130,11 @@ export const login = async (req, res, next) => {
         // Update last login
         await db.execute('UPDATE users SET last_login_at = NOW() WHERE id = ?', [user.id]);
         const resolvedTeacherId = user.teacher_id || await resolveTeacherIdForUser(user);
+        let resolvedDesignation = user.designation || null;
+        if (!resolvedDesignation && resolvedTeacherId) {
+            const [tRow] = await db.execute('SELECT designation FROM teachers WHERE id = ? LIMIT 1', [resolvedTeacherId]);
+            if (tRow.length > 0) resolvedDesignation = tRow[0].designation || null;
+        }
 
         const payload = {
             id: user.id,
@@ -139,6 +144,7 @@ export const login = async (req, res, next) => {
             role: user.role,
             department_id: user.department_id,
             teacher_id: resolvedTeacherId,
+            designation: resolvedDesignation,
             permissions: user.permissions ? (typeof user.permissions === 'string' ? JSON.parse(user.permissions) : user.permissions) : [],
             accessible_departments: user.accessible_departments ? (typeof user.accessible_departments === 'string' ? JSON.parse(user.accessible_departments) : user.accessible_departments) : [],
             can_regenerate_timetable: user.role === 'DEPARTMENT_ADMIN' ? Number(user.can_regenerate_timetable || 0) : 0
@@ -194,7 +200,7 @@ export const sendOtp = async (req, res) => {
             targetPhone = cleanPhone;
 
             const [users] = await db.query(`
-                SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name
+                SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name, t.designation as designation
                 FROM users u
                 LEFT JOIN teachers t ON u.teacher_id = t.id
                 WHERE RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(u.mobile, ' ', ''), '-', ''), '+91', ''), '+', ''), 10) = ?
@@ -422,7 +428,7 @@ export const verifyOtp = async (req, res, next) => {
         if (inputPhone) {
             const cleanPhone = String(inputPhone).replace(/\D/g, '').slice(-10);
             const [users] = await db.query(`
-                SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name
+                SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name, t.designation as designation
                 FROM users u
                 LEFT JOIN teachers t ON u.teacher_id = t.id
                 WHERE RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(u.mobile, ' ', ''), '-', ''), '+91', ''), '+', ''), 10) = ?
@@ -448,7 +454,7 @@ export const verifyOtp = async (req, res, next) => {
         // 2. Username verification
         else if (username) {
             const [users] = await db.execute(`
-                SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name
+                SELECT u.*, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name, t.designation as designation
                 FROM users u
                 LEFT JOIN teachers t ON u.teacher_id = t.id
                 WHERE u.username = ? OR u.email = ?
@@ -489,6 +495,11 @@ export const verifyOtp = async (req, res, next) => {
         await db.execute('UPDATE users SET otp_code = NULL, otp_expires_at = NULL, failed_login_attempts = 0, last_login_at = NOW() WHERE id = ?', [user.id]);
 
         const resolvedTeacherId = user.teacher_id || (user.role === 'FACULTY' ? await resolveTeacherIdForUser(user) : null);
+        let resolvedDesignation = user.designation || null;
+        if (!resolvedDesignation && resolvedTeacherId) {
+            const [tRow] = await db.execute('SELECT designation FROM teachers WHERE id = ? LIMIT 1', [resolvedTeacherId]);
+            if (tRow.length > 0) resolvedDesignation = tRow[0].designation || null;
+        }
 
         const payload = {
             id: user.id,
@@ -498,6 +509,7 @@ export const verifyOtp = async (req, res, next) => {
             role: user.role,
             department_id: user.department_id,
             teacher_id: resolvedTeacherId,
+            designation: resolvedDesignation,
             permissions: parseUserPermissions(user.permissions),
             accessible_departments: user.accessible_departments ? (typeof user.accessible_departments === 'string' ? JSON.parse(user.accessible_departments) : user.accessible_departments) : [],
             can_regenerate_timetable: user.role === 'DEPARTMENT_ADMIN' ? Number(user.can_regenerate_timetable || 0) : 0
@@ -555,7 +567,7 @@ export const logout = async (req, res) => {
 export const getMe = async (req, res, next) => {
     try {
         const [users] = await db.execute(`
-            SELECT u.id, u.username, u.mobile, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name, u.role, u.department_id, u.teacher_id, u.accessible_departments, u.permissions, u.can_regenerate_timetable 
+            SELECT u.id, u.username, u.mobile, COALESCE(t.full_name, u.username) as name, COALESCE(t.full_name, u.username) as full_name, t.designation as designation, u.role, u.department_id, u.teacher_id, u.accessible_departments, u.permissions, u.can_regenerate_timetable 
             FROM users u
             LEFT JOIN teachers t ON u.teacher_id = t.id
             WHERE u.id = ? AND u.is_active = 1
@@ -568,6 +580,10 @@ export const getMe = async (req, res, next) => {
         const user = users[0];
         if (!user.teacher_id && user.role === 'FACULTY') {
             user.teacher_id = await resolveTeacherIdForUser(user);
+        }
+        if (!user.designation && user.teacher_id) {
+            const [tRow] = await db.execute('SELECT designation FROM teachers WHERE id = ? LIMIT 1', [user.teacher_id]);
+            if (tRow.length > 0) user.designation = tRow[0].designation || null;
         }
         if(user.accessible_departments && typeof user.accessible_departments === 'string'){
             user.accessible_departments = JSON.parse(user.accessible_departments);

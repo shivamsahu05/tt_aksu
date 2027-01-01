@@ -904,6 +904,27 @@ export const getTimetable = async (req, res, next) => {
         let { session_id, section_id, teacher_id, room_id, department_id, batch_id } = req.query;
         if (req.departmentId) department_id = req.departmentId;
 
+        // Enforce faculty cadre isolation when a delegated faculty views a specific other teacher's timetable
+        if (req.user?.role === 'FACULTY' && teacher_id && req.user.teacher_id && Number(teacher_id) !== Number(req.user.teacher_id)) {
+            const [pairRows] = await db.query(
+                'SELECT id, designation FROM teachers WHERE id IN (?, ?)',
+                [Number(req.user.teacher_id), Number(teacher_id)]
+            );
+            const myTeacherRow = pairRows.find(r => Number(r.id) === Number(req.user.teacher_id));
+            const targetTeacherRow = pairRows.find(r => Number(r.id) === Number(teacher_id));
+            if (myTeacherRow && targetTeacherRow) {
+                const isLabCadre = (desig) => /lab|workshop|technician|demonstrator|hardware|welder/i.test(String(desig || ''));
+                if (isLabCadre(myTeacherRow.designation) !== isLabCadre(targetTeacherRow.designation)) {
+                    return res.status(403).json({
+                        success: false,
+                        message: isLabCadre(myTeacherRow.designation)
+                            ? 'Lab staff faculty can only view Lab staff timetables.'
+                            : 'Teaching faculty can only view Teaching faculty timetables.'
+                    });
+                }
+            }
+        }
+
         if (!session_id) {
             const [activeSession] = await db.query('SELECT id FROM academic_sessions WHERE is_active = 1 LIMIT 1');
             if (activeSession.length > 0) {
@@ -917,7 +938,7 @@ export const getTimetable = async (req, res, next) => {
             SELECT t.*, 
                    sub.full_name as subject_name, sub.short_code as subject_code, sub.subject_type, sub.is_nptel, sub.total_credits, sub.p_credit, sub.l_credit, sub.t_credit, sub.is_elective,
                    ce.elective_group, ce.student_percent as elective_student_percent, ce.student_count as elective_student_count, ce.batch_code as elective_batch_code, ce.section_configs as elective_section_configs,
-                   teach.full_name as teacher_name, teach.short_name as teacher_short_name, teach.department_id,
+                   teach.full_name as teacher_name, teach.short_name as teacher_short_name, teach.designation as teacher_designation, teach.department_id,
                    td.building_id as teacher_building_id, tb.name as teacher_building_name,
                    r.room_number, r.room_type, r.building_id as room_building_id, b.name as room_building_name,
                    sec.section_name, sec.student_strength, sec.batch_code as section_batch_code, sec.batch_name, sec.merge_group_id,

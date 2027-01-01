@@ -10,6 +10,7 @@ import { useLocation } from 'react-router-dom';
 import logoImg from '../../assets/logo.png';
 import Swal from 'sweetalert2';
 import { formatRoomName, formatHomeRoomName, renderRoomBadge, renderHomeRoomLabel, formatTeacherClassLabel, renderTeacherRoomBadge } from '../../utils/roomDisplayUtils';
+import { isLabStaffDesignation } from '../../utils/teacherDesignationUtils';
 
 
 const LAB_SLOT_STYLE = {
@@ -93,6 +94,7 @@ const isLibraryEntry = (e) => {
 const TimetableReports = () => {
     const { user } = useAuth();
     const isDeptAdmin = ['DEPARTMENT_ADMIN', 'FACULTY'].includes(user?.role);
+    const isFaculty = user?.role === 'FACULTY';
     const location = useLocation();
     const [sessions, setSessions] = useState([]);
     const [departments, setDepartments] = useState([]);
@@ -121,6 +123,7 @@ const TimetableReports = () => {
     const [departmentSections, setDepartmentSections] = useState([]);
 
     const [targets, setTargets] = useState([]); // List of teachers/rooms/departments based on type
+    const [facultyDirectory, setFacultyDirectory] = useState([]);
 
     const [timetable, setTimetable] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -163,12 +166,52 @@ const TimetableReports = () => {
                     }
                 }
                 if (schemaRes.data.success) setSchema(schemaRes.data.data);
+                if (isFaculty) {
+                    const tRes = await api.get('/teachers?limit=1000');
+                    if (tRes.data?.success) {
+                        setFacultyDirectory(tRes.data.data || []);
+                    }
+                }
             } catch (error) {
                 console.error("Failed to fetch initial data for reports");
             }
         };
         fetchInitial();
     }, []);
+
+    // Determine faculty viewer's cadre (Lab staff vs Teaching faculty) for teacher report scoping
+    const viewerCadre = useMemo(() => {
+        if (!isFaculty) return { active: false, isLabStaff: false };
+        const matchedProfile = facultyDirectory.find(t =>
+            (user?.teacher_id && Number(t.id) === Number(user.teacher_id)) ||
+            (user?.username && String(t.full_name || '').trim().toLowerCase() === String(user.username).trim().toLowerCase())
+        );
+        const designation = user?.designation || matchedProfile?.designation || '';
+        const hasTeacherIdentity = Boolean(user?.teacher_id || matchedProfile || designation);
+        return {
+            active: hasTeacherIdentity,
+            isLabStaff: isLabStaffDesignation(designation),
+            designation
+        };
+    }, [isFaculty, facultyDirectory, user?.teacher_id, user?.designation, user?.username]);
+
+    const teacherDesignationMap = useMemo(() => {
+        const map = new Map();
+        facultyDirectory.forEach(t => {
+            map.set(Number(t.id), t.designation || '');
+        });
+        return map;
+    }, [facultyDirectory]);
+
+    const matchesViewerCadre = (teacherObjOrEntry) => {
+        if (!viewerCadre.active) return true;
+        const nameLower = String(teacherObjOrEntry?.full_name || teacherObjOrEntry?.teacher_name || '').trim().toLowerCase();
+        if (nameLower === 'class teacher' || nameLower === 'online') return false;
+        const tId = Number(teacherObjOrEntry?.teacher_id || teacherObjOrEntry?.id || 0);
+        const desig = teacherObjOrEntry?.designation || teacherObjOrEntry?.teacher_designation || teacherDesignationMap.get(tId) || '';
+        const targetIsLab = isLabStaffDesignation(desig);
+        return viewerCadre.isLabStaff ? targetIsLab : !targetIsLab;
+    };
 
     useEffect(() => {
         const loadTargets = async () => {
@@ -197,8 +240,12 @@ const TimetableReports = () => {
                 if (selectedFilterDept) url += `&department_id=${selectedFilterDept}`;
                 const res = await api.get(url);
                 if (res.data.success) {
-                    setTargets(res.data.data);
-                    setSelectedTarget(prev => res.data.data.some(item => String(item.id) === String(prev)) ? String(prev) : '');
+                    const allFetched = res.data.data || [];
+                    const filteredTeachers = isFaculty
+                        ? allFetched.filter(t => matchesViewerCadre(t))
+                        : allFetched;
+                    setTargets(filteredTeachers);
+                    setSelectedTarget(prev => filteredTeachers.some(item => String(item.id) === String(prev)) ? String(prev) : '');
                 }
             } else if (reportType === 'room') {
                 let url = '/rooms?limit=1000';
@@ -211,7 +258,7 @@ const TimetableReports = () => {
             }
         };
         loadTargets();
-    }, [reportType, departments, selectedSession, selectedFilterDept, isDeptAdmin, user?.department_id]);
+    }, [reportType, departments, selectedSession, selectedFilterDept, isDeptAdmin, isFaculty, user?.department_id, viewerCadre.active, viewerCadre.isLabStaff]);
 
     useEffect(() => {
         const fetchTimetable = async () => {
@@ -800,6 +847,7 @@ const TimetableReports = () => {
             const map = new Map();
             visibleTimetable.forEach(t => {
                 if (!t.teacher_id || t.teacher_name === 'Class Teacher') return;
+                if (isFaculty && !matchesViewerCadre(t)) return;
                 if (!map.has(t.teacher_id)) {
                     map.set(t.teacher_id, {
                         title: `Teacher: ${t.teacher_name} (${t.teacher_short_name})`,
@@ -844,7 +892,7 @@ const TimetableReports = () => {
         }
 
         return [];
-    }, [timetable, reportType, selectedTarget, targets, departmentSections]);
+    }, [timetable, reportType, selectedTarget, targets, departmentSections, isFaculty, viewerCadre, teacherDesignationMap]);
 
     const generatedDateStr = useMemo(() => {
         if (!timetable || timetable.length === 0) return 'N/A';
@@ -924,7 +972,18 @@ const TimetableReports = () => {
                             </div>
                         )}
                         <div className="col-12 col-md-auto">
-                            <label className="form-label fw-semibold small">Select Target</label>
+                            <div className="d-flex align-items-center gap-2 mb-1">
+                                <label className="form-label fw-semibold small mb-0">Select Target</label>
+                                {isFaculty && viewerCadre.active && ['teacher', 'all_teachers'].includes(reportType) && (
+                                    <span
+                                        className={`badge rounded-pill ${viewerCadre.isLabStaff ? 'bg-info bg-opacity-10 text-info border border-info border-opacity-25' : 'bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25'}`}
+                                        style={{ fontSize: '0.68rem' }}
+                                        title="Filtered automatically based on your faculty designation"
+                                    >
+                                        {viewerCadre.isLabStaff ? 'Lab Staff Only' : 'Teaching Faculty Only'}
+                                    </span>
+                                )}
+                            </div>
                             <select
                                 className="form-select"
                                 style={{ minWidth: '100%', maxWidth: '100%' }}
